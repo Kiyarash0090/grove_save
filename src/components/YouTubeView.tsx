@@ -1,0 +1,1064 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Film,
+  History,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Tv,
+  X,
+} from 'lucide-react';
+import type { AppLanguage, TranslationDict } from '../i18n';
+import { CustomVideoPlayer } from './CustomVideoPlayer';
+
+export interface YouTubeVideoItem {
+  id: string;
+  url: string;
+  title: string;
+  channelName: string;
+  channelAvatar: string | null;
+  channelVerified: boolean;
+  durationText: string | null;
+  durationSeconds?: number | null;
+  viewCountText: string | null;
+  publishedText: string | null;
+  thumbnail: string;
+  isShort: boolean;
+  isLive: boolean;
+}
+
+interface YouTubeWatchDetails {
+  id: string;
+  title: string;
+  channelName: string;
+  channelAvatar: string | null;
+  subscriberCountText: string | null;
+  viewCountText: string | null;
+  publishedText: string | null;
+  durationSeconds?: number | null;
+  description: string | null;
+}
+
+function parseDurationTextToSeconds(text: string | null | undefined): number | null {
+  if (!text || typeof text !== 'string') return null;
+  const normalized = text
+    .trim()
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (!/^\d{1,3}(?::\d{1,2}){1,2}$/.test(normalized)) return null;
+  const parts = normalized.split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  let total = 0;
+  for (const part of parts) {
+    total = total * 60 + part;
+  }
+  return total > 0 ? total : null;
+}
+
+type CategoryId =
+  | 'all'
+  | 'trending'
+  | 'persian'
+  | 'music'
+  | 'gaming'
+  | 'tech'
+  | 'news'
+  | 'sports'
+  | 'learning'
+  | 'movies';
+
+type SearchFilterId = 'all' | 'videos' | 'shorts' | 'live';
+
+interface YouTubeViewProps {
+  t: TranslationDict;
+  language: AppLanguage;
+  apiBase: string;
+  defaultQuality: string;
+  onOpenInDownloader: (url: string) => void;
+  onPushBackOverlay?: (onClose: () => void) => void;
+  onPopBackOverlay?: () => void;
+}
+
+const RECENT_SEARCHES_KEY = 'grove_yt_recent_searches';
+
+function loadRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearches(items: string[]): void {
+  try {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(items.slice(0, 8)));
+  } catch {
+    // Ignore private mode storage errors
+  }
+}
+
+export const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+  </svg>
+);
+
+export const YouTubeView: React.FC<YouTubeViewProps> = ({
+  t,
+  language,
+  apiBase,
+  defaultQuality,
+  onOpenInDownloader,
+  onPushBackOverlay,
+  onPopBackOverlay,
+}) => {
+  const [category, setCategory] = useState<CategoryId>('all');
+  const [feedItems, setFeedItems] = useState<YouTubeVideoItem[]>([]);
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [feedError, setFeedError] = useState<string | null>(null);
+
+  const [searchInput, setSearchInput] = useState('');
+  const [activeQuery, setActiveQuery] = useState<string | null>(null);
+  const [searchFilter, setSearchFilter] = useState<SearchFilterId>('all');
+  const [searchItems, setSearchItems] = useState<YouTubeVideoItem[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
+
+  const [watchingVideo, setWatchingVideo] = useState<YouTubeVideoItem | null>(null);
+  const [watchDetails, setWatchDetails] = useState<YouTubeWatchDetails | null>(null);
+  const [relatedVideos, setRelatedVideos] = useState<YouTubeVideoItem[]>([]);
+  const [relatedLoading, setRelatedLoading] = useState(false);
+  const [useYoutubeEmbed, setUseYoutubeEmbed] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamRetryNonce, setStreamRetryNonce] = useState(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const suggestAbortRef = useRef<AbortController | null>(null);
+
+  const categoriesList: Array<{ id: CategoryId; label: string }> =
+    language === 'fa'
+      ? [
+          { id: 'all', label: t.youtubeCategories.all },
+          { id: 'persian', label: t.youtubeCategories.persian },
+          { id: 'trending', label: t.youtubeCategories.trending },
+          { id: 'music', label: t.youtubeCategories.music },
+          { id: 'tech', label: t.youtubeCategories.tech },
+          { id: 'gaming', label: t.youtubeCategories.gaming },
+          { id: 'news', label: t.youtubeCategories.news },
+          { id: 'sports', label: t.youtubeCategories.sports },
+          { id: 'learning', label: t.youtubeCategories.learning },
+          { id: 'movies', label: t.youtubeCategories.movies },
+        ]
+      : [
+          { id: 'all', label: t.youtubeCategories.all },
+          { id: 'trending', label: t.youtubeCategories.trending },
+          { id: 'music', label: t.youtubeCategories.music },
+          { id: 'gaming', label: t.youtubeCategories.gaming },
+          { id: 'tech', label: t.youtubeCategories.tech },
+          { id: 'news', label: t.youtubeCategories.news },
+          { id: 'sports', label: t.youtubeCategories.sports },
+          { id: 'learning', label: t.youtubeCategories.learning },
+          { id: 'movies', label: t.youtubeCategories.movies },
+          { id: 'persian', label: t.youtubeCategories.persian },
+        ];
+
+  const fetchFeed = useCallback(
+    async (cat: CategoryId, refresh = false) => {
+      setFeedLoading(true);
+      setFeedError(null);
+      try {
+        const res = await fetch(
+          `${apiBase}/api/youtube/feed?category=${encodeURIComponent(cat)}&hl=${encodeURIComponent(language)}${
+            refresh ? '&refresh=1' : ''
+          }`
+        );
+        const data = (await res.json()) as { items?: YouTubeVideoItem[]; error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || t.youtubeLoadError);
+        }
+        setFeedItems(Array.isArray(data.items) ? data.items : []);
+      } catch {
+        setFeedError(t.youtubeLoadError);
+      } finally {
+        setFeedLoading(false);
+      }
+    },
+    [apiBase, language, t.youtubeLoadError]
+  );
+
+  useEffect(() => {
+    void fetchFeed(category, false);
+  }, [category, fetchFeed]);
+
+  const executeSearch = useCallback(
+    async (rawQuery: string, filter: SearchFilterId = 'all') => {
+      const q = rawQuery.trim();
+      if (!q) {
+        setActiveQuery(null);
+        return;
+      }
+      setSearchInput(q);
+      setActiveQuery(q);
+      setSearchFilter(filter);
+      setDropdownOpen(false);
+      setHighlightedIdx(-1);
+      setWatchingVideo(null);
+
+      setRecentSearches((prev) => {
+        const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+        saveRecentSearches(next);
+        return next;
+      });
+
+      setSearchLoading(true);
+      setSearchError(null);
+      try {
+        const res = await fetch(
+          `${apiBase}/api/youtube/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(
+            filter
+          )}&hl=${encodeURIComponent(language)}`
+        );
+        const data = (await res.json()) as { items?: YouTubeVideoItem[]; error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || t.youtubeLoadError);
+        }
+        setSearchItems(Array.isArray(data.items) ? data.items : []);
+      } catch {
+        setSearchError(t.youtubeLoadError);
+      } finally {
+        setSearchLoading(false);
+      }
+    },
+    [apiBase, language, t.youtubeLoadError]
+  );
+
+  // Live autocomplete suggestions
+  useEffect(() => {
+    const q = searchInput.trim();
+    if (!dropdownOpen || !q) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      suggestAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      suggestAbortRef.current = ctrl;
+      try {
+        const res = await fetch(
+          `${apiBase}/api/youtube/suggest?q=${encodeURIComponent(q)}&hl=${encodeURIComponent(language)}`,
+          { signal: ctrl.signal }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { suggestions?: string[] };
+        if (!ctrl.signal.aborted && Array.isArray(data.suggestions)) {
+          setSuggestions(data.suggestions);
+          setHighlightedIdx(-1);
+        }
+      } catch {
+        // Ignore abort/network errors on live autocomplete
+      }
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchInput, dropdownOpen, apiBase, language]);
+
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  // Load related videos + rich watch details when watching a video
+  useEffect(() => {
+    if (!watchingVideo) {
+      setWatchDetails(null);
+      setRelatedVideos([]);
+      return;
+    }
+    let cancelled = false;
+    setRelatedLoading(true);
+    setWatchDetails(null);
+    setStreamError(null);
+    setUseYoutubeEmbed(false);
+    setStreamRetryNonce(0);
+
+    fetch(`${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(language)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { items?: YouTubeVideoItem[]; details?: YouTubeWatchDetails | null } | null) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.items)) setRelatedVideos(data.items);
+        if (data.details) setWatchDetails(data.details);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setRelatedLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [watchingVideo?.id, apiBase, language]);
+
+  const openWatchVideo = (video: YouTubeVideoItem) => {
+    const wasWatching = Boolean(watchingVideo);
+    setWatchingVideo(video);
+    if (!wasWatching) {
+      onPushBackOverlay?.(() => setWatchingVideo(null));
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeWatchVideo = () => {
+    setWatchingVideo(null);
+    onPopBackOverlay?.();
+  };
+
+  const handleBackToHome = () => {
+    setActiveQuery(null);
+    setSearchInput('');
+    setSearchError(null);
+    setDropdownOpen(false);
+    if (watchingVideo) {
+      closeWatchVideo();
+    }
+  };
+
+  const handleCopyVideoLink = async (video: YouTubeVideoItem) => {
+    try {
+      await navigator.clipboard.writeText(video.url);
+      setCopiedId(video.id);
+      window.setTimeout(() => setCopiedId((curr) => (curr === video.id ? null : curr)), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const dropdownItems = searchInput.trim() ? suggestions : recentSearches;
+  const showingRecent = !searchInput.trim() && recentSearches.length > 0;
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!dropdownOpen || dropdownItems.length === 0) {
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1 < dropdownItems.length ? prev + 1 : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev > 0 ? prev - 1 : dropdownItems.length - 1));
+    } else if (e.key === 'Enter' && highlightedIdx >= 0 && dropdownItems[highlightedIdx]) {
+      e.preventDefault();
+      void executeSearch(dropdownItems[highlightedIdx], searchFilter);
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
+    }
+  };
+
+  const displayedItems = activeQuery ? searchItems : feedItems;
+  const isLoading = activeQuery ? searchLoading : feedLoading;
+  const currentError = activeQuery ? searchError : feedError;
+
+  const effectiveStreamQuality =
+    defaultQuality === 'audio' || defaultQuality === '2160p' || defaultQuality === '1440p'
+      ? '1080p'
+      : defaultQuality || '720p';
+
+  return (
+    <div className="max-w-7xl mx-auto pb-28 space-y-5">
+      {/* Top YouTube Search & Brand Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex items-center justify-between gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={handleBackToHome}
+            className="min-h-[44px] px-2 -ms-2 rounded-xl flex items-center gap-2.5 text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 transition active:scale-[0.98] whitespace-nowrap shrink-0"
+          >
+            <span className="w-8 h-8 rounded-xl bg-red-600 text-white flex items-center justify-center shadow-sm shadow-red-600/30 shrink-0">
+              <YouTubeIcon className="w-4 h-4" />
+            </span>
+            <span className="text-lg font-bold tracking-tight">YouTube</span>
+          </button>
+
+          {!activeQuery && !watchingVideo && (
+            <button
+              type="button"
+              onClick={() => void fetchFeed(category, true)}
+              disabled={feedLoading}
+              aria-label={t.youtubeRefreshFeed}
+              title={t.youtubeRefreshFeed}
+              className="sm:hidden min-h-[44px] min-w-[44px] rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white flex items-center justify-center hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${feedLoading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+
+        {/* Search Input with Live Autocomplete */}
+        <div ref={searchBoxRef} className="relative flex-1 min-w-0">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void executeSearch(searchInput, searchFilter);
+            }}
+            className="relative flex items-center rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/70 dark:bg-white/[0.06] border border-black/12 dark:border-white/15 focus-within:border-red-500/60 dark:focus-within:border-red-500/60 shadow-sm transition-colors"
+          >
+            <Search className="w-4 h-4 text-zinc-400 ms-3.5 shrink-0 pointer-events-none" />
+            <input
+              ref={inputRef}
+              type="search"
+              value={searchInput}
+              onFocus={() => setDropdownOpen(true)}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setDropdownOpen(true);
+              }}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={t.youtubeSearchPlaceholder}
+              aria-label={t.youtubeSearchPlaceholder}
+              className="flex-1 min-w-0 min-h-[44px] px-3 bg-transparent text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  inputRef.current?.focus();
+                }}
+                aria-label={t.clear}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-black dark:hover:text-white transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={!searchInput.trim()}
+              aria-label={t.youtubeSearchBtn}
+              className="min-h-[38px] m-1 px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.youtubeSearchBtn}</span>
+            </button>
+          </form>
+
+          {/* Autocomplete / Recent Searches Dropdown */}
+          <AnimatePresence>
+            {dropdownOpen && dropdownItems.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={{ duration: 0.14 }}
+                className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl backdrop-blur-2xl bg-white/95 dark:bg-zinc-950/95 border border-black/12 dark:border-white/15 shadow-xl overflow-hidden py-1.5"
+              >
+                {showingRecent && (
+                  <div className="px-3.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    <span>{t.youtubeRecentSearches}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecentSearches([]);
+                        saveRecentSearches([]);
+                      }}
+                      className="hover:text-black dark:hover:text-white transition"
+                    >
+                      {t.youtubeClearRecentSearches}
+                    </button>
+                  </div>
+                )}
+                {dropdownItems.map((item, idx) => (
+                  <button
+                    key={`${item}-${idx}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      void executeSearch(item, searchFilter);
+                    }}
+                    className={`w-full min-h-[42px] px-3.5 flex items-center gap-3 text-start text-sm transition ${
+                      highlightedIdx === idx
+                        ? 'bg-black/8 dark:bg-white/12 text-black dark:text-white'
+                        : 'text-zinc-800 dark:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    {showingRecent ? (
+                      <History className="w-4 h-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+                    )}
+                    <span className="truncate flex-1">{item}</span>
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Desktop Refresh / Back to Feed button */}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
+          {activeQuery || watchingVideo ? (
+            <button
+              type="button"
+              onClick={handleBackToHome}
+              className="min-h-[44px] px-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+              <span>{t.youtubeBackHome}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void fetchFeed(category, true)}
+              disabled={feedLoading}
+              aria-label={t.youtubeRefreshFeed}
+              title={t.youtubeRefreshFeed}
+              className="min-h-[44px] px-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${feedLoading ? 'animate-spin' : ''}`} />
+              <span>{t.youtubeRefreshFeed}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Video Watch Stage */}
+      {watchingVideo ? (
+        <motion.div
+          key={`watch-${watchingVideo.id}`}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="space-y-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={closeWatchVideo}
+              className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
+            >
+              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+              <span>{activeQuery ? t.youtubeResultsFor : t.youtubeBackHome}</span>
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCopyVideoLink(watchingVideo)}
+                className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
+              >
+                {copiedId === watchingVideo.id ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedId === watchingVideo.id ? t.linkCopied : t.youtubeCopyLinkBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenInDownloader(watchingVideo.url)}
+                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shadow-red-600/25 active:scale-95 transition whitespace-nowrap shrink-0"
+              >
+                <ArrowDownToLine className="w-4 h-4" />
+                <span>{t.youtubeDownloadBtn}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Main Player + Info */}
+            <div className="lg:col-span-8 space-y-4">
+              <div className="rounded-2xl overflow-hidden bg-black border border-black/15 dark:border-white/15 shadow-lg">
+                {useYoutubeEmbed ? (
+                  <iframe
+                    key={`yt-embed-${watchingVideo.id}`}
+                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(watchingVideo.id)}?autoplay=1&rel=0`}
+                    title={watchDetails?.title || watchingVideo.title}
+                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                    allowFullScreen
+                    className={
+                      watchingVideo.isShort
+                        ? 'w-full max-w-[360px] mx-auto aspect-[9/16] max-h-[72vh] bg-black border-0 block'
+                        : 'w-full aspect-video bg-black border-0 block'
+                    }
+                  />
+                ) : (
+                  <CustomVideoPlayer
+                    key={`yt-stream-${watchingVideo.id}-${effectiveStreamQuality}-${streamRetryNonce}`}
+                    src={`${apiBase}/api/media/stream?url=${encodeURIComponent(
+                      watchingVideo.url
+                    )}&quality=${encodeURIComponent(effectiveStreamQuality)}${
+                      streamRetryNonce > 0 ? `&_r=${streamRetryNonce}` : ''
+                    }`}
+                    poster={watchingVideo.thumbnail}
+                    title={watchDetails?.title || watchingVideo.title}
+                    durationSeconds={
+                      watchingVideo.isLive
+                        ? null
+                        : (watchDetails?.durationSeconds ??
+                          watchingVideo.durationSeconds ??
+                          parseDurationTextToSeconds(watchingVideo.durationText))
+                    }
+                    isVertical={watchingVideo.isShort}
+                    apiBase={apiBase}
+                    mediaUrl={watchingVideo.url}
+                    onLoadedData={() => setStreamError(null)}
+                    onCanPlay={() => setStreamError(null)}
+                    onError={() => setStreamError(t.streamFailed)}
+                  />
+                )}
+              </div>
+
+              {streamError && !useYoutubeEmbed && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-200">
+                  <span>{streamError}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStreamError(null);
+                        setStreamRetryNonce((n) => n + 1);
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg bg-black/10 dark:bg-white/15 font-semibold hover:opacity-85 transition"
+                    >
+                      {t.retryPlayback}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUseYoutubeEmbed(true)}
+                      className="min-h-[34px] px-3 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 transition"
+                    >
+                      {t.youtubeUseEmbedBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="theme-surface rounded-2xl p-4 sm:p-5 border border-black/10 dark:border-white/15 space-y-4">
+                <h1 className="text-base sm:text-xl font-bold text-black dark:text-white leading-snug text-balance">
+                  {watchDetails?.title || watchingVideo.title}
+                </h1>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {(watchDetails?.channelAvatar || watchingVideo.channelAvatar) && !failedAvatars[watchingVideo.id] ? (
+                      <img
+                        src={watchDetails?.channelAvatar || watchingVideo.channelAvatar || ''}
+                        alt={watchDetails?.channelName || watchingVideo.channelName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedAvatars((prev) => ({ ...prev, [watchingVideo.id]: true }))}
+                        className="w-10 h-10 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 font-bold text-sm flex items-center justify-center shrink-0">
+                        {(watchDetails?.channelName || watchingVideo.channelName || 'Y').charAt(0).toUpperCase()}
+                      </div>
+                    )}
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-black dark:text-white truncate">
+                        <span className="truncate">{watchDetails?.channelName || watchingVideo.channelName}</span>
+                        {watchingVideo.channelVerified && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {watchDetails?.subscriberCountText && <span>{watchDetails.subscriberCountText}</span>}
+                        {(watchDetails?.viewCountText || watchingVideo.viewCountText) && (
+                          <>
+                            {watchDetails?.subscriberCountText && <span aria-hidden="true">·</span>}
+                            <span>{watchDetails?.viewCountText || watchingVideo.viewCountText}</span>
+                          </>
+                        )}
+                        {(watchDetails?.publishedText || watchingVideo.publishedText) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{watchDetails?.publishedText || watchingVideo.publishedText}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStreamError(null);
+                      setUseYoutubeEmbed((v) => !v);
+                    }}
+                    className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition whitespace-nowrap shrink-0"
+                  >
+                    <Tv className="w-3.5 h-3.5" />
+                    <span>{useYoutubeEmbed ? t.youtubeUseServerStreamBtn : t.youtubeUseEmbedBtn}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Up Next / Related Videos Column */}
+            <div className="lg:col-span-4 space-y-3">
+              <h2 className="text-sm font-bold text-black dark:text-white px-1">{t.youtubeUpNextTitle}</h2>
+              {relatedLoading ? (
+                <div className="space-y-3">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="flex gap-3 animate-pulse">
+                      <div className="w-40 aspect-video rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+                      <div className="flex-1 space-y-2 py-1">
+                        <div className="h-3.5 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
+                        <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {relatedVideos.map((rel) => (
+                    <div
+                      key={rel.id}
+                      onClick={() => openWatchVideo(rel)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openWatchVideo(rel);
+                        }
+                      }}
+                      className="group flex gap-3 p-1.5 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition cursor-pointer"
+                    >
+                      <div className="relative w-40 aspect-video rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
+                        {!failedThumbs[rel.id] ? (
+                          <img
+                            src={rel.thumbnail}
+                            alt={rel.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={() => setFailedThumbs((prev) => ({ ...prev, [rel.id]: true }))}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-zinc-800 text-white/60">
+                            <Film className="w-5 h-5" />
+                          </div>
+                        )}
+                        {rel.durationText && (
+                          <span
+                            className={`absolute bottom-1 end-1 px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums leading-none ${
+                              rel.isLive ? 'bg-red-600 text-white' : 'bg-black/80 text-white'
+                            }`}
+                          >
+                            {rel.isLive ? t.youtubeLiveBadge : rel.durationText}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 flex flex-col justify-between py-0.5">
+                        <div>
+                          <h3 className="text-xs font-semibold text-black dark:text-white line-clamp-2 leading-snug">
+                            {rel.title}
+                          </h3>
+                          <div className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate mt-1">
+                            {rel.channelName}
+                          </div>
+                          {(rel.viewCountText || rel.publishedText) && (
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate tabular-nums">
+                              {[rel.viewCountText, rel.publishedText].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex justify-end mt-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenInDownloader(rel.url);
+                            }}
+                            aria-label={t.youtubeDownloadBtn}
+                            title={t.youtubeDownloadBtn}
+                            className="min-h-[30px] px-2 rounded-lg text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-black/10 dark:hover:bg-white/15 inline-flex items-center gap-1 transition"
+                          >
+                            <ArrowDownToLine className="w-3 h-3" />
+                            <span>{t.youtubeDownloadBtn}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </motion.div>
+      ) : (
+        <>
+          {/* Category Chips OR Search Filter Chips */}
+          {activeQuery ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleBackToHome}
+                  className="sm:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/10 dark:border-white/15 flex items-center justify-center text-black dark:text-white shrink-0"
+                  aria-label={t.youtubeBackHome}
+                >
+                  {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+                </button>
+                <span className="truncate">
+                  {t.youtubeResultsFor}{' '}
+                  <strong className="text-black dark:text-white font-semibold">“{activeQuery}”</strong>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {(
+                  [
+                    { id: 'all', label: t.youtubeSearchFilters.all },
+                    { id: 'videos', label: t.youtubeSearchFilters.videos },
+                    { id: 'shorts', label: t.youtubeSearchFilters.shorts },
+                    { id: 'live', label: t.youtubeSearchFilters.live },
+                  ] as const
+                ).map((f) => {
+                  const active = searchFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => void executeSearch(activeQuery, f.id)}
+                      className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                          : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+              {categoriesList.map((cat) => {
+                const active = category === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCategory(cat.id)}
+                    className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 active:scale-[0.98] ${
+                      active
+                        ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                        : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.1] dark:hover:bg-white/[0.13]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Section Title for Recommended Feed */}
+          {!activeQuery && (
+            <div className="flex items-center justify-between pt-0.5">
+              <div className="flex items-center gap-2 text-sm font-bold text-black dark:text-white">
+                <Sparkles className="w-4 h-4 text-red-600 dark:text-red-500" />
+                <span>{t.youtubeRecommendedTitle}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Error State */}
+          {currentError && !isLoading && (
+            <div className="theme-surface rounded-2xl p-6 border border-red-500/25 text-center space-y-3">
+              <div className="text-sm font-semibold text-red-600 dark:text-red-400">{currentError}</div>
+              <button
+                type="button"
+                onClick={() =>
+                  activeQuery ? void executeSearch(activeQuery, searchFilter) : void fetchFeed(category, true)
+                }
+                className="min-h-[40px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 active:scale-95 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{t.youtubeRetryBtn}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Loading Skeleton Grid */}
+          {isLoading && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+              {Array.from({ length: 12 }).map((_, idx) => (
+                <div key={idx} className="space-y-3 animate-pulse">
+                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
+                    <div className="flex-1 space-y-2 py-0.5">
+                      <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                      <div className="h-3.5 w-3/4 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                      <div className="h-3 w-1/2 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Empty State */}
+          {!isLoading && !currentError && displayedItems.length === 0 && (
+            <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
+                <YouTubeIcon className="w-6 h-6" />
+              </div>
+              <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
+            </div>
+          )}
+
+          {/* YouTube Video Grid */}
+          {!isLoading && displayedItems.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7">
+              {displayedItems.map((video) => (
+                <article
+                  key={video.id}
+                  onClick={() => openWatchVideo(video)}
+                  className="group cursor-pointer flex flex-col"
+                >
+                  {/* Thumbnail */}
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
+                    {!failedThumbs[video.id] ? (
+                      <img
+                        src={video.thumbnail}
+                        alt={video.title}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedThumbs((prev) => ({ ...prev, [video.id]: true }))}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-800 to-zinc-950 text-white/60">
+                        <YouTubeIcon className="w-7 h-7 text-red-500/80" />
+                      </div>
+                    )}
+
+                    {/* Subtle Hover Play Overlay */}
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center pointer-events-none">
+                      <span className="w-11 h-11 rounded-full bg-black/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 shadow-lg">
+                        <Play className="w-5 h-5 fill-current ms-0.5" />
+                      </span>
+                    </div>
+
+                    {/* Quick Download Action Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenInDownloader(video.url);
+                      }}
+                      aria-label={t.youtubeDownloadBtn}
+                      title={t.youtubeDownloadBtn}
+                      className="absolute top-2 end-2 min-h-[34px] min-w-[34px] px-2 rounded-lg bg-black/70 hover:bg-red-600 text-white backdrop-blur-md flex items-center justify-center gap-1 text-[11px] font-semibold opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all active:scale-95"
+                    >
+                      <ArrowDownToLine className="w-3.5 h-3.5" />
+                    </button>
+
+                    {/* Duration / Live / Shorts Indicator */}
+                    {(video.durationText || video.isLive || video.isShort) && (
+                      <span
+                        className={`absolute bottom-2 end-2 px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums leading-none flex items-center gap-1 ${
+                          video.isLive
+                            ? 'bg-red-600 text-white'
+                            : 'bg-black/80 text-white backdrop-blur-sm'
+                        }`}
+                      >
+                        {video.isLive ? (
+                          t.youtubeLiveBadge
+                        ) : video.isShort ? (
+                          t.youtubeShortsBadge
+                        ) : (
+                          <>
+                            <Clock className="w-2.5 h-2.5 opacity-80 hidden" />
+                            <span>{video.durationText}</span>
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Card Details (Channel Avatar + Title + Unboxed Metadata) */}
+                  <div className="flex items-start gap-3 mt-3 px-0.5">
+                    {video.channelAvatar && !failedAvatars[video.id] ? (
+                      <img
+                        src={video.channelAvatar}
+                        alt={video.channelName}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedAvatars((prev) => ({ ...prev, [video.id]: true }))}
+                        className="w-9 h-9 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 mt-0.5"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-red-600/12 text-red-600 dark:text-red-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        {(video.channelName || 'Y').charAt(0).toUpperCase()}
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="text-sm font-semibold text-black dark:text-white line-clamp-2 leading-snug group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors">
+                        {video.title}
+                      </h3>
+                      <div className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-400 truncate">
+                        <span className="truncate">{video.channelName}</span>
+                        {video.channelVerified && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                        )}
+                      </div>
+                      {(video.viewCountText || video.publishedText) && (
+                        <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                          {video.viewCountText && <span className="truncate">{video.viewCountText}</span>}
+                          {video.viewCountText && video.publishedText && <span aria-hidden="true">·</span>}
+                          {video.publishedText && <span className="truncate">{video.publishedText}</span>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

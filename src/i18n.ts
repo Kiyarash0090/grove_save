@@ -335,6 +335,8 @@ export interface TranslationDict {
   adminLogsPause: string;
   adminLogsResume: string;
   adminLogsEmpty: string;
+  adminLogsHide: string;
+  adminLogsShow: string;
   adminStatsSection: string;
   adminStatsDesc: string;
   statsRefreshBtn: string;
@@ -390,6 +392,46 @@ export interface TranslationDict {
   statsInactive: string;
   statsConfigured: string;
   statsNotConfigured: string;
+  // YouTube Discovery & Search Tab
+  tabYoutubeLabel: string;
+  youtubeSearchPlaceholder: string;
+  youtubeSearchBtn: string;
+  youtubeBackHome: string;
+  youtubeRefreshFeed: string;
+  youtubeCategories: {
+    all: string;
+    trending: string;
+    music: string;
+    gaming: string;
+    tech: string;
+    news: string;
+    sports: string;
+    learning: string;
+    movies: string;
+    persian: string;
+  };
+  youtubeSearchFilters: {
+    all: string;
+    videos: string;
+    shorts: string;
+    live: string;
+  };
+  youtubeResultsFor: string;
+  youtubeRecommendedTitle: string;
+  youtubeUpNextTitle: string;
+  youtubeWatchBtn: string;
+  youtubeDownloadBtn: string;
+  youtubeCopyLinkBtn: string;
+  youtubeUseEmbedBtn: string;
+  youtubeUseServerStreamBtn: string;
+  youtubeLiveBadge: string;
+  youtubeShortsBadge: string;
+  youtubeEmptyTitle: string;
+  youtubeEmptyDesc: string;
+  youtubeLoadError: string;
+  youtubeRetryBtn: string;
+  youtubeRecentSearches: string;
+  youtubeClearRecentSearches: string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -462,13 +504,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyPlay: 'Play',
     historyDelete: 'Remove from history',
     historyTelegramStream: 'Telegram Stream',
-    historyStreamLoading: 'Connecting to Telegram stream...',
-    historyStreamError: 'Could not stream this file from Telegram.',
+    historyStreamLoading: 'Loading media...',
+    historyStreamError: 'Could not play this file right now.',
     historyZipUnsupported: 'ZIP archives cannot be streamed. Use Download instead.',
     invalidUrlError: 'Please enter a valid http or https media link.',
     inspectFailed: 'Could not read link details. Check the link and try again.',
-    downloadFailed: 'Download failed. Please check the link or backend connection.',
-    streamFailed: 'Online playback failed. Check the link or server proxy/cookies.',
+    downloadFailed: 'Download failed. Please check the link and try again.',
+    streamFailed: 'Online playback failed. Please check the link or try again.',
     retryPlayback: 'Retry',
     youtubeEmbedFallback: 'Watch via YouTube Player',
     clipboardBlocked: 'Clipboard access blocked. Paste directly into the box.',
@@ -513,11 +555,11 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSGuideBody: 'Tap Share in Safari, then choose Add to Home Screen.',
     close: 'Close',
     aboutLabel: 'Engine',
-    aboutValue: 'Ad-free · Built-in Server',
+    aboutValue: 'Ad-free · Fast Media Engine',
     authModalTitle: 'Your Account',
     authModalSubtitle: 'Sync preferences across devices or continue as guest.',
     continueWithGoogle: 'Continue with Google',
-    googleNotConfigured: 'Google Client ID is not configured on this server yet. Use email & password below or set GOOGLE_CLIENT_ID.',
+    googleNotConfigured: 'Google sign-in is currently unavailable. Please use email and password below.',
     orUseEmail: 'or with email',
     modeSignIn: 'Sign In',
     modeRegister: 'Create Account',
@@ -815,6 +857,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     adminLogsPause: 'Pause',
     adminLogsResume: 'Live',
     adminLogsEmpty: 'No logs recorded yet.',
+    adminLogsHide: 'Hide',
+    adminLogsShow: 'Show logs',
     adminStatsSection: 'Statistics',
     adminStatsDesc: 'Users, downloads, platforms, storage, and live system telemetry',
     statsRefreshBtn: 'Refresh',
@@ -870,6 +914,45 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsInactive: 'Off',
     statsConfigured: 'Configured',
     statsNotConfigured: 'Not set',
+    tabYoutubeLabel: 'YouTube',
+    youtubeSearchPlaceholder: 'Search YouTube videos...',
+    youtubeSearchBtn: 'Search',
+    youtubeBackHome: 'Back to feed',
+    youtubeRefreshFeed: 'Refresh feed',
+    youtubeCategories: {
+      all: 'All',
+      trending: 'Trending',
+      music: 'Music',
+      gaming: 'Gaming',
+      tech: 'Tech',
+      news: 'News',
+      sports: 'Sports',
+      learning: 'Learning',
+      movies: 'Movies',
+      persian: 'Persian',
+    },
+    youtubeSearchFilters: {
+      all: 'All',
+      videos: 'Videos',
+      shorts: 'Shorts',
+      live: 'Live',
+    },
+    youtubeResultsFor: 'Search results for',
+    youtubeRecommendedTitle: 'Recommended',
+    youtubeUpNextTitle: 'Up Next',
+    youtubeWatchBtn: 'Watch',
+    youtubeDownloadBtn: 'Download',
+    youtubeCopyLinkBtn: 'Copy link',
+    youtubeUseEmbedBtn: 'Watch via YouTube Player',
+    youtubeUseServerStreamBtn: 'Built-in Player',
+    youtubeLiveBadge: 'LIVE',
+    youtubeShortsBadge: 'Shorts',
+    youtubeEmptyTitle: 'No videos found',
+    youtubeEmptyDesc: 'Try another search query or switch category.',
+    youtubeLoadError: 'Could not load YouTube videos right now.',
+    youtubeRetryBtn: 'Retry',
+    youtubeRecentSearches: 'Recent searches',
+    youtubeClearRecentSearches: 'Clear',
   },
   fa: {
     dir: 'rtl',
@@ -940,13 +1023,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyPlay: 'پخش',
     historyDelete: 'حذف از تاریخچه',
     historyTelegramStream: 'استریم تلگرام',
-    historyStreamLoading: 'در حال اتصال به استریم تلگرام...',
-    historyStreamError: 'پخش استریم از تلگرام انجام نشد.',
+    historyStreamLoading: 'در حال بارگذاری رسانه...',
+    historyStreamError: 'پخش این فایل در حال حاضر انجام نشد.',
     historyZipUnsupported: 'فایل ZIP قابل پخش نیست؛ از دکمه دانلود استفاده کنید.',
     invalidUrlError: 'لطفاً یک لینک معتبر با http یا https وارد کنید.',
     inspectFailed: 'دریافت اطلاعات لینک انجام نشد. لینک را بررسی کنید.',
-    downloadFailed: 'دانلود ناموفق بود. اتصال سرور یا لینک را بررسی کنید.',
-    streamFailed: 'پخش آنلاین ناموفق بود. لینک یا تنظیمات پروکسی و کوکی سرور را بررسی کنید.',
+    downloadFailed: 'دانلود ناموفق بود. لطفاً لینک را بررسی کنید و دوباره تلاش کنید.',
+    streamFailed: 'پخش آنلاین ناموفق بود. لطفاً لینک را بررسی کنید یا دوباره تلاش کنید.',
     retryPlayback: 'تلاش مجدد',
     youtubeEmbedFallback: 'پخش با پلیر یوتیوب',
     clipboardBlocked: 'دسترسی به کلیپ‌بورد مسدود است. لینک را دستی جایگذاری کنید.',
@@ -991,11 +1074,11 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSGuideBody: 'در مرورگر سافاری دکمه Share را بزنید و گزینه Add to Home Screen را انتخاب کنید.',
     close: 'بستن',
     aboutLabel: 'موتور پردازش',
-    aboutValue: 'بدون تبلیغات · سرور داخلی',
+    aboutValue: 'بدون تبلیغات · سریع و یکپارچه',
     authModalTitle: 'حساب کاربری',
     authModalSubtitle: 'تنظیمات خود را همگام‌سازی کنید یا به عنوان مهمان ادامه دهید.',
     continueWithGoogle: 'ورود با گوگل',
-    googleNotConfigured: 'شناسه Google Client ID هنوز روی سرور تنظیم نشده است. از جیمیل و رمز عبور پایین استفاده کنید.',
+    googleNotConfigured: 'ورود با گوگل در حال حاضر در دسترس نیست. لطفاً از جیمیل و رمز عبور پایین استفاده کنید.',
     orUseEmail: 'یا با جیمیل و رمز عبور',
     modeSignIn: 'ورود',
     modeRegister: 'ثبت‌نام',
@@ -1294,6 +1377,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     adminLogsPause: 'توقف',
     adminLogsResume: 'زنده',
     adminLogsEmpty: 'هنوز لاگی ثبت نشده است.',
+    adminLogsHide: 'پنهان کردن',
+    adminLogsShow: 'نمایش لاگ',
     adminStatsSection: 'آمار',
     adminStatsDesc: 'آمار کامل کاربران، دانلودها، پلتفرم‌ها، حافظه، کش و وضعیت سرور',
     statsRefreshBtn: 'بروزرسانی',
@@ -1349,6 +1434,45 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsInactive: 'خاموش',
     statsConfigured: 'تنظیم شده',
     statsNotConfigured: 'تنظیم نشده',
+    tabYoutubeLabel: 'یوتیوب',
+    youtubeSearchPlaceholder: 'جستجو در یوتیوب...',
+    youtubeSearchBtn: 'جستجو',
+    youtubeBackHome: 'بازگشت به صفحه اصلی',
+    youtubeRefreshFeed: 'بروزرسانی پیشنهادها',
+    youtubeCategories: {
+      all: 'همه',
+      trending: 'پربازدیدها',
+      music: 'موسیقی',
+      gaming: 'گیمینگ',
+      tech: 'تکنولوژی',
+      news: 'اخبار',
+      sports: 'ورزش',
+      learning: 'آموزشی',
+      movies: 'فیلم و تریلر',
+      persian: 'فارسی',
+    },
+    youtubeSearchFilters: {
+      all: 'همه',
+      videos: 'ویدیوها',
+      shorts: 'شورتس',
+      live: 'پخش زنده',
+    },
+    youtubeResultsFor: 'نتایج جستجو برای',
+    youtubeRecommendedTitle: 'ویدیوهای پیشنهادی',
+    youtubeUpNextTitle: 'ویدیوهای مرتبط',
+    youtubeWatchBtn: 'پخش',
+    youtubeDownloadBtn: 'دانلود',
+    youtubeCopyLinkBtn: 'کپی لینک',
+    youtubeUseEmbedBtn: 'پخش با پلیر یوتیوب',
+    youtubeUseServerStreamBtn: 'پخش در پخش‌کننده برنامه',
+    youtubeLiveBadge: 'زنده',
+    youtubeShortsBadge: 'Shorts',
+    youtubeEmptyTitle: 'ویدیویی پیدا نشد',
+    youtubeEmptyDesc: 'عبارت دیگری جستجو کنید یا دسته‌بندی را تغییر دهید.',
+    youtubeLoadError: 'دریافت ویدیوهای یوتیوب انجام نشد.',
+    youtubeRetryBtn: 'تلاش مجدد',
+    youtubeRecentSearches: 'جستجوهای اخیر',
+    youtubeClearRecentSearches: 'پاک کردن',
   },
   ru: {
     dir: 'ltr',
@@ -1419,13 +1543,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyPlay: 'Воспроизвести',
     historyDelete: 'Удалить из истории',
     historyTelegramStream: 'Поток Telegram',
-    historyStreamLoading: 'Подключение к потоку Telegram...',
-    historyStreamError: 'Не удалось запустить поток из Telegram.',
+    historyStreamLoading: 'Загрузка медиа...',
+    historyStreamError: 'Не удалось воспроизвести этот файл.',
     historyZipUnsupported: 'ZIP-архив нельзя воспроизвести в плеере — нажмите «Скачать».',
     invalidUrlError: 'Введите корректную ссылку http или https.',
     inspectFailed: 'Не удалось получить данные по ссылке.',
-    downloadFailed: 'Ошибка загрузки. Проверьте ссылку или сервер.',
-    streamFailed: 'Не удалось воспроизвести онлайн. Проверьте ссылку или прокси/cookies сервера.',
+    downloadFailed: 'Ошибка загрузки. Проверьте ссылку и попробуйте снова.',
+    streamFailed: 'Не удалось воспроизвести онлайн. Проверьте ссылку или попробуйте снова.',
     retryPlayback: 'Повторить',
     youtubeEmbedFallback: 'Смотреть через плеер YouTube',
     clipboardBlocked: 'Доступ к буферу ограничен. Вставьте ссылку вручную.',
@@ -1470,11 +1594,11 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSGuideBody: 'Нажмите «Поделиться» в Safari и выберите «На экран Домой».',
     close: 'Закрыть',
     aboutLabel: 'Движок',
-    aboutValue: 'Без рекламы · Встроенный сервер',
+    aboutValue: 'Без рекламы · Быстрый движок',
     authModalTitle: 'Аккаунт',
     authModalSubtitle: 'Синхронизируйте настройки или оставайтесь гостем.',
     continueWithGoogle: 'Войти через Google',
-    googleNotConfigured: 'Google Client ID не настроен на сервере. Войдите по почте и паролю ниже.',
+    googleNotConfigured: 'Вход через Google сейчас недоступен. Войдите по почте и паролю ниже.',
     orUseEmail: 'или по почте',
     modeSignIn: 'Вход',
     modeRegister: 'Регистрация',
@@ -1773,6 +1897,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     adminLogsPause: 'Пауза',
     adminLogsResume: 'В эфире',
     adminLogsEmpty: 'Логов пока нет.',
+    adminLogsHide: 'Скрыть',
+    adminLogsShow: 'Показать логи',
     adminStatsSection: 'Статистика',
     adminStatsDesc: 'Пользователи, загрузки, платформы, хранилище и состояние сервера',
     statsRefreshBtn: 'Обновить',
@@ -1828,6 +1954,45 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsInactive: 'Выкл',
     statsConfigured: 'Настроено',
     statsNotConfigured: 'Не задано',
+    tabYoutubeLabel: 'YouTube',
+    youtubeSearchPlaceholder: 'Поиск на YouTube...',
+    youtubeSearchBtn: 'Найти',
+    youtubeBackHome: 'На главную',
+    youtubeRefreshFeed: 'Обновить ленту',
+    youtubeCategories: {
+      all: 'Все',
+      trending: 'В тренде',
+      music: 'Музыка',
+      gaming: 'Игры',
+      tech: 'Технологии',
+      news: 'Новости',
+      sports: 'Спорт',
+      learning: 'Обучение',
+      movies: 'Фильмы',
+      persian: 'Персидский',
+    },
+    youtubeSearchFilters: {
+      all: 'Все',
+      videos: 'Видео',
+      shorts: 'Shorts',
+      live: 'Эфир',
+    },
+    youtubeResultsFor: 'Результаты поиска:',
+    youtubeRecommendedTitle: 'Рекомендации',
+    youtubeUpNextTitle: 'Далее',
+    youtubeWatchBtn: 'Смотреть',
+    youtubeDownloadBtn: 'Скачать',
+    youtubeCopyLinkBtn: 'Копировать ссылку',
+    youtubeUseEmbedBtn: 'Плеер YouTube',
+    youtubeUseServerStreamBtn: 'Встроенный плеер',
+    youtubeLiveBadge: 'ЭФИР',
+    youtubeShortsBadge: 'Shorts',
+    youtubeEmptyTitle: 'Видео не найдены',
+    youtubeEmptyDesc: 'Попробуйте другой запрос или выберите другую категорию.',
+    youtubeLoadError: 'Не удалось загрузить видео с YouTube.',
+    youtubeRetryBtn: 'Повторить',
+    youtubeRecentSearches: 'Недавние запросы',
+    youtubeClearRecentSearches: 'Очистить',
   },
   zh: {
     dir: 'ltr',
@@ -1897,13 +2062,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyPlay: '播放',
     historyDelete: '从历史记录删除',
     historyTelegramStream: 'Telegram 串流',
-    historyStreamLoading: '正在连接 Telegram 串流...',
-    historyStreamError: '无法从 Telegram 串流播放此文件。',
+    historyStreamLoading: '正在加载媒体...',
+    historyStreamError: '暂时无法播放此文件。',
     historyZipUnsupported: 'ZIP 压缩包无法在线播放，请使用下载按钮。',
     invalidUrlError: '请输入有效的 http 或 https 链接。',
     inspectFailed: '无法读取链接信息，请检查后重试。',
-    downloadFailed: '下载失败，请检查链接或服务器连接。',
-    streamFailed: '在线播放失败，请检查链接或服务器代理/Cookies设置。',
+    downloadFailed: '下载失败，请检查链接并重试。',
+    streamFailed: '在线播放失败，请检查链接或稍后重试。',
     retryPlayback: '重试',
     youtubeEmbedFallback: '使用 YouTube 播放器观看',
     clipboardBlocked: '剪贴板权限受限，请手动粘贴链接。',
@@ -1948,11 +2113,11 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSGuideBody: '在 Safari 中点击“共享”按钮，然后选择“添加到主屏幕”。',
     close: '关闭',
     aboutLabel: '核心引擎',
-    aboutValue: '无广告 · 内置服务器',
+    aboutValue: '无广告 · 高速媒体引擎',
     authModalTitle: '个人账号',
     authModalSubtitle: '登录以同步偏好设置，或继续以访客身份使用。',
     continueWithGoogle: '使用 Google 登录',
-    googleNotConfigured: '服务器尚未配置 Google Client ID，请使用下方的邮箱与密码登录。',
+    googleNotConfigured: '暂时无法使用 Google 登录，请使用下方的邮箱与密码登录。',
     orUseEmail: '或使用邮箱',
     modeSignIn: '登录',
     modeRegister: '注册',
@@ -2250,6 +2415,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     adminLogsPause: '暂停',
     adminLogsResume: '实时',
     adminLogsEmpty: '暂无日志记录。',
+    adminLogsHide: '隐藏',
+    adminLogsShow: '显示日志',
     adminStatsSection: '统计数据',
     adminStatsDesc: '用户、下载量、平台分布、存储缓存与服务器运行指标',
     statsRefreshBtn: '刷新',
@@ -2305,5 +2472,44 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsInactive: '关闭',
     statsConfigured: '已配置',
     statsNotConfigured: '未配置',
+    tabYoutubeLabel: 'YouTube',
+    youtubeSearchPlaceholder: '搜索 YouTube 视频...',
+    youtubeSearchBtn: '搜索',
+    youtubeBackHome: '返回推荐',
+    youtubeRefreshFeed: '刷新推荐',
+    youtubeCategories: {
+      all: '全部',
+      trending: '热门',
+      music: '音乐',
+      gaming: '游戏',
+      tech: '科技',
+      news: '新闻',
+      sports: '体育',
+      learning: '学习',
+      movies: '电影',
+      persian: '波斯语',
+    },
+    youtubeSearchFilters: {
+      all: '全部',
+      videos: '视频',
+      shorts: 'Shorts',
+      live: '直播',
+    },
+    youtubeResultsFor: '搜索结果：',
+    youtubeRecommendedTitle: '推荐视频',
+    youtubeUpNextTitle: '接下来播放',
+    youtubeWatchBtn: '观看',
+    youtubeDownloadBtn: '下载',
+    youtubeCopyLinkBtn: '复制链接',
+    youtubeUseEmbedBtn: '使用 YouTube 播放器',
+    youtubeUseServerStreamBtn: '使用内置播放器',
+    youtubeLiveBadge: '直播',
+    youtubeShortsBadge: 'Shorts',
+    youtubeEmptyTitle: '未找到视频',
+    youtubeEmptyDesc: '请尝试其他关键词或切换分类。',
+    youtubeLoadError: '暂时无法加载 YouTube 视频。',
+    youtubeRetryBtn: '重试',
+    youtubeRecentSearches: '最近搜索',
+    youtubeClearRecentSearches: '清空',
   },
 };

@@ -113,6 +113,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     setCurrentTime(0);
     setBufferedEnd(0);
     setScrubTime(null);
+    setVideoDuration(durationSeconds || 0);
     pendingSeekRef.current = null;
   }, [src, initialStartSeconds]);
 

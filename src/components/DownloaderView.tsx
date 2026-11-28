@@ -10,6 +10,8 @@ import {
   ClipboardPaste,
   CloudDownload,
   Copy,
+  Eye,
+  EyeOff,
   Film,
   Image as ImageIcon,
   Link2,
@@ -113,6 +115,8 @@ interface DownloaderViewProps {
   authToken?: string | null;
   onPushBackOverlay?: (onClose: () => void) => void;
   onPopBackOverlay?: () => void;
+  externalUrlRequest?: { url: string; nonce: number } | null;
+  onExternalUrlConsumed?: () => void;
 }
 
 export function extractClientYouTubeId(raw: string): string | null {
@@ -256,6 +260,17 @@ export function isPinterestUrlString(raw: string): boolean {
   }
 }
 
+const TECHNICAL_ERROR_RE =
+  /(proxy|xray|server|socks|cookie|po\s*token|bgutil|yt-dlp|ytdl|ffmpeg|econn|etimedout|enotfound|connect\s|telegram|mtproto|bot\s*api|server disk|\bip\b|rate-limit|confirm you.?re not a bot|sign in to confirm|login_required|http\s*[45]\d\d|backend|پروکسی|سرور|کوکی|تلگرام)/i;
+
+function formatUserSafeError(detail: string | null | undefined, fallback: string, isAdmin?: boolean): string {
+  const trimmed = typeof detail === 'string' ? detail.trim() : '';
+  if (!trimmed) return fallback;
+  if (isAdmin) return trimmed;
+  if (TECHNICAL_ERROR_RE.test(trimmed)) return fallback;
+  return trimmed;
+}
+
 function formatDuration(sec: number | null): string | null {
   if (sec === null || !Number.isFinite(sec) || sec <= 0) return null;
   const total = Math.floor(sec);
@@ -304,8 +319,10 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   authToken = null,
   onPushBackOverlay,
   onPopBackOverlay,
+  externalUrlRequest = null,
+  onExternalUrlConsumed,
 }) => {
-  const [urlInput, setUrlInput] = useState('');
+  const [urlInput, setUrlInput] = useState(externalUrlRequest?.url || '');
   const [selectedQuality, setSelectedQuality] = useState(defaultQuality);
   const [inspecting, setInspecting] = useState(false);
   const [media, setMedia] = useState<MediaMetadata | null>(null);
@@ -357,8 +374,27 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const [adminLogsPaused, setAdminLogsPaused] = useState(false);
   const [adminLogsLoading, setAdminLogsLoading] = useState(false);
   const [adminLogsCopied, setAdminLogsCopied] = useState(false);
+  const [adminLogsHidden, setAdminLogsHidden] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('grove_admin_logs_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const adminLogBoxRef = useRef<HTMLDivElement | null>(null);
   const adminLogStickBottomRef = useRef<boolean>(true);
+
+  const toggleAdminLogsHidden = () => {
+    setAdminLogsHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('grove_admin_logs_hidden', next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   const buildAdminHeaders = (): Record<string, string> => {
     const headers: Record<string, string> = {
@@ -396,6 +432,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       setAdminLogs([]);
       return;
     }
+    if (adminLogsHidden) return;
     void fetchAdminLogs(false);
     if (adminLogsPaused) return;
     const intervalId = window.setInterval(() => {
@@ -404,7 +441,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isAdmin, authToken, apiBase, adminLogsPaused]);
+  }, [isAdmin, authToken, apiBase, adminLogsPaused, adminLogsHidden]);
 
   const filteredAdminLogs =
     adminLogLevel === 'all'
@@ -557,7 +594,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || t.inspectFailed);
+        setErrorMsg(formatUserSafeError(data.error, t.inspectFailed, isAdmin));
         setMedia(null);
         lastInspectedRef.current = '';
       } else {
@@ -662,6 +699,17 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlInput]);
+
+  const handledExternalNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalUrlRequest?.url) return;
+    if (handledExternalNonceRef.current === externalUrlRequest.nonce) return;
+    handledExternalNonceRef.current = externalUrlRequest.nonce;
+    setUrlInput(externalUrlRequest.url);
+    void inspectUrl(externalUrlRequest.url, true);
+    onExternalUrlConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalUrlRequest]);
 
   const handlePaste = async () => {
     setErrorMsg(null);
@@ -829,7 +877,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             stopPolling();
             activeJobIdRef.current = null;
             setJobStage('idle');
-            setErrorMsg(job.error || t.downloadFailed);
+            setErrorMsg(formatUserSafeError(job.error, t.downloadFailed, isAdmin));
           }
         } catch {
           stopPolling();
@@ -888,7 +936,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         } catch {
           // Not JSON or not reachable: fall back to the generic message.
         }
-        setErrorMsg(detail || t.downloadFailed);
+        setErrorMsg(formatUserSafeError(detail, t.downloadFailed, isAdmin));
         return;
       }
     } catch {
@@ -1031,7 +1079,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             kind: 'video',
             fromTelegram: true,
             loading: false,
-            error: detail || t.historyStreamError,
+            error: formatUserSafeError(detail, t.historyStreamError, isAdmin),
           });
           return;
         }
@@ -1756,7 +1804,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     // Fall back to generic streamFailed message
                   }
                   if (ytIdFromServer) setEmbedYoutubeId(ytIdFromServer);
-                  setPlayerError(detail ? `${t.streamFailed} (${detail})` : t.streamFailed);
+                  const safeDetail = isAdmin ? detail : '';
+                  setPlayerError(safeDetail ? `${t.streamFailed} (${safeDetail})` : t.streamFailed);
                 };
 
                 const isVerticalVideo = Boolean(media.isVertical) || isYouTubeShortsUrlString(media.url);
@@ -2299,129 +2348,147 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {!adminLogsHidden && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAdminLogsPaused((prev) => !prev)}
+                      title={adminLogsPaused ? t.adminLogsResume : t.adminLogsPause}
+                      aria-label={adminLogsPaused ? t.adminLogsResume : t.adminLogsPause}
+                      className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition active:scale-95 ${
+                        adminLogsPaused
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {adminLogsPaused ? (
+                        <Play className="w-3 h-3" />
+                      ) : (
+                        <Pause className="w-3 h-3" />
+                      )}
+                      <span>{adminLogsPaused ? t.adminLogsPause : t.adminLogsResume}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyAdminLogs}
+                      disabled={filteredAdminLogs.length === 0}
+                      title={adminLogsCopied ? t.adminLogsCopied : t.adminLogsCopy}
+                      aria-label={adminLogsCopied ? t.adminLogsCopied : t.adminLogsCopy}
+                      className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 transition active:scale-95"
+                    >
+                      {adminLogsCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void fetchAdminLogs(false)}
+                      title={t.adminLogsRefresh}
+                      aria-label={t.adminLogsRefresh}
+                      className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 transition active:scale-95"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${adminLogsLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearAdminLogs()}
+                      title={t.adminLogsClear}
+                      aria-label={t.adminLogsClear}
+                      className="h-8 w-8 rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 transition active:scale-95"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
-                  onClick={() => setAdminLogsPaused((prev) => !prev)}
-                  title={adminLogsPaused ? t.adminLogsResume : t.adminLogsPause}
-                  aria-label={adminLogsPaused ? t.adminLogsResume : t.adminLogsPause}
-                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition active:scale-95 ${
-                    adminLogsPaused
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                  }`}
+                  onClick={toggleAdminLogsHidden}
+                  title={adminLogsHidden ? t.adminLogsShow : t.adminLogsHide}
+                  aria-label={adminLogsHidden ? t.adminLogsShow : t.adminLogsHide}
+                  className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/10 dark:hover:bg-white/15 transition active:scale-95"
                 >
-                  {adminLogsPaused ? (
-                    <Play className="w-3 h-3" />
-                  ) : (
-                    <Pause className="w-3 h-3" />
-                  )}
-                  <span>{adminLogsPaused ? t.adminLogsPause : t.adminLogsResume}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopyAdminLogs}
-                  disabled={filteredAdminLogs.length === 0}
-                  title={adminLogsCopied ? t.adminLogsCopied : t.adminLogsCopy}
-                  aria-label={adminLogsCopied ? t.adminLogsCopied : t.adminLogsCopy}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 transition active:scale-95"
-                >
-                  {adminLogsCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void fetchAdminLogs(false)}
-                  title={t.adminLogsRefresh}
-                  aria-label={t.adminLogsRefresh}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 transition active:scale-95"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${adminLogsLoading ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleClearAdminLogs()}
-                  title={t.adminLogsClear}
-                  aria-label={t.adminLogsClear}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 transition active:scale-95"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  {adminLogsHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  {adminLogsHidden && <span>{t.adminLogsShow}</span>}
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/5 dark:border-white/10">
-              {(
-                [
-                  { id: 'all', label: t.adminLogsAll },
-                  { id: 'info', label: t.adminLogsInfo },
-                  { id: 'warn', label: t.adminLogsWarn },
-                  { id: 'error', label: t.adminLogsError },
-                ] as const
-              ).map((tab) => {
-                const active = adminLogLevel === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setAdminLogLevel(tab.id)}
-                    className={`h-7 rounded-lg text-[11px] font-semibold transition ${
-                      active
-                        ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              ref={adminLogBoxRef}
-              onScroll={handleAdminLogScroll}
-              dir="ltr"
-              className="h-64 overflow-y-auto rounded-xl bg-zinc-950/90 dark:bg-black/60 border border-black/15 dark:border-white/10 p-3 font-mono text-[11px] leading-relaxed text-zinc-200 space-y-1.5 text-left"
-            >
-              {filteredAdminLogs.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-zinc-500 text-xs font-sans">
-                  {t.adminLogsEmpty}
-                </div>
-              ) : (
-                filteredAdminLogs.map((entry) => {
-                  const timeStr = entry.timestamp.length >= 19 ? entry.timestamp.slice(11, 19) : entry.timestamp;
-                  const levelCls =
-                    entry.level === 'error'
-                      ? 'text-red-400 bg-red-500/15 border-red-500/30'
-                      : entry.level === 'warn'
-                        ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
-                        : 'text-sky-300 bg-sky-500/15 border-sky-500/30';
-                  return (
-                    <div
-                      key={entry.id}
-                      className="flex items-start gap-2 border-b border-white/[0.05] pb-1 last:border-b-0 last:pb-0 break-words"
-                    >
-                      <span className="text-zinc-500 tabular-nums shrink-0">{timeStr}</span>
-                      <span
-                        className={`px-1.5 py-0.2 rounded border text-[9px] font-bold uppercase tracking-wider shrink-0 ${levelCls}`}
-                      >
-                        {entry.level}
-                      </span>
-                      <span className="text-zinc-400 shrink-0">[{entry.source}]</span>
-                      <span
-                        className={`min-w-0 flex-1 whitespace-pre-wrap break-all ${
-                          entry.level === 'error'
-                            ? 'text-red-200'
-                            : entry.level === 'warn'
-                              ? 'text-amber-100'
-                              : 'text-zinc-200'
+            {!adminLogsHidden && (
+              <>
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/5 dark:border-white/10">
+                  {(
+                    [
+                      { id: 'all', label: t.adminLogsAll },
+                      { id: 'info', label: t.adminLogsInfo },
+                      { id: 'warn', label: t.adminLogsWarn },
+                      { id: 'error', label: t.adminLogsError },
+                    ] as const
+                  ).map((tab) => {
+                    const active = adminLogLevel === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setAdminLogLevel(tab.id)}
+                        className={`h-7 rounded-lg text-[11px] font-semibold transition ${
+                          active
+                            ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                            : 'text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white'
                         }`}
                       >
-                        {entry.message}
-                      </span>
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  ref={adminLogBoxRef}
+                  onScroll={handleAdminLogScroll}
+                  dir="ltr"
+                  className="h-64 overflow-y-auto rounded-xl bg-zinc-950/90 dark:bg-black/60 border border-black/15 dark:border-white/10 p-3 font-mono text-[11px] leading-relaxed text-zinc-200 space-y-1.5 text-left"
+                >
+                  {filteredAdminLogs.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-zinc-500 text-xs font-sans">
+                      {t.adminLogsEmpty}
                     </div>
-                  );
-                })
-              )}
-            </div>
+                  ) : (
+                    filteredAdminLogs.map((entry) => {
+                      const timeStr = entry.timestamp.length >= 19 ? entry.timestamp.slice(11, 19) : entry.timestamp;
+                      const levelCls =
+                        entry.level === 'error'
+                          ? 'text-red-400 bg-red-500/15 border-red-500/30'
+                          : entry.level === 'warn'
+                            ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+                            : 'text-sky-300 bg-sky-500/15 border-sky-500/30';
+                      return (
+                        <div
+                          key={entry.id}
+                          className="flex items-start gap-2 border-b border-white/[0.05] pb-1 last:border-b-0 last:pb-0 break-words"
+                        >
+                          <span className="text-zinc-500 tabular-nums shrink-0">{timeStr}</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded border text-[9px] font-bold uppercase tracking-wider shrink-0 ${levelCls}`}
+                          >
+                            {entry.level}
+                          </span>
+                          <span className="text-zinc-400 shrink-0">[{entry.source}]</span>
+                          <span
+                            className={`min-w-0 flex-1 whitespace-pre-wrap break-all ${
+                              entry.level === 'error'
+                                ? 'text-red-200'
+                                : entry.level === 'warn'
+                                  ? 'text-amber-100'
+                                  : 'text-zinc-200'
+                            }`}
+                          >
+                            {entry.message}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 
