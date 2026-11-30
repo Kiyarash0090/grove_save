@@ -1,20 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  BookmarkCheck,
   Check,
   CheckCircle2,
   Clock,
   Copy,
   Film,
   History,
+  Loader2,
+  LogIn,
   Play,
   RefreshCw,
   Search,
   Sparkles,
   Tv,
+  UserCheck,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import type { AppLanguage, TranslationDict } from '../i18n';
@@ -24,6 +30,7 @@ export interface YouTubeVideoItem {
   id: string;
   url: string;
   title: string;
+  channelId?: string | null;
   channelName: string;
   channelAvatar: string | null;
   channelVerified: boolean;
@@ -39,6 +46,7 @@ export interface YouTubeVideoItem {
 interface YouTubeWatchDetails {
   id: string;
   title: string;
+  channelId?: string | null;
   channelName: string;
   channelAvatar: string | null;
   subscriberCountText: string | null;
@@ -46,6 +54,38 @@ interface YouTubeWatchDetails {
   publishedText: string | null;
   durationSeconds?: number | null;
   description: string | null;
+}
+
+interface YouTubeChannelSummary {
+  channelId: string;
+  channelName: string;
+  channelHandle: string | null;
+  channelAvatar: string | null;
+  channelVerified: boolean;
+  subscriberCountText: string | null;
+}
+
+interface YouTubeChannelInfo extends YouTubeChannelSummary {
+  channelUrl: string;
+  channelBanner: string | null;
+  videoCountText: string | null;
+  description: string | null;
+  isFollowed: boolean;
+}
+
+interface FollowedYouTubeChannel extends YouTubeChannelSummary {
+  id: string;
+  followedAt: number;
+}
+
+interface ChannelSeed {
+  channelId?: string | null;
+  videoId?: string | null;
+  channelName: string;
+  channelHandle?: string | null;
+  channelAvatar?: string | null;
+  channelVerified?: boolean;
+  subscriberCountText?: string | null;
 }
 
 function parseDurationTextToSeconds(text: string | null | undefined): number | null {
@@ -66,6 +106,7 @@ function parseDurationTextToSeconds(text: string | null | undefined): number | n
 
 type CategoryId =
   | 'all'
+  | 'followed'
   | 'trending'
   | 'persian'
   | 'music'
@@ -77,12 +118,17 @@ type CategoryId =
   | 'movies';
 
 type SearchFilterId = 'all' | 'videos' | 'shorts' | 'live';
+type ChannelTabId = 'videos' | 'shorts' | 'live';
 
 interface YouTubeViewProps {
   t: TranslationDict;
   language: AppLanguage;
   apiBase: string;
   defaultQuality: string;
+  isAuthenticated?: boolean;
+  authLoading?: boolean;
+  authToken?: string | null;
+  onOpenAuth?: () => void;
   onOpenInDownloader: (url: string) => void;
   onPushBackOverlay?: (onClose: () => void) => void;
   onPopBackOverlay?: () => void;
@@ -121,6 +167,10 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   language,
   apiBase,
   defaultQuality,
+  isAuthenticated = false,
+  authLoading = false,
+  authToken = null,
+  onOpenAuth,
   onOpenInDownloader,
   onPushBackOverlay,
   onPopBackOverlay,
@@ -134,6 +184,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [activeQuery, setActiveQuery] = useState<string | null>(null);
   const [searchFilter, setSearchFilter] = useState<SearchFilterId>('all');
   const [searchItems, setSearchItems] = useState<YouTubeVideoItem[]>([]);
+  const [searchChannels, setSearchChannels] = useState<YouTubeChannelSummary[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
@@ -151,17 +202,38 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [streamRetryNonce, setStreamRetryNonce] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Channel detail view state
+  const [activeChannelSeed, setActiveChannelSeed] = useState<ChannelSeed | null>(null);
+  const [channelTab, setChannelTab] = useState<ChannelTabId>('videos');
+  const [channelInfo, setChannelInfo] = useState<YouTubeChannelInfo | null>(null);
+  const [channelVideos, setChannelVideos] = useState<YouTubeVideoItem[]>([]);
+  const [channelLoading, setChannelLoading] = useState(false);
+  const [channelError, setChannelError] = useState<string | null>(null);
+  const [descExpanded, setDescExpanded] = useState(false);
+
+  // Followed channels state (persisted in SQLite per user)
+  const [followedChannels, setFollowedChannels] = useState<FollowedYouTubeChannel[]>([]);
+  const [followedLoading, setFollowedLoading] = useState(false);
+  const [followBusyIds, setFollowBusyIds] = useState<Record<string, boolean>>({});
+
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const [failedBanner, setFailedBanner] = useState(false);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
 
+  const followedChannelIds = useMemo(
+    () => new Set(followedChannels.map((c) => c.channelId)),
+    [followedChannels]
+  );
+
   const categoriesList: Array<{ id: CategoryId; label: string }> =
     language === 'fa'
       ? [
           { id: 'all', label: t.youtubeCategories.all },
+          { id: 'followed', label: t.youtubeFollowedTab },
           { id: 'persian', label: t.youtubeCategories.persian },
           { id: 'trending', label: t.youtubeCategories.trending },
           { id: 'music', label: t.youtubeCategories.music },
@@ -174,6 +246,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         ]
       : [
           { id: 'all', label: t.youtubeCategories.all },
+          { id: 'followed', label: t.youtubeFollowedTab },
           { id: 'trending', label: t.youtubeCategories.trending },
           { id: 'music', label: t.youtubeCategories.music },
           { id: 'gaming', label: t.youtubeCategories.gaming },
@@ -185,15 +258,57 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           { id: 'persian', label: t.youtubeCategories.persian },
         ];
 
+  const buildAuthHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'X-Requested-With': 'GroveSave',
+    };
+    if (authToken) {
+      headers.Authorization = `Bearer ${authToken}`;
+    }
+    return headers;
+  }, [authToken]);
+
+  const fetchFollowedChannels = useCallback(async () => {
+    if (!isAuthenticated) {
+      setFollowedChannels([]);
+      setFollowedLoading(false);
+      return;
+    }
+    setFollowedLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/api/youtube/channels/followed`, {
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
+      if (Array.isArray(data.channels)) {
+        setFollowedChannels(data.channels);
+      }
+    } catch {
+      // Ignore silent background load error
+    } finally {
+      setFollowedLoading(false);
+    }
+  }, [apiBase, buildAuthHeaders, isAuthenticated]);
+
   const fetchFeed = useCallback(
     async (cat: CategoryId, refresh = false) => {
+      if (!isAuthenticated || cat === 'followed') {
+        setFeedLoading(false);
+        return;
+      }
       setFeedLoading(true);
       setFeedError(null);
       try {
         const res = await fetch(
           `${apiBase}/api/youtube/feed?category=${encodeURIComponent(cat)}&hl=${encodeURIComponent(language)}${
             refresh ? '&refresh=1' : ''
-          }`
+          }`,
+          {
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          }
         );
         const data = (await res.json()) as { items?: YouTubeVideoItem[]; error?: string };
         if (!res.ok) {
@@ -206,18 +321,194 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         setFeedLoading(false);
       }
     },
-    [apiBase, language, t.youtubeLoadError]
+    [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
   );
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      setFeedItems([]);
+      setSearchItems([]);
+      setSearchChannels([]);
+      setActiveQuery(null);
+      setWatchingVideo(null);
+      setActiveChannelSeed(null);
+      setChannelInfo(null);
+      setChannelVideos([]);
+      setFollowedChannels([]);
+      setFeedError(null);
+      setSearchError(null);
+      setChannelError(null);
+      setFeedLoading(false);
+      return;
+    }
+    void fetchFollowedChannels();
+  }, [isAuthenticated, fetchFollowedChannels]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (category === 'followed') {
+      setFeedLoading(false);
+      setFeedError(null);
+      void fetchFollowedChannels();
+      return;
+    }
     void fetchFeed(category, false);
-  }, [category, fetchFeed]);
+  }, [category, fetchFeed, fetchFollowedChannels, isAuthenticated]);
+
+  const fetchChannelPage = useCallback(
+    async (seed: ChannelSeed, tab: ChannelTabId) => {
+      if (!isAuthenticated) return;
+      setChannelLoading(true);
+      setChannelError(null);
+      setFailedBanner(false);
+      try {
+        const params = new URLSearchParams();
+        if (seed.channelId) params.set('channelId', seed.channelId);
+        if (seed.videoId) params.set('videoId', seed.videoId);
+        if (!seed.channelId && seed.channelName) params.set('q', seed.channelName);
+        params.set('tab', tab);
+        params.set('hl', language);
+
+        const res = await fetch(`${apiBase}/api/youtube/channel?${params.toString()}`, {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+        const data = (await res.json()) as {
+          channel?: YouTubeChannelInfo | null;
+          videos?: YouTubeVideoItem[];
+          error?: string;
+        };
+        if (!res.ok || !data.channel) {
+          throw new Error(data.error || t.youtubeChannelLoadError);
+        }
+        setChannelInfo(data.channel);
+        setChannelVideos(Array.isArray(data.videos) ? data.videos : []);
+      } catch {
+        setChannelError(t.youtubeChannelLoadError);
+      } finally {
+        setChannelLoading(false);
+      }
+    },
+    [apiBase, buildAuthHeaders, isAuthenticated, language, t.youtubeChannelLoadError]
+  );
+
+  const openChannelView = useCallback(
+    (seed: ChannelSeed) => {
+      if (!isAuthenticated) return;
+      const wasInChannel = Boolean(activeChannelSeed);
+      const nextSeed: ChannelSeed = {
+        channelId: seed.channelId || null,
+        videoId: seed.videoId || null,
+        channelName: seed.channelName || 'YouTube',
+        channelHandle: seed.channelHandle || null,
+        channelAvatar: seed.channelAvatar || null,
+        channelVerified: Boolean(seed.channelVerified),
+        subscriberCountText: seed.subscriberCountText || null,
+      };
+      setWatchingVideo(null);
+      setActiveChannelSeed(nextSeed);
+      setChannelInfo(null);
+      setChannelVideos([]);
+      setChannelTab('videos');
+      setDescExpanded(false);
+      if (!wasInChannel) {
+        onPushBackOverlay?.(() => {
+          setActiveChannelSeed(null);
+          setChannelInfo(null);
+          setChannelVideos([]);
+          setChannelError(null);
+        });
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void fetchChannelPage(nextSeed, 'videos');
+    },
+    [activeChannelSeed, fetchChannelPage, isAuthenticated, onPushBackOverlay]
+  );
+
+  const closeChannelView = useCallback(() => {
+    setActiveChannelSeed(null);
+    setChannelInfo(null);
+    setChannelVideos([]);
+    setChannelError(null);
+    onPopBackOverlay?.();
+  }, [onPopBackOverlay]);
+
+  const toggleFollowChannel = useCallback(
+    async (target: {
+      channelId: string;
+      channelName: string;
+      channelHandle?: string | null;
+      channelAvatar?: string | null;
+      channelVerified?: boolean;
+      subscriberCountText?: string | null;
+    }) => {
+      if (!isAuthenticated || !target.channelId) return;
+      const cid = target.channelId;
+      if (followBusyIds[cid]) return;
+
+      const currentlyFollowed = followedChannelIds.has(cid);
+      setFollowBusyIds((prev) => ({ ...prev, [cid]: true }));
+
+      try {
+        if (currentlyFollowed) {
+          const res = await fetch(`${apiBase}/api/youtube/channels/follow/${encodeURIComponent(cid)}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          });
+          if (!res.ok) throw new Error('Unfollow failed');
+          const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
+          if (Array.isArray(data.channels)) {
+            setFollowedChannels(data.channels);
+          } else {
+            setFollowedChannels((prev) => prev.filter((c) => c.channelId !== cid));
+          }
+          setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: false } : prev));
+        } else {
+          const res = await fetch(`${apiBase}/api/youtube/channels/follow`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              ...buildAuthHeaders(),
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              channelId: cid,
+              channelName: target.channelName,
+              channelHandle: target.channelHandle || null,
+              channelAvatar: target.channelAvatar || null,
+              channelVerified: Boolean(target.channelVerified),
+              subscriberCountText: target.subscriberCountText || null,
+            }),
+          });
+          if (!res.ok) throw new Error('Follow failed');
+          const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
+          if (Array.isArray(data.channels)) {
+            setFollowedChannels(data.channels);
+          }
+          setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: true } : prev));
+        }
+      } catch {
+        // Refresh from server to stay consistent
+        void fetchFollowedChannels();
+      } finally {
+        setFollowBusyIds((prev) => {
+          const next = { ...prev };
+          delete next[cid];
+          return next;
+        });
+      }
+    },
+    [apiBase, buildAuthHeaders, fetchFollowedChannels, followBusyIds, followedChannelIds, isAuthenticated]
+  );
 
   const executeSearch = useCallback(
     async (rawQuery: string, filter: SearchFilterId = 'all') => {
+      if (!isAuthenticated) return;
       const q = rawQuery.trim();
       if (!q) {
         setActiveQuery(null);
+        setSearchChannels([]);
         return;
       }
       setSearchInput(q);
@@ -226,6 +517,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       setDropdownOpen(false);
       setHighlightedIdx(-1);
       setWatchingVideo(null);
+      setActiveChannelSeed(null);
 
       setRecentSearches((prev) => {
         const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 8);
@@ -239,26 +531,35 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         const res = await fetch(
           `${apiBase}/api/youtube/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(
             filter
-          )}&hl=${encodeURIComponent(language)}`
+          )}&hl=${encodeURIComponent(language)}`,
+          {
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          }
         );
-        const data = (await res.json()) as { items?: YouTubeVideoItem[]; error?: string };
+        const data = (await res.json()) as {
+          items?: YouTubeVideoItem[];
+          channels?: YouTubeChannelSummary[];
+          error?: string;
+        };
         if (!res.ok) {
           throw new Error(data.error || t.youtubeLoadError);
         }
         setSearchItems(Array.isArray(data.items) ? data.items : []);
+        setSearchChannels(Array.isArray(data.channels) ? data.channels : []);
       } catch {
         setSearchError(t.youtubeLoadError);
       } finally {
         setSearchLoading(false);
       }
     },
-    [apiBase, language, t.youtubeLoadError]
+    [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
   );
 
   // Live autocomplete suggestions
   useEffect(() => {
     const q = searchInput.trim();
-    if (!dropdownOpen || !q) {
+    if (!isAuthenticated || !dropdownOpen || !q) {
       setSuggestions([]);
       return;
     }
@@ -269,7 +570,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       try {
         const res = await fetch(
           `${apiBase}/api/youtube/suggest?q=${encodeURIComponent(q)}&hl=${encodeURIComponent(language)}`,
-          { signal: ctrl.signal }
+          {
+            signal: ctrl.signal,
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          }
         );
         if (!res.ok) return;
         const data = (await res.json()) as { suggestions?: string[] };
@@ -285,7 +590,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [searchInput, dropdownOpen, apiBase, language]);
+  }, [searchInput, dropdownOpen, apiBase, language, isAuthenticated, buildAuthHeaders]);
 
   // Close autocomplete dropdown on outside click
   useEffect(() => {
@@ -300,7 +605,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
   // Load related videos + rich watch details when watching a video
   useEffect(() => {
-    if (!watchingVideo) {
+    if (!isAuthenticated || !watchingVideo) {
       setWatchDetails(null);
       setRelatedVideos([]);
       return;
@@ -312,7 +617,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     setUseYoutubeEmbed(false);
     setStreamRetryNonce(0);
 
-    fetch(`${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(language)}`)
+    fetch(
+      `${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(language)}`,
+      {
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      }
+    )
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { items?: YouTubeVideoItem[]; details?: YouTubeWatchDetails | null } | null) => {
         if (cancelled || !data) return;
@@ -327,7 +638,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [watchingVideo?.id, apiBase, language]);
+  }, [watchingVideo?.id, apiBase, language, isAuthenticated, buildAuthHeaders]);
 
   const openWatchVideo = (video: YouTubeVideoItem) => {
     const wasWatching = Boolean(watchingVideo);
@@ -345,11 +656,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
   const handleBackToHome = () => {
     setActiveQuery(null);
+    setSearchChannels([]);
     setSearchInput('');
     setSearchError(null);
     setDropdownOpen(false);
     if (watchingVideo) {
       closeWatchVideo();
+    }
+    if (activeChannelSeed) {
+      closeChannelView();
     }
   };
 
@@ -396,6 +711,206 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       ? '1080p'
       : defaultQuality || '720p';
 
+  const renderVideoGrid = (videos: YouTubeVideoItem[], hideChannelClick = false) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7">
+      {videos.map((video) => (
+        <article
+          key={video.id}
+          onClick={() => openWatchVideo(video)}
+          className="group cursor-pointer flex flex-col"
+        >
+          {/* Thumbnail */}
+          <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
+            {!failedThumbs[video.id] ? (
+              <img
+                src={video.thumbnail}
+                alt={video.title}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setFailedThumbs((prev) => ({ ...prev, [video.id]: true }))}
+                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-800 to-zinc-950 text-white/60">
+                <YouTubeIcon className="w-7 h-7 text-red-500/80" />
+              </div>
+            )}
+
+            {/* Subtle Hover Play Overlay */}
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center pointer-events-none">
+              <span className="w-11 h-11 rounded-full bg-black/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 shadow-lg">
+                <Play className="w-5 h-5 fill-current ms-0.5" />
+              </span>
+            </div>
+
+            {/* Quick Download Action Button */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenInDownloader(video.url);
+              }}
+              aria-label={t.youtubeDownloadBtn}
+              title={t.youtubeDownloadBtn}
+              className="absolute top-2 end-2 min-h-[34px] min-w-[34px] px-2 rounded-lg bg-black/70 hover:bg-red-600 text-white backdrop-blur-md flex items-center justify-center gap-1 text-[11px] font-semibold opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all active:scale-95"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Duration / Live / Shorts Indicator */}
+            {(video.durationText || video.isLive || video.isShort) && (
+              <span
+                className={`absolute bottom-2 end-2 px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums leading-none flex items-center gap-1 ${
+                  video.isLive
+                    ? 'bg-red-600 text-white'
+                    : 'bg-black/80 text-white backdrop-blur-sm'
+                }`}
+              >
+                {video.isLive ? (
+                  t.youtubeLiveBadge
+                ) : video.isShort ? (
+                  t.youtubeShortsBadge
+                ) : (
+                  <>
+                    <Clock className="w-2.5 h-2.5 opacity-80 hidden" />
+                    <span>{video.durationText}</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+
+          {/* Card Details (Channel Avatar + Title + Unboxed Metadata) */}
+          <div className="flex items-start gap-3 mt-3 px-0.5">
+            {!hideChannelClick && (
+              <button
+                type="button"
+                aria-label={`${t.youtubeOpenChannelLabel}: ${video.channelName}`}
+                title={t.youtubeOpenChannelLabel}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openChannelView({
+                    channelId: video.channelId,
+                    videoId: video.id,
+                    channelName: video.channelName,
+                    channelAvatar: video.channelAvatar,
+                    channelVerified: video.channelVerified,
+                  });
+                }}
+                className="shrink-0 mt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 transition-transform hover:scale-105 cursor-pointer"
+              >
+                {video.channelAvatar && !failedAvatars[video.id] ? (
+                  <img
+                    src={video.channelAvatar}
+                    alt={video.channelName}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedAvatars((prev) => ({ ...prev, [video.id]: true }))}
+                    className="w-9 h-9 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-red-600/12 text-red-600 dark:text-red-400 text-xs font-bold flex items-center justify-center">
+                    {(video.channelName || 'Y').charAt(0).toUpperCase()}
+                  </div>
+                )}
+              </button>
+            )}
+
+            <div className="min-w-0 flex-1 space-y-1">
+              <h3 className="text-sm font-semibold text-black dark:text-white line-clamp-2 leading-snug group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors">
+                {video.title}
+              </h3>
+              {!hideChannelClick && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openChannelView({
+                      channelId: video.channelId,
+                      videoId: video.id,
+                      channelName: video.channelName,
+                      channelAvatar: video.channelAvatar,
+                      channelVerified: video.channelVerified,
+                    });
+                  }}
+                  className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors truncate max-w-full text-start cursor-pointer"
+                >
+                  <span className="truncate hover:underline">{video.channelName}</span>
+                  {video.channelVerified && (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                  )}
+                </button>
+              )}
+              {(video.viewCountText || video.publishedText) && (
+                <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                  {video.viewCountText && <span className="truncate">{video.viewCountText}</span>}
+                  {video.viewCountText && video.publishedText && <span aria-hidden="true">·</span>}
+                  {video.publishedText && <span className="truncate">{video.publishedText}</span>}
+                </div>
+              )}
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+
+  if (!isAuthenticated) {
+    if (authLoading) {
+      return (
+        <div className="max-w-xl mx-auto pb-28 pt-10 flex items-center justify-center">
+          <div className="theme-surface w-full rounded-3xl border p-8 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-7 h-7 animate-spin text-red-500" />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="max-w-xl mx-auto pb-28 pt-6 sm:pt-12">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+          className="theme-surface neon-red-box rounded-3xl border p-7 sm:p-10 text-center space-y-5"
+        >
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-red-600 text-white flex items-center justify-center shadow-[0_8px_24px_rgba(220,38,38,0.38)]">
+            <YouTubeIcon className="w-7 h-7" />
+          </div>
+
+          <div className="space-y-2">
+            <h1 className="text-lg sm:text-xl font-bold text-black dark:text-white tracking-tight">
+              {t.youtubeAuthTitle}
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed max-w-md mx-auto">
+              {t.youtubeAuthDesc}
+            </p>
+          </div>
+
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.()}
+              className="min-h-[46px] px-6 rounded-full bg-gradient-to-b from-red-500 to-red-600 hover:from-red-500 hover:to-red-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-[0_6px_20px_rgba(220,38,38,0.35),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-95 transition-all cursor-pointer"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>{t.youtubeAuthBtn}</span>
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  const activeWatchChannelId = watchDetails?.channelId || watchingVideo?.channelId || null;
+  const activeWatchChannelFollowed = activeWatchChannelId
+    ? followedChannelIds.has(activeWatchChannelId)
+    : false;
+  const currentChannelId = channelInfo?.channelId || activeChannelSeed?.channelId || null;
+  const currentChannelFollowed = currentChannelId
+    ? followedChannelIds.has(currentChannelId) || Boolean(channelInfo?.isFollowed)
+    : false;
+
   return (
     <div className="max-w-7xl mx-auto pb-28 space-y-5">
       {/* Top YouTube Search & Brand Bar */}
@@ -412,7 +927,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             <span className="text-lg font-bold tracking-tight">YouTube</span>
           </button>
 
-          {!activeQuery && !watchingVideo && (
+          {!activeQuery && !watchingVideo && !activeChannelSeed && category !== 'followed' && (
             <button
               type="button"
               onClick={() => void fetchFeed(category, true)}
@@ -528,7 +1043,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
         {/* Desktop Refresh / Back to Feed button */}
         <div className="hidden sm:flex items-center gap-2 shrink-0">
-          {activeQuery || watchingVideo ? (
+          {activeQuery || watchingVideo || activeChannelSeed ? (
             <button
               type="button"
               onClick={handleBackToHome}
@@ -537,7 +1052,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
               <span>{t.youtubeBackHome}</span>
             </button>
-          ) : (
+          ) : category !== 'followed' ? (
             <button
               type="button"
               onClick={() => void fetchFeed(category, true)}
@@ -549,7 +1064,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${feedLoading ? 'animate-spin' : ''}`} />
               <span>{t.youtubeRefreshFeed}</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -562,14 +1077,16 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-5"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <button
               type="button"
               onClick={closeWatchVideo}
-              className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
+              className="min-h-[40px] max-w-[46vw] sm:max-w-[280px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0"
             >
-              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
-              <span>{activeQuery ? t.youtubeResultsFor : t.youtubeBackHome}</span>
+              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4 shrink-0" /> : <ArrowLeft className="w-4 h-4 shrink-0" />}
+              <span className="truncate">
+                {activeChannelSeed ? activeChannelSeed.channelName : activeQuery ? t.youtubeResultsFor : t.youtubeBackHome}
+              </span>
             </button>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -671,15 +1188,29 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   {watchDetails?.title || watchingVideo.title}
                 </h1>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openChannelView({
+                        channelId: activeWatchChannelId,
+                        videoId: watchingVideo.id,
+                        channelName: watchDetails?.channelName || watchingVideo.channelName,
+                        channelAvatar: watchDetails?.channelAvatar || watchingVideo.channelAvatar,
+                        channelVerified: watchingVideo.channelVerified,
+                        subscriberCountText: watchDetails?.subscriberCountText || null,
+                      })
+                    }
+                    aria-label={t.youtubeOpenChannelLabel}
+                    className="w-full sm:w-auto sm:flex-1 flex items-center gap-3 min-w-0 text-start group cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                  >
                     {(watchDetails?.channelAvatar || watchingVideo.channelAvatar) && !failedAvatars[watchingVideo.id] ? (
                       <img
                         src={watchDetails?.channelAvatar || watchingVideo.channelAvatar || ''}
                         alt={watchDetails?.channelName || watchingVideo.channelName}
                         referrerPolicy="no-referrer"
                         onError={() => setFailedAvatars((prev) => ({ ...prev, [watchingVideo.id]: true }))}
-                        className="w-10 h-10 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
+                        className="w-10 h-10 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 group-hover:scale-105 transition-transform"
                       />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 font-bold text-sm flex items-center justify-center shrink-0">
@@ -687,42 +1218,82 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       </div>
                     )}
 
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-sm font-semibold text-black dark:text-white truncate">
-                        <span className="truncate">{watchDetails?.channelName || watchingVideo.channelName}</span>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-black dark:text-white min-w-0">
+                        <span className="truncate group-hover:underline">
+                          {watchDetails?.channelName || watchingVideo.channelName}
+                        </span>
                         {watchingVideo.channelVerified && (
                           <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        {watchDetails?.subscriberCountText && <span>{watchDetails.subscriberCountText}</span>}
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {watchDetails?.subscriberCountText && (
+                          <span className="whitespace-nowrap">{watchDetails.subscriberCountText}</span>
+                        )}
                         {(watchDetails?.viewCountText || watchingVideo.viewCountText) && (
                           <>
                             {watchDetails?.subscriberCountText && <span aria-hidden="true">·</span>}
-                            <span>{watchDetails?.viewCountText || watchingVideo.viewCountText}</span>
+                            <span className="whitespace-nowrap">
+                              {watchDetails?.viewCountText || watchingVideo.viewCountText}
+                            </span>
                           </>
                         )}
                         {(watchDetails?.publishedText || watchingVideo.publishedText) && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span>{watchDetails?.publishedText || watchingVideo.publishedText}</span>
+                            <span className="whitespace-nowrap">
+                              {watchDetails?.publishedText || watchingVideo.publishedText}
+                            </span>
                           </>
                         )}
                       </div>
                     </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStreamError(null);
-                      setUseYoutubeEmbed((v) => !v);
-                    }}
-                    className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition whitespace-nowrap shrink-0"
-                  >
-                    <Tv className="w-3.5 h-3.5" />
-                    <span>{useYoutubeEmbed ? t.youtubeUseServerStreamBtn : t.youtubeUseEmbedBtn}</span>
                   </button>
+
+                  <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto sm:justify-end shrink-0">
+                    {activeWatchChannelId && (
+                      <button
+                        type="button"
+                        disabled={Boolean(followBusyIds[activeWatchChannelId])}
+                        onClick={() =>
+                          void toggleFollowChannel({
+                            channelId: activeWatchChannelId,
+                            channelName: watchDetails?.channelName || watchingVideo.channelName,
+                            channelAvatar: watchDetails?.channelAvatar || watchingVideo.channelAvatar,
+                            channelVerified: watchingVideo.channelVerified,
+                            subscriberCountText: watchDetails?.subscriberCountText || null,
+                          })
+                        }
+                        className={`min-h-[40px] px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                          activeWatchChannelFollowed
+                            ? 'border border-black/15 dark:border-white/20 bg-black/[0.06] dark:bg-white/[0.1] text-black dark:text-white hover:bg-black/[0.1] dark:hover:bg-white/[0.15]'
+                            : 'bg-red-600 hover:bg-red-700 text-white shadow-sm shadow-red-600/25'
+                        }`}
+                      >
+                        {followBusyIds[activeWatchChannelId] ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : activeWatchChannelFollowed ? (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        ) : (
+                          <UserPlus className="w-3.5 h-3.5" />
+                        )}
+                        <span>{activeWatchChannelFollowed ? t.youtubeFollowingBtn : t.youtubeFollowBtn}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStreamError(null);
+                        setUseYoutubeEmbed((v) => !v);
+                      }}
+                      className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition whitespace-nowrap shrink-0"
+                    >
+                      <Tv className="w-3.5 h-3.5" />
+                      <span>{useYoutubeEmbed ? t.youtubeUseServerStreamBtn : t.youtubeUseEmbedBtn}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -789,9 +1360,22 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           <h3 className="text-xs font-semibold text-black dark:text-white line-clamp-2 leading-snug">
                             {rel.title}
                           </h3>
-                          <div className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate mt-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openChannelView({
+                                channelId: rel.channelId,
+                                videoId: rel.id,
+                                channelName: rel.channelName,
+                                channelAvatar: rel.channelAvatar,
+                                channelVerified: rel.channelVerified,
+                              });
+                            }}
+                            className="text-[11px] text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:underline truncate mt-1 block max-w-full text-start cursor-pointer"
+                          >
                             {rel.channelName}
-                          </div>
+                          </button>
                           {(rel.viewCountText || rel.publishedText) && (
                             <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate tabular-nums">
                               {[rel.viewCountText, rel.publishedText].filter(Boolean).join(' · ')}
@@ -820,6 +1404,244 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               )}
             </div>
           </div>
+        </motion.div>
+      ) : activeChannelSeed ? (
+        /* Channel Profile & Videos View */
+        <motion.div
+          key={`channel-${activeChannelSeed.channelId || activeChannelSeed.channelName}`}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="space-y-5"
+        >
+          {/* Channel Top Navigation Bar */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={closeChannelView}
+              className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+              <span>{t.youtubeBackHome}</span>
+            </button>
+          </div>
+
+          {/* Channel Hero Card */}
+          <div className="theme-surface rounded-3xl border border-black/10 dark:border-white/15 overflow-hidden">
+            {/* Banner */}
+            {channelInfo?.channelBanner && !failedBanner ? (
+              <div className="relative h-28 sm:h-44 w-full bg-zinc-200 dark:bg-zinc-900 overflow-hidden">
+                <img
+                  src={channelInfo.channelBanner}
+                  alt={channelInfo.channelName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedBanner(true)}
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+              </div>
+            ) : (
+              <div className="h-20 sm:h-28 w-full bg-gradient-to-r from-red-600/20 via-rose-500/10 to-zinc-500/10 dark:from-red-900/30 dark:via-zinc-900/60 dark:to-zinc-950/60" />
+            )}
+
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0 flex-1">
+                  {(channelInfo?.channelAvatar || activeChannelSeed.channelAvatar) &&
+                  !failedAvatars[`ch-${currentChannelId || activeChannelSeed.channelName}`] ? (
+                    <img
+                      src={channelInfo?.channelAvatar || activeChannelSeed.channelAvatar || ''}
+                      alt={channelInfo?.channelName || activeChannelSeed.channelName}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedAvatars((prev) => ({
+                          ...prev,
+                          [`ch-${currentChannelId || activeChannelSeed.channelName}`]: true,
+                        }))
+                      }
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 border-2 border-white/80 dark:border-zinc-900 shadow-md shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 text-2xl font-bold flex items-center justify-center border-2 border-white/80 dark:border-zinc-900 shrink-0">
+                      {(channelInfo?.channelName || activeChannelSeed.channelName || 'Y').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h1 className="text-lg sm:text-2xl font-bold text-black dark:text-white truncate text-balance">
+                        {channelInfo?.channelName || activeChannelSeed.channelName}
+                      </h1>
+                      {(channelInfo?.channelVerified || activeChannelSeed.channelVerified) && (
+                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 tabular-nums">
+                      {(channelInfo?.channelHandle || activeChannelSeed.channelHandle) && (
+                        <span className="whitespace-nowrap">{channelInfo?.channelHandle || activeChannelSeed.channelHandle}</span>
+                      )}
+                      {(channelInfo?.subscriberCountText || activeChannelSeed.subscriberCountText) && (
+                        <>
+                          {(channelInfo?.channelHandle || activeChannelSeed.channelHandle) && (
+                            <span aria-hidden="true">·</span>
+                          )}
+                          <span className="whitespace-nowrap">
+                            {channelInfo?.subscriberCountText || activeChannelSeed.subscriberCountText}
+                          </span>
+                        </>
+                      )}
+                      {channelInfo?.videoCountText && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="whitespace-nowrap">{channelInfo.videoCountText}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Follow / Following CTA Button */}
+                {currentChannelId && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={Boolean(followBusyIds[currentChannelId])}
+                      onClick={() =>
+                        void toggleFollowChannel({
+                          channelId: currentChannelId,
+                          channelName: channelInfo?.channelName || activeChannelSeed.channelName,
+                          channelHandle: channelInfo?.channelHandle || activeChannelSeed.channelHandle || null,
+                          channelAvatar: channelInfo?.channelAvatar || activeChannelSeed.channelAvatar || null,
+                          channelVerified: Boolean(
+                            channelInfo?.channelVerified || activeChannelSeed.channelVerified
+                          ),
+                          subscriberCountText:
+                            channelInfo?.subscriberCountText || activeChannelSeed.subscriberCountText || null,
+                        })
+                      }
+                      className={`min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                        currentChannelFollowed
+                          ? 'border border-black/15 dark:border-white/20 bg-black/[0.06] dark:bg-white/[0.1] text-black dark:text-white hover:bg-black/[0.1] dark:hover:bg-white/[0.16]'
+                          : 'bg-red-600 hover:bg-red-700 text-white shadow-[0_4px_16px_rgba(220,38,38,0.3)]'
+                      }`}
+                    >
+                      {followBusyIds[currentChannelId] ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : currentChannelFollowed ? (
+                        <UserCheck className="w-4 h-4" />
+                      ) : (
+                        <UserPlus className="w-4 h-4" />
+                      )}
+                      <span>{currentChannelFollowed ? t.youtubeFollowingBtn : t.youtubeFollowBtn}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Channel Description */}
+              {channelInfo?.description && (
+                <div className="space-y-1.5 pt-1 border-t border-black/8 dark:border-white/10">
+                  <p
+                    className={`text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed whitespace-pre-line ${
+                      descExpanded ? '' : 'line-clamp-2'
+                    }`}
+                  >
+                    {channelInfo.description}
+                  </p>
+                  {channelInfo.description.length > 120 && (
+                    <button
+                      type="button"
+                      onClick={() => setDescExpanded((v) => !v)}
+                      className="text-xs font-semibold text-black dark:text-white hover:underline cursor-pointer"
+                    >
+                      {descExpanded ? t.youtubeShowLess : t.youtubeShowMore}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Channel Tabs (Videos / Shorts / Live) */}
+              <div className="flex items-center gap-1.5 pt-1 overflow-x-auto">
+                {(
+                  [
+                    { id: 'videos', label: t.youtubeChannelVideosTab },
+                    { id: 'shorts', label: t.youtubeChannelShortsTab },
+                    { id: 'live', label: t.youtubeChannelLiveTab },
+                  ] as const
+                ).map((tb) => {
+                  const active = channelTab === tb.id;
+                  return (
+                    <button
+                      key={tb.id}
+                      type="button"
+                      onClick={() => {
+                        setChannelTab(tb.id);
+                        void fetchChannelPage(
+                          {
+                            ...activeChannelSeed,
+                            channelId: channelInfo?.channelId || activeChannelSeed.channelId,
+                          },
+                          tb.id
+                        );
+                      }}
+                      className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                          : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+                      }`}
+                    >
+                      {tb.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Channel Videos Error */}
+          {channelError && !channelLoading && (
+            <div className="theme-surface rounded-2xl p-6 border border-red-500/25 text-center space-y-3">
+              <div className="text-sm font-semibold text-red-600 dark:text-red-400">{channelError}</div>
+              <button
+                type="button"
+                onClick={() => void fetchChannelPage(activeChannelSeed, channelTab)}
+                className="min-h-[40px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 active:scale-95 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{t.youtubeRetryBtn}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Channel Loading Skeleton */}
+          {channelLoading && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="space-y-3 animate-pulse">
+                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                  <div className="space-y-2 py-0.5">
+                    <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                    <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Channel Empty Videos */}
+          {!channelLoading && !channelError && channelVideos.length === 0 && (
+            <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
+                <Film className="w-6 h-6" />
+              </div>
+              <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeChannelEmptyVideos}</p>
+            </div>
+          )}
+
+          {/* Channel Videos Grid */}
+          {!channelLoading && channelVideos.length > 0 && renderVideoGrid(channelVideos, true)}
         </motion.div>
       ) : (
         <>
@@ -872,190 +1694,339 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
               {categoriesList.map((cat) => {
                 const active = category === cat.id;
+                const isFollowedTab = cat.id === 'followed';
                 return (
                   <button
                     key={cat.id}
                     type="button"
                     onClick={() => setCategory(cat.id)}
-                    className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 active:scale-[0.98] ${
+                    className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer ${
                       active
                         ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
                         : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.1] dark:hover:bg-white/[0.13]'
                     }`}
                   >
-                    {cat.label}
+                    {isFollowedTab && <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{cat.label}</span>
+                    {isFollowedTab && followedChannels.length > 0 && (
+                      <span className="tabular-nums opacity-75">({followedChannels.length})</span>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Section Title for Recommended Feed */}
-          {!activeQuery && (
-            <div className="flex items-center justify-between pt-0.5">
-              <div className="flex items-center gap-2 text-sm font-bold text-black dark:text-white">
-                <Sparkles className="w-4 h-4 text-red-600 dark:text-red-500" />
-                <span>{t.youtubeRecommendedTitle}</span>
-              </div>
-            </div>
-          )}
-
-          {/* Error State */}
-          {currentError && !isLoading && (
-            <div className="theme-surface rounded-2xl p-6 border border-red-500/25 text-center space-y-3">
-              <div className="text-sm font-semibold text-red-600 dark:text-red-400">{currentError}</div>
-              <button
-                type="button"
-                onClick={() =>
-                  activeQuery ? void executeSearch(activeQuery, searchFilter) : void fetchFeed(category, true)
-                }
-                className="min-h-[40px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 active:scale-95 transition"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{t.youtubeRetryBtn}</span>
-              </button>
-            </div>
-          )}
-
-          {/* Loading Skeleton Grid */}
-          {isLoading && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
-              {Array.from({ length: 12 }).map((_, idx) => (
-                <div key={idx} className="space-y-3 animate-pulse">
-                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
-                  <div className="flex items-start gap-3">
-                    <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
-                    <div className="flex-1 space-y-2 py-0.5">
-                      <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
-                      <div className="h-3.5 w-3/4 rounded bg-zinc-200 dark:bg-zinc-800/80" />
-                      <div className="h-3 w-1/2 rounded bg-zinc-200 dark:bg-zinc-800/80" />
-                    </div>
-                  </div>
+          {/* Followed Channels Dedicated Section View */}
+          {!activeQuery && category === 'followed' ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-black dark:text-white">
+                  <Users className="w-4 h-4 text-red-600 dark:text-red-500" />
+                  <span>{t.youtubeFollowedTitle}</span>
+                  {followedChannels.length > 0 && (
+                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      ({followedChannels.length})
+                    </span>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-
-          {/* Empty State */}
-          {!isLoading && !currentError && displayedItems.length === 0 && (
-            <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
-                <YouTubeIcon className="w-6 h-6" />
               </div>
-              <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
-            </div>
-          )}
 
-          {/* YouTube Video Grid */}
-          {!isLoading && displayedItems.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7">
-              {displayedItems.map((video) => (
-                <article
-                  key={video.id}
-                  onClick={() => openWatchVideo(video)}
-                  className="group cursor-pointer flex flex-col"
-                >
-                  {/* Thumbnail */}
-                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
-                    {!failedThumbs[video.id] ? (
-                      <img
-                        src={video.thumbnail}
-                        alt={video.title}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={() => setFailedThumbs((prev) => ({ ...prev, [video.id]: true }))}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-800 to-zinc-950 text-white/60">
-                        <YouTubeIcon className="w-7 h-7 text-red-500/80" />
+              {followedLoading && followedChannels.length === 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="theme-surface rounded-2xl p-4 border border-black/10 dark:border-white/15 flex items-center gap-3 animate-pulse"
+                    >
+                      <div className="w-12 h-12 rounded-full bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-3.5 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                        <div className="h-3 w-1/2 rounded bg-zinc-200 dark:bg-zinc-800" />
                       </div>
-                    )}
-
-                    {/* Subtle Hover Play Overlay */}
-                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center pointer-events-none">
-                      <span className="w-11 h-11 rounded-full bg-black/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 shadow-lg">
-                        <Play className="w-5 h-5 fill-current ms-0.5" />
-                      </span>
                     </div>
+                  ))}
+                </div>
+              ) : followedChannels.length === 0 ? (
+                <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
+                    <Users className="w-6 h-6" />
+                  </div>
+                  <div className="text-base font-bold text-black dark:text-white">{t.youtubeFollowedEmptyTitle}</div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+                    {t.youtubeFollowedEmptyDesc}
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {followedChannels.map((ch) => (
+                    <div
+                      key={ch.channelId}
+                      onClick={() => openChannelView(ch)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openChannelView(ch);
+                        }
+                      }}
+                      className="theme-surface rounded-2xl p-4 border border-black/10 dark:border-white/15 hover:border-red-500/40 dark:hover:border-red-500/40 transition flex items-center justify-between gap-3 cursor-pointer group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {ch.channelAvatar && !failedAvatars[`fol-${ch.channelId}`] ? (
+                          <img
+                            src={ch.channelAvatar}
+                            alt={ch.channelName}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedAvatars((prev) => ({ ...prev, [`fol-${ch.channelId}`]: true }))
+                            }
+                            className="w-12 h-12 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 group-hover:scale-105 transition-transform"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 text-base font-bold flex items-center justify-center shrink-0">
+                            {(ch.channelName || 'Y').charAt(0).toUpperCase()}
+                          </div>
+                        )}
 
-                    {/* Quick Download Action Button */}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-bold text-black dark:text-white truncate group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors">
+                              {ch.channelName}
+                            </span>
+                            {ch.channelVerified && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                            )}
+                          </div>
+                          {(ch.channelHandle || ch.subscriberCountText) && (
+                            <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                              {ch.channelHandle && <span className="truncate">{ch.channelHandle}</span>}
+                              {ch.channelHandle && ch.subscriberCountText && <span aria-hidden="true">·</span>}
+                              {ch.subscriberCountText && <span className="truncate">{ch.subscriberCountText}</span>}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(followBusyIds[ch.channelId])}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleFollowChannel(ch);
+                        }}
+                        className="min-h-[38px] px-3.5 rounded-full border border-black/15 dark:border-white/20 bg-black/[0.04] dark:bg-white/[0.08] hover:bg-red-600/10 hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/35 text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        {followBusyIds[ch.channelId] ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <UserCheck className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t.youtubeFollowingBtn}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Quick Followed Channels Strip on Home Feed */}
+              {!activeQuery && category === 'all' && followedChannels.length > 0 && (
+                <div className="theme-surface rounded-2xl p-3.5 sm:p-4 border border-black/10 dark:border-white/15 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-black dark:text-white">
+                      <Users className="w-4 h-4 text-red-600 dark:text-red-500" />
+                      <span>{t.youtubeFollowedTitle}</span>
+                    </div>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenInDownloader(video.url);
-                      }}
-                      aria-label={t.youtubeDownloadBtn}
-                      title={t.youtubeDownloadBtn}
-                      className="absolute top-2 end-2 min-h-[34px] min-w-[34px] px-2 rounded-lg bg-black/70 hover:bg-red-600 text-white backdrop-blur-md flex items-center justify-center gap-1 text-[11px] font-semibold opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all active:scale-95"
+                      onClick={() => setCategory('followed')}
+                      className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <ArrowDownToLine className="w-3.5 h-3.5" />
+                      {t.youtubeFollowedViewAll}
                     </button>
+                  </div>
 
-                    {/* Duration / Live / Shorts Indicator */}
-                    {(video.durationText || video.isLive || video.isShort) && (
-                      <span
-                        className={`absolute bottom-2 end-2 px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums leading-none flex items-center gap-1 ${
-                          video.isLive
-                            ? 'bg-red-600 text-white'
-                            : 'bg-black/80 text-white backdrop-blur-sm'
-                        }`}
+                  <div className="flex items-center gap-3 overflow-x-auto pb-1">
+                    {followedChannels.map((ch) => (
+                      <button
+                        key={ch.channelId}
+                        type="button"
+                        onClick={() => openChannelView(ch)}
+                        className="min-w-[82px] max-w-[96px] flex flex-col items-center gap-1.5 p-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition shrink-0 cursor-pointer group"
                       >
-                        {video.isLive ? (
-                          t.youtubeLiveBadge
-                        ) : video.isShort ? (
-                          t.youtubeShortsBadge
+                        {ch.channelAvatar && !failedAvatars[`strip-${ch.channelId}`] ? (
+                          <img
+                            src={ch.channelAvatar}
+                            alt={ch.channelName}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedAvatars((prev) => ({ ...prev, [`strip-${ch.channelId}`]: true }))
+                            }
+                            className="w-11 h-11 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 ring-2 ring-red-500/35 group-hover:scale-105 transition-transform"
+                          />
                         ) : (
-                          <>
-                            <Clock className="w-2.5 h-2.5 opacity-80 hidden" />
-                            <span>{video.durationText}</span>
-                          </>
+                          <div className="w-11 h-11 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 text-sm font-bold flex items-center justify-center ring-2 ring-red-500/35">
+                            {(ch.channelName || 'Y').charAt(0).toUpperCase()}
+                          </div>
                         )}
-                      </span>
-                    )}
+                        <span className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate w-full text-center">
+                          {ch.channelName}
+                        </span>
+                      </button>
+                    ))}
                   </div>
+                </div>
+              )}
 
-                  {/* Card Details (Channel Avatar + Title + Unboxed Metadata) */}
-                  <div className="flex items-start gap-3 mt-3 px-0.5">
-                    {video.channelAvatar && !failedAvatars[video.id] ? (
-                      <img
-                        src={video.channelAvatar}
-                        alt={video.channelName}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={() => setFailedAvatars((prev) => ({ ...prev, [video.id]: true }))}
-                        className="w-9 h-9 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 mt-0.5"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded-full bg-red-600/12 text-red-600 dark:text-red-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                        {(video.channelName || 'Y').charAt(0).toUpperCase()}
-                      </div>
-                    )}
+              {/* Matching Channels in Search Results */}
+              {activeQuery && !searchLoading && searchChannels.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-zinc-600 dark:text-zinc-400">
+                    <Users className="w-3.5 h-3.5 text-red-600 dark:text-red-500" />
+                    <span>{t.youtubeMatchingChannelsTitle}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {searchChannels.map((ch) => {
+                      const isFol = followedChannelIds.has(ch.channelId);
+                      return (
+                        <div
+                          key={ch.channelId}
+                          onClick={() => openChannelView(ch)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openChannelView(ch);
+                            }
+                          }}
+                          className="theme-surface rounded-2xl p-3.5 border border-black/10 dark:border-white/15 hover:border-red-500/40 transition flex items-center justify-between gap-3 cursor-pointer group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            {ch.channelAvatar && !failedAvatars[`sc-${ch.channelId}`] ? (
+                              <img
+                                src={ch.channelAvatar}
+                                alt={ch.channelName}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedAvatars((prev) => ({ ...prev, [`sc-${ch.channelId}`]: true }))
+                                }
+                                className="w-11 h-11 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 text-sm font-bold flex items-center justify-center shrink-0">
+                                {(ch.channelName || 'Y').charAt(0).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span className="text-sm font-semibold text-black dark:text-white truncate group-hover:text-red-600 dark:group-hover:text-red-400">
+                                  {ch.channelName}
+                                </span>
+                                {ch.channelVerified && (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                                )}
+                              </div>
+                              {(ch.channelHandle || ch.subscriberCountText) && (
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                                  {[ch.channelHandle, ch.subscriberCountText].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
 
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <h3 className="text-sm font-semibold text-black dark:text-white line-clamp-2 leading-snug group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors">
-                        {video.title}
-                      </h3>
-                      <div className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-400 truncate">
-                        <span className="truncate">{video.channelName}</span>
-                        {video.channelVerified && (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
-                        )}
-                      </div>
-                      {(video.viewCountText || video.publishedText) && (
-                        <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
-                          {video.viewCountText && <span className="truncate">{video.viewCountText}</span>}
-                          {video.viewCountText && video.publishedText && <span aria-hidden="true">·</span>}
-                          {video.publishedText && <span className="truncate">{video.publishedText}</span>}
+                          <button
+                            type="button"
+                            disabled={Boolean(followBusyIds[ch.channelId])}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void toggleFollowChannel(ch);
+                            }}
+                            className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                              isFol
+                                ? 'border border-black/15 dark:border-white/20 bg-black/[0.05] dark:bg-white/[0.1] text-black dark:text-white'
+                                : 'bg-red-600 hover:bg-red-700 text-white'
+                            }`}
+                          >
+                            {followBusyIds[ch.channelId] ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : isFol ? (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <UserPlus className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isFol ? t.youtubeFollowingBtn : t.youtubeFollowBtn}</span>
+                          </button>
                         </div>
-                      )}
-                    </div>
+                      );
+                    })}
                   </div>
-                </article>
-              ))}
-            </div>
+                </div>
+              )}
+
+              {/* Section Title for Recommended Feed */}
+              {!activeQuery && (
+                <div className="flex items-center justify-between pt-0.5">
+                  <div className="flex items-center gap-2 text-sm font-bold text-black dark:text-white">
+                    <Sparkles className="w-4 h-4 text-red-600 dark:text-red-500" />
+                    <span>{t.youtubeRecommendedTitle}</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Error State */}
+              {currentError && !isLoading && (
+                <div className="theme-surface rounded-2xl p-6 border border-red-500/25 text-center space-y-3">
+                  <div className="text-sm font-semibold text-red-600 dark:text-red-400">{currentError}</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      activeQuery ? void executeSearch(activeQuery, searchFilter) : void fetchFeed(category, true)
+                    }
+                    className="min-h-[40px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 active:scale-95 transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t.youtubeRetryBtn}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Loading Skeleton Grid */}
+              {isLoading && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+                  {Array.from({ length: 12 }).map((_, idx) => (
+                    <div key={idx} className="space-y-3 animate-pulse">
+                      <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
+                        <div className="flex-1 space-y-2 py-0.5">
+                          <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                          <div className="h-3.5 w-3/4 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                          <div className="h-3 w-1/2 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Empty State */}
+              {!isLoading && !currentError && displayedItems.length === 0 && (
+                <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+                  <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
+                    <YouTubeIcon className="w-6 h-6" />
+                  </div>
+                  <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
+                </div>
+              )}
+
+              {/* YouTube Video Grid */}
+              {!isLoading && displayedItems.length > 0 && renderVideoGrid(displayedItems)}
+            </>
           )}
         </>
       )}

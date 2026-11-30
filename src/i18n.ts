@@ -432,6 +432,26 @@ export interface TranslationDict {
   youtubeRetryBtn: string;
   youtubeRecentSearches: string;
   youtubeClearRecentSearches: string;
+  youtubeAuthTitle: string;
+  youtubeAuthDesc: string;
+  youtubeAuthBtn: string;
+  youtubeFollowedTab: string;
+  youtubeFollowedTitle: string;
+  youtubeFollowedViewAll: string;
+  youtubeFollowedEmptyTitle: string;
+  youtubeFollowedEmptyDesc: string;
+  youtubeFollowBtn: string;
+  youtubeFollowingBtn: string;
+  youtubeUnfollowBtn: string;
+  youtubeChannelVideosTab: string;
+  youtubeChannelShortsTab: string;
+  youtubeChannelLiveTab: string;
+  youtubeChannelLoadError: string;
+  youtubeChannelEmptyVideos: string;
+  youtubeMatchingChannelsTitle: string;
+  youtubeShowMore: string;
+  youtubeShowLess: string;
+  youtubeOpenChannelLabel: string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -953,6 +973,26 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeRetryBtn: 'Retry',
     youtubeRecentSearches: 'Recent searches',
     youtubeClearRecentSearches: 'Clear',
+    youtubeAuthTitle: 'Sign in to access YouTube',
+    youtubeAuthDesc: 'Browse recommended videos, search YouTube, and watch directly by signing in to your account.',
+    youtubeAuthBtn: 'Sign In',
+    youtubeFollowedTab: 'Followed',
+    youtubeFollowedTitle: 'Followed Channels',
+    youtubeFollowedViewAll: 'View all',
+    youtubeFollowedEmptyTitle: 'No followed channels yet',
+    youtubeFollowedEmptyDesc: 'Tap any channel name or avatar to open its page and follow it.',
+    youtubeFollowBtn: 'Follow',
+    youtubeFollowingBtn: 'Following',
+    youtubeUnfollowBtn: 'Unfollow',
+    youtubeChannelVideosTab: 'Videos',
+    youtubeChannelShortsTab: 'Shorts',
+    youtubeChannelLiveTab: 'Live',
+    youtubeChannelLoadError: 'Could not load channel details right now.',
+    youtubeChannelEmptyVideos: 'No videos found in this tab.',
+    youtubeMatchingChannelsTitle: 'Channels',
+    youtubeShowMore: 'Show more',
+    youtubeShowLess: 'Show less',
+    youtubeOpenChannelLabel: 'Open channel',
   },
   fa: {
     dir: 'rtl',
@@ -1473,6 +1513,26 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeRetryBtn: 'تلاش مجدد',
     youtubeRecentSearches: 'جستجوهای اخیر',
     youtubeClearRecentSearches: 'پاک کردن',
+    youtubeAuthTitle: 'برای دسترسی به یوتیوب وارد شوید',
+    youtubeAuthDesc: 'بخش یوتیوب ویژه کاربران واردشده است. برای مشاهده ویدیوهای پیشنهادی، جستجو و پخش آنلاین وارد حساب خود شوید.',
+    youtubeAuthBtn: 'ورود به حساب کاربری',
+    youtubeFollowedTab: 'دنبال‌شده‌ها',
+    youtubeFollowedTitle: 'کانال‌های دنبال‌شده',
+    youtubeFollowedViewAll: 'مشاهده همه',
+    youtubeFollowedEmptyTitle: 'هنوز کانالی را دنبال نکرده‌اید',
+    youtubeFollowedEmptyDesc: 'روی نام یا تصویر هر کانال بزنید تا اطلاعات و ویدیوهایش باز شود و آن را دنبال کنید.',
+    youtubeFollowBtn: 'دنبال کردن',
+    youtubeFollowingBtn: 'دنبال‌شده',
+    youtubeUnfollowBtn: 'لغو دنبال کردن',
+    youtubeChannelVideosTab: 'ویدیوها',
+    youtubeChannelShortsTab: 'شورتس',
+    youtubeChannelLiveTab: 'پخش زنده',
+    youtubeChannelLoadError: 'دریافت اطلاعات کانال انجام نشد.',
+    youtubeChannelEmptyVideos: 'ویدیویی در این بخش از کانال پیدا نشد.',
+    youtubeMatchingChannelsTitle: 'کانال‌ها',
+    youtubeShowMore: 'نمایش بیشتر',
+    youtubeShowLess: 'نمایش کمتر',
+    youtubeOpenChannelLabel: 'مشاهده کانال',
   },
   ru: {
     dir: 'ltr',
@@ -1993,6 +2053,26 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeRetryBtn: 'Повторить',
     youtubeRecentSearches: 'Недавние запросы',
     youtubeClearRecentSearches: 'Очистить',
+    youtubeAuthTitle: 'Войдите для доступа к YouTube',
+    youtubeAuthDesc: 'Раздел YouTube доступен авторизованным пользователям. Войдите в аккаунт для просмотра и поиска видео.',
+    youtubeAuthBtn: 'Войти',
+    youtubeFollowedTab: 'Подписки',
+    youtubeFollowedTitle: 'Отслеживаемые каналы',
+    youtubeFollowedViewAll: 'Все',
+    youtubeFollowedEmptyTitle: 'Нет отслеживаемых каналов',
+    youtubeFollowedEmptyDesc: 'Нажмите на название или аватар любого канала, чтобы открыть его страницу и подписаться.',
+    youtubeFollowBtn: 'Подписаться',
+    youtubeFollowingBtn: 'Вы подписаны',
+    youtubeUnfollowBtn: 'Отписаться',
+    youtubeChannelVideosTab: 'Видео',
+    youtubeChannelShortsTab: 'Shorts',
+    youtubeChannelLiveTab: 'Эфиры',
+    youtubeChannelLoadError: 'Не удалось загрузить данные канала.',
+    youtubeChannelEmptyVideos: 'В этом разделе канала видео не найдено.',
+    youtubeMatchingChannelsTitle: 'Каналы',
+    youtubeShowMore: 'Показать ещё',
+    youtubeShowLess: 'Свернуть',
+    youtubeOpenChannelLabel: 'Открыть канал',
   },
   zh: {
     dir: 'ltr',
@@ -2511,5 +2591,25 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeRetryBtn: '重试',
     youtubeRecentSearches: '最近搜索',
     youtubeClearRecentSearches: '清空',
+    youtubeAuthTitle: '登录以使用 YouTube 专区',
+    youtubeAuthDesc: 'YouTube 浏览与搜索功能仅向已登录用户开放，请先登录您的账号。',
+    youtubeAuthBtn: '立即登录',
+    youtubeFollowedTab: '已关注频道',
+    youtubeFollowedTitle: '已关注的频道',
+    youtubeFollowedViewAll: '查看全部',
+    youtubeFollowedEmptyTitle: '暂无关注的频道',
+    youtubeFollowedEmptyDesc: '点击任意频道名称或头像即可查看频道主页并关注。',
+    youtubeFollowBtn: '关注',
+    youtubeFollowingBtn: '已关注',
+    youtubeUnfollowBtn: '取消关注',
+    youtubeChannelVideosTab: '视频',
+    youtubeChannelShortsTab: 'Shorts',
+    youtubeChannelLiveTab: '直播',
+    youtubeChannelLoadError: '暂时无法加载频道信息。',
+    youtubeChannelEmptyVideos: '该频道标签页暂无视频。',
+    youtubeMatchingChannelsTitle: '相关频道',
+    youtubeShowMore: '展开',
+    youtubeShowLess: '收起',
+    youtubeOpenChannelLabel: '打开频道',
   },
 };

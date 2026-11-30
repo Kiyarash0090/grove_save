@@ -68,6 +68,7 @@ export default function App() {
   // Auth token stays in React memory only; persistent reload sessions use HttpOnly cookie + DB
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminPage, setAdminPage] = useState<AdminPage>('main');
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
@@ -217,6 +218,11 @@ export default function App() {
       })
       .catch(() => {
         // Keep current state when offline
+      })
+      .finally(() => {
+        if (!cancelled && authEpochRef.current === epochAtStart) {
+          setAuthChecking(false);
+        }
       });
 
     return () => {
@@ -888,6 +894,10 @@ export default function App() {
                 language={language}
                 apiBase={apiBase}
                 defaultQuality={defaultQuality}
+                isAuthenticated={Boolean(user)}
+                authLoading={authChecking}
+                authToken={authToken}
+                onOpenAuth={openAuthModal}
                 onOpenInDownloader={handleOpenInDownloader}
                 onPushBackOverlay={handlePushBackOverlay}
                 onPopBackOverlay={handlePopBackOverlay}
