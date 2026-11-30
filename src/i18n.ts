@@ -279,6 +279,20 @@ export interface TranslationDict {
   dbBackupRestoredMsg: string;
   dbBackupServerTitle: string;
   dbBackupEmpty: string;
+  dbTgTitle: string;
+  dbTgDesc: string;
+  dbTgEnableLabel: string;
+  dbTgChannelLabel: string;
+  dbTgChannelPlaceholder: string;
+  dbTgSaveBtn: string;
+  dbTgSendNowBtn: string;
+  dbTgPickChannelBtn: string;
+  dbTgUseStorageChannelBtn: string;
+  dbTgSavedMsg: string;
+  dbTgSentMsg: string;
+  dbTgNotConnectedWarn: string;
+  dbTgLastSentLabel: string;
+  dbTgNeverSent: string;
   // Info tab & Announcements
   tabInfoLabel: string;
   infoTitle: string;
@@ -452,6 +466,7 @@ export interface TranslationDict {
   youtubeShowMore: string;
   youtubeShowLess: string;
   youtubeOpenChannelLabel: string;
+  youtubeQualityLabel: string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -741,6 +756,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     dbBackupRestoredMsg: 'Database restored successfully. Page will reload.',
     dbBackupServerTitle: 'Backups on the server',
     dbBackupEmpty: 'No server backups yet.',
+    dbTgTitle: 'Auto-backup to Telegram channel',
+    dbTgDesc: 'Automatically sends an updated SQLite database copy to your Telegram channel whenever database records change.',
+    dbTgEnableLabel: 'Send automatically on every database change',
+    dbTgChannelLabel: 'Target Telegram channel',
+    dbTgChannelPlaceholder: '@backup_channel or -1001234567890',
+    dbTgSaveBtn: 'Save channel',
+    dbTgSendNowBtn: 'Send DB now',
+    dbTgPickChannelBtn: 'Pick from chats',
+    dbTgUseStorageChannelBtn: 'Use storage channel',
+    dbTgSavedMsg: 'Database Telegram channel settings saved.',
+    dbTgSentMsg: 'Database backup sent to Telegram channel.',
+    dbTgNotConnectedWarn: 'Connect a Telegram bot or account above first so backups can be delivered.',
+    dbTgLastSentLabel: 'Last sent',
+    dbTgNeverSent: 'Not sent yet',
     tabInfoLabel: 'Info',
     infoTitle: 'Information',
     announcementsTitle: 'Announcements',
@@ -993,6 +1022,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowMore: 'Show more',
     youtubeShowLess: 'Show less',
     youtubeOpenChannelLabel: 'Open channel',
+    youtubeQualityLabel: 'Quality',
   },
   fa: {
     dir: 'rtl',
@@ -1281,6 +1311,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     dbBackupRestoredMsg: 'دیتابیس با موفقیت بازیابی شد. صفحه مجدداً بارگذاری می‌شود.',
     dbBackupServerTitle: 'بکاپ‌های روی سرور',
     dbBackupEmpty: 'هنوز بکاپی روی سرور ذخیره نشده است.',
+    dbTgTitle: 'ارسال خودکار به کانال تلگرام',
+    dbTgDesc: 'با هر تغییر در دیتابیس، به‌صورت خودکار نسخه جدید فایل دیتابیس به کانال تلگرامی تنظیم‌شده ارسال می‌شود.',
+    dbTgEnableLabel: 'ارسال خودکار با هر تغییر دیتابیس',
+    dbTgChannelLabel: 'کانال تلگرام مقصد',
+    dbTgChannelPlaceholder: '@backup_channel یا -1001234567890',
+    dbTgSaveBtn: 'ذخیره کانال',
+    dbTgSendNowBtn: 'ارسال فوری دیتابیس',
+    dbTgPickChannelBtn: 'انتخاب از لیست کانال‌ها',
+    dbTgUseStorageChannelBtn: 'استفاده از کانال ذخیره‌سازی',
+    dbTgSavedMsg: 'تنظیمات کانال تلگرام دیتابیس ذخیره شد.',
+    dbTgSentMsg: 'نسخه جدید دیتابیس به کانال تلگرام ارسال شد.',
+    dbTgNotConnectedWarn: 'ابتدا در بخش بالای همین صفحه حساب یا ربات تلگرام را متصل کنید تا امکان ارسال وجود داشته باشد.',
+    dbTgLastSentLabel: 'آخرین ارسال',
+    dbTgNeverSent: 'هنوز ارسال نشده است',
     tabInfoLabel: 'اطلاعات',
     infoTitle: 'اطلاعات برنامه',
     announcementsTitle: 'اطلاعیه',
@@ -1533,6 +1577,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowMore: 'نمایش بیشتر',
     youtubeShowLess: 'نمایش کمتر',
     youtubeOpenChannelLabel: 'مشاهده کانال',
+    youtubeQualityLabel: 'کیفیت پخش',
   },
   ru: {
     dir: 'ltr',
@@ -1821,6 +1866,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     dbBackupRestoredMsg: 'База данных успешно восстановлена. Страница перезагрузится.',
     dbBackupServerTitle: 'Копии на сервере',
     dbBackupEmpty: 'На сервере пока нет резервных копий.',
+    dbTgTitle: 'Автоотправка в Telegram-канал',
+    dbTgDesc: 'Автоматически отправляет новую копию базы SQLite в указанный Telegram-канал при каждом изменении данных.',
+    dbTgEnableLabel: 'Отправлять автоматически при изменении базы',
+    dbTgChannelLabel: 'Целевой Telegram-канал',
+    dbTgChannelPlaceholder: '@backup_channel или -1001234567890',
+    dbTgSaveBtn: 'Сохранить канал',
+    dbTgSendNowBtn: 'Отправить сейчас',
+    dbTgPickChannelBtn: 'Выбрать из чатов',
+    dbTgUseStorageChannelBtn: 'Использовать канал хранилища',
+    dbTgSavedMsg: 'Настройки Telegram-канала базы сохранены.',
+    dbTgSentMsg: 'Резервная копия базы отправлена в Telegram-канал.',
+    dbTgNotConnectedWarn: 'Сначала подключите бота или аккаунт Telegram выше на этой странице.',
+    dbTgLastSentLabel: 'Последняя отправка',
+    dbTgNeverSent: 'Ещё не отправлялось',
     tabInfoLabel: 'Инфо',
     infoTitle: 'Информация',
     announcementsTitle: 'Объявления',
@@ -2073,6 +2132,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowMore: 'Показать ещё',
     youtubeShowLess: 'Свернуть',
     youtubeOpenChannelLabel: 'Открыть канал',
+    youtubeQualityLabel: 'Качество',
   },
   zh: {
     dir: 'ltr',
@@ -2359,6 +2419,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     dbBackupRestoredMsg: '数据库已成功恢复。页面将重新加载。',
     dbBackupServerTitle: '服务器上的备份',
     dbBackupEmpty: '服务器上还没有备份。',
+    dbTgTitle: '自动发送到 Telegram 频道',
+    dbTgDesc: '每当数据库发生变更时，自动将最新的 SQLite 数据库副本发送到指定的 Telegram 频道。',
+    dbTgEnableLabel: '每次数据库变更时自动发送',
+    dbTgChannelLabel: '目标 Telegram 频道',
+    dbTgChannelPlaceholder: '@backup_channel 或 -1001234567890',
+    dbTgSaveBtn: '保存频道设置',
+    dbTgSendNowBtn: '立即发送数据库',
+    dbTgPickChannelBtn: '从对话中选择',
+    dbTgUseStorageChannelBtn: '使用存储频道',
+    dbTgSavedMsg: '数据库 Telegram 频道设置已保存。',
+    dbTgSentMsg: '数据库备份已发送到 Telegram 频道。',
+    dbTgNotConnectedWarn: '请先在本页上方连接 Telegram 机器人或账号，以便发送备份。',
+    dbTgLastSentLabel: '上次发送',
+    dbTgNeverSent: '尚未发送',
     tabInfoLabel: '信息',
     infoTitle: '应用信息',
     announcementsTitle: '公告',
@@ -2611,5 +2685,6 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowMore: '展开',
     youtubeShowLess: '收起',
     youtubeOpenChannelLabel: '打开频道',
+    youtubeQualityLabel: '画质',
   },
 };

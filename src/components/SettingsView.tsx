@@ -240,6 +240,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [dbBackupBusy, setDbBackupBusy] = useState(false);
   const [dbBackupMessage, setDbBackupMessage] = useState<string | null>(null);
 
+  // Admin-only DB auto-backup to Telegram channel
+  const [dbTgEnabled, setDbTgEnabled] = useState(false);
+  const [dbTgChannel, setDbTgChannel] = useState('');
+  const [dbTgConfigured, setDbTgConfigured] = useState(false);
+  const [dbTgLastSentAt, setDbTgLastSentAt] = useState<number | null>(null);
+  const [dbTgLastFileName, setDbTgLastFileName] = useState<string | null>(null);
+  const [dbTgLastSizeBytes, setDbTgLastSizeBytes] = useState<number | null>(null);
+  const [dbTgLastError, setDbTgLastError] = useState<string | null>(null);
+  const [dbTgBusy, setDbTgBusy] = useState(false);
+  const [dbTgSending, setDbTgSending] = useState(false);
+  const [dbTgFeedback, setDbTgFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [dbTgChats, setDbTgChats] = useState<
+    Array<{ id: string; title: string; username: string | null; isChannel: boolean }>
+  >([]);
+  const [dbTgChatsLoading, setDbTgChatsLoading] = useState(false);
+  const [dbTgShowChats, setDbTgShowChats] = useState(false);
+
   const isAdmin = user?.role === 'admin';
 
   const getAuthHeaders = (withJson = false): Record<string, string> => {
@@ -1083,6 +1100,134 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {}
   };
 
+  const applyDbTelegramStatus = (data: {
+    enabled?: boolean;
+    channel?: string;
+    telegramConfigured?: boolean;
+    lastSentAt?: number | null;
+    lastSentFileName?: string | null;
+    lastSentSizeBytes?: number | null;
+    lastError?: string | null;
+  }) => {
+    if (typeof data.enabled === 'boolean') setDbTgEnabled(data.enabled);
+    if (typeof data.channel === 'string') setDbTgChannel(data.channel);
+    if (typeof data.telegramConfigured === 'boolean') setDbTgConfigured(data.telegramConfigured);
+    if (data.lastSentAt !== undefined) setDbTgLastSentAt(data.lastSentAt ?? null);
+    if (data.lastSentFileName !== undefined) setDbTgLastFileName(data.lastSentFileName ?? null);
+    if (data.lastSentSizeBytes !== undefined) setDbTgLastSizeBytes(data.lastSentSizeBytes ?? null);
+    if (data.lastError !== undefined) setDbTgLastError(data.lastError ?? null);
+  };
+
+  const fetchDbTelegramBackup = async () => {
+    if (!isAdmin) return;
+    try {
+      const res = await fetch(`${apiBase}/api/admin/db/telegram-backup`, {
+        credentials: 'include',
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as Parameters<typeof applyDbTelegramStatus>[0];
+        applyDbTelegramStatus(data);
+      }
+    } catch {}
+  };
+
+  const saveDbTelegramBackup = async (overrides: { enabled?: boolean; channel?: string } = {}) => {
+    if (!isAdmin || dbTgBusy) return;
+    setDbTgBusy(true);
+    setDbTgFeedback(null);
+    const prevEnabled = dbTgEnabled;
+    try {
+      const targetChannel = (overrides.channel ?? dbTgChannel).trim();
+      const targetEnabled = overrides.enabled ?? dbTgEnabled;
+      const res = await fetch(`${apiBase}/api/admin/db/telegram-backup`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          enabled: targetEnabled,
+          channel: targetChannel,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Parameters<typeof applyDbTelegramStatus>[0] & {
+        success?: boolean;
+        error?: string;
+      };
+      if (res.ok && data.success) {
+        applyDbTelegramStatus(data);
+        setDbTgFeedback({ type: 'success', text: t.dbTgSavedMsg });
+      } else {
+        setDbTgEnabled(prevEnabled);
+        setDbTgFeedback({ type: 'error', text: data.error || 'Could not save channel settings.' });
+      }
+    } catch {
+      setDbTgEnabled(prevEnabled);
+      setDbTgFeedback({ type: 'error', text: 'Could not save channel settings.' });
+    } finally {
+      setDbTgBusy(false);
+    }
+  };
+
+  const sendDbBackupNowToTelegram = async () => {
+    if (!isAdmin || dbTgSending) return;
+    setDbTgSending(true);
+    setDbTgFeedback(null);
+    try {
+      const trimmedChannel = dbTgChannel.trim();
+      const res = await fetch(`${apiBase}/api/admin/db/telegram-backup/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify(trimmedChannel ? { channel: trimmedChannel } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as Parameters<typeof applyDbTelegramStatus>[0] & {
+        success?: boolean;
+        error?: string;
+      };
+      applyDbTelegramStatus(data);
+      if (res.ok && data.success) {
+        setDbTgFeedback({ type: 'success', text: t.dbTgSentMsg });
+      } else {
+        setDbTgFeedback({ type: 'error', text: data.error || 'Failed to send database backup.' });
+      }
+    } catch {
+      setDbTgFeedback({ type: 'error', text: 'Failed to send database backup.' });
+    } finally {
+      setDbTgSending(false);
+    }
+  };
+
+  const loadDbTelegramChats = async () => {
+    if (!isAdmin || dbTgChatsLoading) return;
+    if (dbTgShowChats) {
+      setDbTgShowChats(false);
+      return;
+    }
+    setDbTgChatsLoading(true);
+    setDbTgFeedback(null);
+    try {
+      const res = await fetch(`${apiBase}/api/admin/telegram/chats`, {
+        credentials: 'include',
+        headers: getAuthHeaders(),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        chats?: Array<{ id: string; title: string; username: string | null; isChannel: boolean }>;
+        error?: string;
+      };
+      if (res.ok && data.success && Array.isArray(data.chats)) {
+        setDbTgChats(data.chats);
+        setDbTgShowChats(true);
+      } else {
+        setDbTgFeedback({ type: 'error', text: data.error || 'Could not load Telegram chats.' });
+      }
+    } catch {
+      setDbTgFeedback({ type: 'error', text: 'Could not load Telegram chats.' });
+    } finally {
+      setDbTgChatsLoading(false);
+    }
+  };
+
   const createDbBackupOnServer = async () => {
     if (!isAdmin || dbBackupBusy) return;
     setDbBackupBusy(true);
@@ -1180,6 +1325,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setTgBotToken('');
         setTgMessage({ type: 'success', text: t.telegramSavedMsg });
         void fetchDbStats();
+        void fetchDbTelegramBackup();
       } else {
         setTgMessage({ type: 'error', text: data.error || t.telegramTestFailed });
       }
@@ -1288,6 +1434,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setTgPassword('');
         setTgApiHash('');
         setTgMessage({ type: 'success', text: t.telegramSignedInMsg });
+        void fetchDbTelegramBackup();
       } else {
         setTgMessage({ type: 'error', text: data.error || t.telegramTestFailed });
       }
@@ -1312,6 +1459,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       applyTelegramStatus(data);
       setTgNeedsPassword(false);
       setTgMessage({ type: 'success', text: t.telegramSavedMsg });
+      void fetchDbTelegramBackup();
     } catch {
       setTgMessage({ type: 'error', text: t.telegramTestFailed });
     } finally {
@@ -1380,6 +1528,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       void fetchTelegramFiles();
       void fetchDbStats();
       void fetchDbBackups();
+      void fetchDbTelegramBackup();
     } else if (adminPage !== 'main') {
       setAdminPage('main');
     }
@@ -1394,6 +1543,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       void fetchTelegramFiles();
       void fetchDbStats();
       void fetchDbBackups();
+      void fetchDbTelegramBackup();
     }
   }, [isAdmin, adminPage]);
 
@@ -2728,6 +2878,180 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </ul>
                 )}
               </div>
+            </div>
+
+            {/* Auto-backup to Telegram channel */}
+            <div className="h-px bg-black/10 dark:bg-white/10" />
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Send className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold text-black dark:text-white">{t.dbTgTitle}</h4>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.dbTgDesc}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={dbTgEnabled}
+                  aria-label={t.dbTgEnableLabel}
+                  disabled={dbTgBusy || dbTgSending}
+                  onClick={() => {
+                    const next = !dbTgEnabled;
+                    setDbTgEnabled(next);
+                    void saveDbTelegramBackup({ enabled: next });
+                  }}
+                  className={`relative inline-flex h-8 w-14 min-h-[44px] min-w-[56px] shrink-0 items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
+                    dbTgEnabled
+                      ? 'bg-black text-white dark:bg-white dark:text-black'
+                      : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                  }`}
+                >
+                  <span className="text-xs font-bold">{dbTgEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+              </div>
+
+              {!dbTgConfigured && (
+                <div className="text-xs p-3 rounded-xl flex items-start gap-2 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{t.dbTgNotConnectedWarn}</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    {t.dbTgChannelLabel}
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {tgChannel && tgChannel.trim() !== dbTgChannel.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setDbTgChannel(tgChannel.trim())}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-black/5 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+                      >
+                        {t.dbTgUseStorageChannelBtn}
+                      </button>
+                    )}
+                    {tgMode === 'user' && Boolean(tgStatus?.signedIn) && (
+                      <button
+                        type="button"
+                        onClick={() => void loadDbTelegramChats()}
+                        disabled={dbTgChatsLoading}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-black/5 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-black/10 dark:hover:bg-white/15 transition-colors inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        {dbTgChatsLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+                        <span>{t.dbTgPickChannelBtn}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  dir="ltr"
+                  type="text"
+                  value={dbTgChannel}
+                  onChange={(e) => setDbTgChannel(e.target.value)}
+                  placeholder={t.dbTgChannelPlaceholder}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                />
+
+                {dbTgShowChats && dbTgChats.length > 0 && (
+                  <div className="max-h-44 overflow-y-auto rounded-xl border border-black/10 dark:border-white/15 bg-white/80 dark:bg-black/60 divide-y divide-black/10 dark:divide-white/10">
+                    {dbTgChats.map((chat) => {
+                      const targetValue = chat.username ? `@${chat.username}` : chat.id;
+                      const selected = dbTgChannel.trim() === targetValue;
+                      return (
+                        <button
+                          key={chat.id}
+                          type="button"
+                          onClick={() => {
+                            setDbTgChannel(targetValue);
+                            setDbTgShowChats(false);
+                          }}
+                          className="w-full px-3 py-2 text-start flex items-center justify-between gap-2 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-black dark:text-white truncate">
+                              {chat.title || targetValue}
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">
+                              {targetValue}
+                            </div>
+                          </div>
+                          {selected && <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void saveDbTelegramBackup()}
+                  disabled={dbTgBusy || dbTgSending}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {dbTgBusy && <Loader2 className="w-4 h-4 shrink-0 animate-spin" />}
+                  <span>{t.dbTgSaveBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sendDbBackupNowToTelegram()}
+                  disabled={dbTgSending || dbTgBusy || !dbTgConfigured || !dbTgChannel.trim()}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-black dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {dbTgSending ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{t.dbTgSendNowBtn}</span>
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-white/50 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 px-3 py-2.5 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-500 dark:text-zinc-400">{t.dbTgLastSentLabel}</span>
+                  {dbTgLastSentAt ? (
+                    <span className="font-mono tabular-nums text-black dark:text-white">
+                      {new Date(dbTgLastSentAt).toLocaleString()}
+                      {dbTgLastSizeBytes ? ` · ${formatBytes(dbTgLastSizeBytes)}` : ''}
+                    </span>
+                  ) : (
+                    <span className="text-zinc-500 dark:text-zinc-400">{t.dbTgNeverSent}</span>
+                  )}
+                </div>
+                {dbTgLastFileName && (
+                  <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate" dir="ltr">
+                    {dbTgLastFileName}
+                  </div>
+                )}
+                {dbTgLastError && !dbTgFeedback && (
+                  <p className="text-[11px] font-mono text-red-600 dark:text-red-400 break-words">
+                    {dbTgLastError}
+                  </p>
+                )}
+              </div>
+
+              {dbTgFeedback && (
+                <div
+                  className={`text-xs p-3 rounded-xl flex items-start gap-2 ${
+                    dbTgFeedback.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/60'
+                  }`}
+                >
+                  {dbTgFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="break-words min-w-0 font-mono">{dbTgFeedback.text}</span>
+                </div>
+              )}
             </div>
           </div>
         </section>

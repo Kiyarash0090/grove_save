@@ -535,6 +535,11 @@ function detectMediaPlatformFromUrl(rawUrl: string | null | undefined): Analytic
   return 'other';
 }
 
+let scheduleDbBackupTrigger: ((reason: string) => void) | null = null;
+function notifyDatabaseChanged(reason: string): void {
+  scheduleDbBackupTrigger?.(reason);
+}
+
 function recordActivityEvent(opts: {
   eventType:
     | 'inspect'
@@ -563,6 +568,7 @@ function recordActivityEvent(opts: {
       opts.title ? String(opts.title).slice(0, 200) : null,
       Date.now()
     );
+    notifyDatabaseChanged(`activity:${opts.eventType}`);
   } catch {
     // Analytics must never interrupt primary request execution
   }
@@ -709,6 +715,7 @@ function insertUser(user: StoredUser): void {
     now,
     now
   );
+  notifyDatabaseChanged('user:upsert');
 }
 
 function updateUserPreferencesInDb(
@@ -720,6 +727,7 @@ function updateUserPreferencesInDb(
     SET theme = ?, language = ?, default_quality = ?, updated_at = ?
     WHERE id = ?
   `).run(normalizeThemeValue(prefs.theme), prefs.language, normalizeQualityValue(prefs.defaultQuality), Date.now(), userId);
+  notifyDatabaseChanged('user:preferences');
 }
 
 function updateUserDisplayNameInDb(userId: string, displayName: string): void {
@@ -728,6 +736,7 @@ function updateUserDisplayNameInDb(userId: string, displayName: string): void {
     SET display_name = ?, updated_at = ?
     WHERE id = ?
   `).run(displayName, Date.now(), userId);
+  notifyDatabaseChanged('user:display_name');
 }
 
 function getFirstAdminPreferences(): { youtubeCookies?: string; youtubePoToken?: string } {
@@ -820,6 +829,7 @@ function createUserSession(userId: string): string {
     INSERT INTO sessions (id, token_hash, user_id, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(crypto.randomUUID(), tokenHash, userId, now + SESSION_TTL_MS, now);
+  notifyDatabaseChanged('session:create');
   return rawToken;
 }
 
@@ -840,7 +850,12 @@ function verifySessionToken(rawToken: string): StoredUser | null {
 
 function revokeSessionToken(rawToken: string): void {
   if (!rawToken) return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+  const res = db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashSessionToken(rawToken)) as {
+    changes?: number | bigint;
+  };
+  if (Number(res?.changes || 0) > 0) {
+    notifyDatabaseChanged('session:revoke');
+  }
 }
 
 function cleanupExpiredSessions(): void {
@@ -956,15 +971,26 @@ function upsertUserHistoryItem(userId: string, item: UserHistoryItem): UserHisto
       SELECT id FROM download_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 50
     )
   `).run(userId, userId);
+  notifyDatabaseChanged('history:upsert');
   return getUserHistory(userId);
 }
 
 function clearUserHistoryInDb(userId: string): void {
-  db.prepare('DELETE FROM download_history WHERE user_id = ?').run(userId);
+  const res = db.prepare('DELETE FROM download_history WHERE user_id = ?').run(userId) as {
+    changes?: number | bigint;
+  };
+  if (Number(res?.changes || 0) > 0) {
+    notifyDatabaseChanged('history:clear');
+  }
 }
 
 function deleteUserHistoryItemInDb(userId: string, itemId: string): UserHistoryItem[] {
-  db.prepare('DELETE FROM download_history WHERE id = ? AND user_id = ?').run(itemId, userId);
+  const res = db.prepare('DELETE FROM download_history WHERE id = ? AND user_id = ?').run(itemId, userId) as {
+    changes?: number | bigint;
+  };
+  if (Number(res?.changes || 0) > 0) {
+    notifyDatabaseChanged('history:delete');
+  }
   return getUserHistory(userId);
 }
 
@@ -1058,6 +1084,7 @@ function followChannelForUser(
       subscriber_count_text = COALESCE(excluded.subscriber_count_text, youtube_followed_channels.subscriber_count_text),
       updated_at = excluded.updated_at
   `).run(id, userId, input.channelId, safeName, safeHandle, safeAvatar, safeVerified, safeSubscribers, now, now);
+  notifyDatabaseChanged('youtube:follow');
 
   const row = db
     .prepare(`
@@ -1082,7 +1109,12 @@ function followChannelForUser(
 }
 
 function unfollowChannelForUser(userId: string, channelId: string): void {
-  db.prepare('DELETE FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ?').run(userId, channelId);
+  const res = db
+    .prepare('DELETE FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ?')
+    .run(userId, channelId) as { changes?: number | bigint };
+  if (Number(res?.changes || 0) > 0) {
+    notifyDatabaseChanged('youtube:unfollow');
+  }
 }
 
 interface AnnouncementRecord {
@@ -1119,6 +1151,7 @@ function createAnnouncementInDb(input: { title: string; body: string; authorName
   db.prepare(
     'INSERT INTO announcements (id, title, body, author_name, created_at) VALUES (?, ?, ?, ?, ?)'
   ).run(id, input.title, input.body, input.authorName, createdAt);
+  notifyDatabaseChanged('announcement:create');
   return {
     id,
     title: input.title,
@@ -1130,7 +1163,11 @@ function createAnnouncementInDb(input: { title: string; body: string; authorName
 
 function deleteAnnouncementInDb(id: string): boolean {
   const res = db.prepare('DELETE FROM announcements WHERE id = ?').run(id) as { changes?: number | bigint };
-  return Number(res?.changes || 0) > 0;
+  const deleted = Number(res?.changes || 0) > 0;
+  if (deleted) {
+    notifyDatabaseChanged('announcement:delete');
+  }
+  return deleted;
 }
 
 interface XrayProfileTestResult {
@@ -1188,12 +1225,22 @@ interface AdminTelegramConfig {
   channelAuto?: boolean;
 }
 
+interface AdminDbBackupConfig {
+  enabled: boolean;
+  channel: string;
+  lastSentAt: number | null;
+  lastSentFileName: string | null;
+  lastSentSizeBytes: number | null;
+  lastError: string | null;
+}
+
 interface AdminConfig {
   youtubeCookies: string;
   youtubePoToken: string;
   xray: AdminXrayConfig;
   potProvider: AdminPotProviderConfig;
   telegram: AdminTelegramConfig;
+  dbBackup: AdminDbBackupConfig;
 }
 
 const DEFAULT_XRAY_TEST_YOUTUBE_URL = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
@@ -1230,7 +1277,87 @@ function defaultAdminConfig(): AdminConfig {
       mode: 'user',
       channel: '',
     },
+    dbBackup: {
+      enabled: false,
+      channel: '',
+      lastSentAt: null,
+      lastSentFileName: null,
+      lastSentSizeBytes: null,
+      lastError: null,
+    },
   };
+}
+
+function normalizeDbBackupChannel(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase() === 'me') return 'me';
+  const stripped = trimmed
+    .replace(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\//i, '')
+    .replace(/\/.*$/, '');
+  if (!stripped) return '';
+  if (stripped.toLowerCase() === 'me') return 'me';
+  if (/^-?\d+$/.test(stripped)) return stripped;
+  return stripped.startsWith('@') ? stripped : `@${stripped}`;
+}
+
+function isValidDbBackupChannel(channel: string): boolean {
+  if (!channel) return false;
+  if (channel === 'me') return true;
+  if (/^-?\d{4,20}$/.test(channel)) return true;
+  return /^@[a-zA-Z][a-zA-Z0-9_]{3,63}$/.test(channel);
+}
+
+function normalizeDbBackupConfig(raw: Partial<AdminDbBackupConfig> | null | undefined): AdminDbBackupConfig {
+  const channel = normalizeDbBackupChannel(raw?.channel);
+  return {
+    enabled: Boolean(raw?.enabled && channel),
+    channel,
+    lastSentAt: typeof raw?.lastSentAt === 'number' && Number.isFinite(raw.lastSentAt) ? raw.lastSentAt : null,
+    lastSentFileName:
+      typeof raw?.lastSentFileName === 'string' && raw.lastSentFileName.trim() ? raw.lastSentFileName.trim() : null,
+    lastSentSizeBytes:
+      typeof raw?.lastSentSizeBytes === 'number' && Number.isFinite(raw.lastSentSizeBytes)
+        ? Math.max(0, Math.floor(raw.lastSentSizeBytes))
+        : null,
+    lastError: typeof raw?.lastError === 'string' && raw.lastError.trim() ? raw.lastError.trim() : null,
+  };
+}
+
+function syncDbBackupConfigToDb(cfg: AdminDbBackupConfig, targetDb: DatabaseSync = db): void {
+  try {
+    ensureAdminSettingsTable(targetDb);
+    const normalized = normalizeDbBackupConfig(cfg);
+    targetDb
+      .prepare(
+        `INSERT INTO admin_settings (key, value_json, updated_at)
+         VALUES ('dbBackup', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(normalized), Date.now());
+  } catch {
+    // Best-effort sync to SQLite
+  }
+}
+
+function readDbBackupConfigFromDb(targetDb: DatabaseSync = db): AdminDbBackupConfig | null {
+  try {
+    ensureAdminSettingsTable(targetDb);
+    const row = targetDb
+      .prepare('SELECT value_json FROM admin_settings WHERE key = ?')
+      .get('dbBackup') as { value_json?: string } | undefined;
+    if (!row || typeof row.value_json !== 'string' || !row.value_json.trim()) {
+      return null;
+    }
+    const parsed = JSON.parse(row.value_json) as Partial<AdminDbBackupConfig>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return normalizeDbBackupConfig(parsed);
+  } catch {
+    return null;
+  }
 }
 
 function normalizeTelegramConfig(raw: Partial<AdminTelegramConfig> | null | undefined): AdminTelegramConfig {
@@ -1380,6 +1507,7 @@ function loadAdminConfig(): AdminConfig {
               : true,
         },
         telegram: normalizeTelegramConfig(parsed.telegram),
+        dbBackup: normalizeDbBackupConfig(parsed.dbBackup),
       };
     }
   } catch {
@@ -1393,6 +1521,10 @@ function loadAdminConfig(): AdminConfig {
   if (dbTelegram) {
     migrated.telegram = dbTelegram;
   }
+  const dbBackupCfg = readDbBackupConfigFromDb();
+  if (dbBackupCfg) {
+    migrated.dbBackup = dbBackupCfg;
+  }
   saveAdminConfig(migrated);
   return migrated;
 }
@@ -1401,6 +1533,7 @@ function saveAdminConfig(cfg: AdminConfig): void {
   ensureDataDir();
   fs.writeFileSync(ADMIN_CONFIG_FILE, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
   syncTelegramConfigToDb(cfg.telegram);
+  syncDbBackupConfigToDb(cfg.dbBackup);
 }
 
 const adminConfig: AdminConfig = loadAdminConfig();
@@ -1414,6 +1547,17 @@ if (!hasAnyTelegramData(adminConfig.telegram)) {
   }
 } else {
   syncTelegramConfigToDb(adminConfig.telegram);
+}
+if (!adminConfig.dbBackup.channel && !adminConfig.dbBackup.enabled) {
+  const dbBackupCfg = readDbBackupConfigFromDb();
+  if (dbBackupCfg && (dbBackupCfg.channel || dbBackupCfg.enabled || dbBackupCfg.lastSentAt)) {
+    adminConfig.dbBackup = dbBackupCfg;
+    saveAdminConfig(adminConfig);
+  } else {
+    syncDbBackupConfigToDb(adminConfig.dbBackup);
+  }
+} else {
+  syncDbBackupConfigToDb(adminConfig.dbBackup);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1786,6 +1930,7 @@ function recordTelegramFile(row: {
     row.sizeBytes,
     Date.now()
   );
+  notifyDatabaseChanged('telegram:file');
   return id;
 }
 
@@ -9208,7 +9353,11 @@ function resolveYouTubeStreamFromRawInfo(
 
   if (!audioFormatId) {
     const bestMuxed = muxed[0];
-    if (bestMuxed && str(bestMuxed.ext) === 'mp4' && (targetH <= 360 || effectiveRes(bestMuxed) >= 480)) {
+    if (
+      bestMuxed &&
+      str(bestMuxed.ext) === 'mp4' &&
+      (targetH <= 360 || effectiveRes(bestMuxed) >= Math.floor(targetH * 0.9))
+    ) {
       const spec = toSpec(bestMuxed);
       if (spec && !isManifest(spec)) {
         return { mode: 'proxy', inputs: [spec], expiresAt: Date.now() + 4 * 60 * 1000 };
@@ -10107,6 +10256,7 @@ async function startServer() {
       }
 
       saveAdminConfig(adminConfig);
+      notifyDatabaseChanged('admin:telegram_config');
       if (credentialsChanged) {
         void disposeTelegramClient();
       }
@@ -10293,6 +10443,7 @@ async function startServer() {
       // diskless uploads and default the target to Saved Messages if unset.
       telegramActivateDiskless(adminConfig.telegram);
       saveAdminConfig(adminConfig);
+      notifyDatabaseChanged('admin:telegram_signin');
 
       const oldClient = pending.client;
       pendingTelegramLogin = null;
@@ -10325,6 +10476,7 @@ async function startServer() {
     adminConfig.telegram.enabled = false;
     adminConfig.telegram.uploadEnabled = false;
     saveAdminConfig(adminConfig);
+    notifyDatabaseChanged('admin:telegram_logout');
     res.json({ success: true, ...telegramStatusView() });
   });
 
@@ -10512,6 +10664,7 @@ async function startServer() {
       throw new Error('Invalid backup path.');
     }
     syncTelegramConfigToDb(adminConfig.telegram);
+    syncDbBackupConfigToDb(adminConfig.dbBackup);
     await sqliteBackup(db, target);
     try {
       fs.chmodSync(target, 0o600);
@@ -10691,8 +10844,9 @@ async function startServer() {
         ensureAdminSettingsTable(db);
         ensureYouTubeFollowedChannelsTable(db);
 
-        // Restore Telegram Storage config (session, API ID/hash, bot token, channel, toggles) if stored in the backup
+        // Restore Telegram Storage & DB auto-backup configs if stored in the backup
         const restoredTelegram = readTelegramConfigFromDb(db);
+        const restoredDbBackup = readDbBackupConfigFromDb(db);
         let telegramRestored = false;
         if (restoredTelegram) {
           if (pendingTelegramLogin) {
@@ -10703,6 +10857,11 @@ async function startServer() {
           telegramState.lastError = null;
           telegramState.selfLabel = null;
           adminConfig.telegram = restoredTelegram;
+          if (restoredDbBackup) {
+            adminConfig.dbBackup = restoredDbBackup;
+          } else {
+            syncDbBackupConfigToDb(adminConfig.dbBackup, db);
+          }
           saveAdminConfig(adminConfig);
           telegramRestored = true;
           if (telegramIsConfigured(adminConfig.telegram)) {
@@ -10711,7 +10870,15 @@ async function startServer() {
         } else {
           // Ensure older backups still get the current config synced forward if needed
           syncTelegramConfigToDb(adminConfig.telegram, db);
+          if (restoredDbBackup) {
+            adminConfig.dbBackup = restoredDbBackup;
+            saveAdminConfig(adminConfig);
+          } else {
+            syncDbBackupConfigToDb(adminConfig.dbBackup, db);
+          }
         }
+
+        notifyDatabaseChanged('db:restore');
 
         res.json({
           success: true,
@@ -10750,6 +10917,247 @@ async function startServer() {
       history: count('SELECT COUNT(*) AS n FROM download_history'),
       telegramFiles: count('SELECT COUNT(*) AS n FROM telegram_files WHERE deleted_at IS NULL'),
     });
+  });
+
+  const DB_TG_SYNC_DEBOUNCE_MS = 5000;
+  const DB_TG_SYNC_MIN_INTERVAL_MS = 15000;
+  let dbBackupTimer: ReturnType<typeof setTimeout> | null = null;
+  let dbBackupUploadInFlight: Promise<{ fileName: string; sizeBytes: number; sentAt: number }> | null = null;
+  let dbBackupNeedsResync = false;
+  let dbBackupLastSentAttemptAt = 0;
+  let dbBackupPendingReason = 'change';
+
+  function dbTelegramBackupStatusView() {
+    return {
+      enabled: adminConfig.dbBackup.enabled,
+      channel: adminConfig.dbBackup.channel,
+      telegramConfigured: telegramIsConfigured(adminConfig.telegram),
+      telegramMode: telegramUsesBotHttpApi(adminConfig.telegram) ? ('bot' as const) : ('user' as const),
+      lastSentAt: adminConfig.dbBackup.lastSentAt,
+      lastSentFileName: adminConfig.dbBackup.lastSentFileName,
+      lastSentSizeBytes: adminConfig.dbBackup.lastSentSizeBytes,
+      lastError: adminConfig.dbBackup.lastError,
+      inFlight: Boolean(dbBackupUploadInFlight),
+    };
+  }
+
+  async function sendDatabaseBackupToTelegram(
+    reason: string,
+    channelOverride?: string
+  ): Promise<{ fileName: string; sizeBytes: number; sentAt: number }> {
+    const cfg = adminConfig.telegram;
+    if (!telegramIsConfigured(cfg)) {
+      throw new Error('Telegram bot or account is not configured yet.');
+    }
+
+    const targetChannel = normalizeDbBackupChannel(channelOverride ?? adminConfig.dbBackup.channel);
+    if (!isValidDbBackupChannel(targetChannel)) {
+      throw new Error('Set a valid target Telegram channel first.');
+    }
+
+    if (dbBackupUploadInFlight) {
+      if (channelOverride === undefined) {
+        dbBackupNeedsResync = true;
+        return dbBackupUploadInFlight;
+      }
+      await dbBackupUploadInFlight.catch(() => {});
+    }
+
+    const runUpload = (async () => {
+      dbBackupLastSentAttemptAt = Date.now();
+      const fileName = `grove-backup-${backupStamp()}.db`;
+      const tmpPath = path.join(os.tmpdir(), `${fileName}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+      try {
+        syncTelegramConfigToDb(adminConfig.telegram);
+        syncDbBackupConfigToDb(adminConfig.dbBackup);
+        await sqliteBackup(db, tmpPath);
+        const stat = fs.statSync(tmpPath);
+
+        const countSafe = (sql: string) => {
+          try {
+            return Number((db.prepare(sql).get() as { n?: number } | undefined)?.n || 0);
+          } catch {
+            return 0;
+          }
+        };
+        const usersCount = countSafe('SELECT COUNT(*) AS n FROM users');
+        const historyCount = countSafe('SELECT COUNT(*) AS n FROM download_history');
+        const tgFilesCount = countSafe('SELECT COUNT(*) AS n FROM telegram_files WHERE deleted_at IS NULL');
+        const followedCount = countSafe('SELECT COUNT(*) AS n FROM youtube_followed_channels');
+        const caption = [
+          'Grove Save DB Backup',
+          `Trigger: ${reason}`,
+          `Users: ${usersCount} | History: ${historyCount} | Files: ${tgFilesCount} | Followed: ${followedCount}`,
+          `Size: ${(stat.size / 1024).toFixed(1)} KB`,
+          `Time: ${new Date().toISOString()}`,
+        ].join('\n');
+
+        if (telegramUsesBotHttpApi(cfg)) {
+          if (stat.size > TELEGRAM_BOT_MAX_BYTES) {
+            throw new Error('Database exceeds the 50 MB Telegram Bot API limit. Use MTProto user mode for larger files.');
+          }
+          await uploadStreamToTelegramBotApi(
+            cfg.botToken,
+            targetChannel,
+            fs.createReadStream(tmpPath),
+            fileName,
+            'application/vnd.sqlite3',
+            caption
+          );
+        } else {
+          const client = await getTelegramClient();
+          const targetPeer = await assertTelegramTargetWritable(client, targetChannel);
+          const customFile = new tgClientLib.uploads.CustomFile(fileName, stat.size, tmpPath);
+          await client.sendFile(targetPeer as never, {
+            file: customFile,
+            caption,
+            forceDocument: true,
+            workers: 4,
+            attributes: [new Api.DocumentAttributeFilename({ fileName })],
+          });
+        }
+
+        const sentAt = Date.now();
+        adminConfig.dbBackup.lastSentAt = sentAt;
+        adminConfig.dbBackup.lastSentFileName = fileName;
+        adminConfig.dbBackup.lastSentSizeBytes = stat.size;
+        adminConfig.dbBackup.lastError = null;
+        saveAdminConfig(adminConfig);
+        return { fileName, sizeBytes: stat.size, sentAt };
+      } catch (err) {
+        const safeErr = sanitizeTelegramError(err, cfg.botToken);
+        adminConfig.dbBackup.lastError = safeErr;
+        saveAdminConfig(adminConfig);
+        throw new Error(safeErr);
+      } finally {
+        try {
+          fs.rmSync(tmpPath, { force: true });
+        } catch {}
+        dbBackupUploadInFlight = null;
+      }
+    })();
+
+    dbBackupUploadInFlight = runUpload;
+    return runUpload;
+  }
+
+  function scheduleDbTelegramBackup(reason: string): void {
+    if (!adminConfig.dbBackup.enabled || !isValidDbBackupChannel(adminConfig.dbBackup.channel)) {
+      return;
+    }
+    if (!telegramIsConfigured(adminConfig.telegram)) {
+      return;
+    }
+    dbBackupPendingReason = reason;
+    if (dbBackupUploadInFlight) {
+      dbBackupNeedsResync = true;
+      return;
+    }
+    if (dbBackupTimer) {
+      clearTimeout(dbBackupTimer);
+      dbBackupTimer = null;
+    }
+    const elapsed = Date.now() - dbBackupLastSentAttemptAt;
+    const waitMs = Math.max(DB_TG_SYNC_DEBOUNCE_MS, DB_TG_SYNC_MIN_INTERVAL_MS - elapsed);
+    dbBackupTimer = setTimeout(() => {
+      dbBackupTimer = null;
+      const pendingReason = dbBackupPendingReason;
+      dbBackupNeedsResync = false;
+      void sendDatabaseBackupToTelegram(pendingReason)
+        .catch((err) => {
+          console.warn('[db-tg-backup] auto-sync failed:', err instanceof Error ? err.message : err);
+        })
+        .finally(() => {
+          if (dbBackupNeedsResync) {
+            dbBackupNeedsResync = false;
+            scheduleDbTelegramBackup('queued-change');
+          }
+        });
+    }, waitMs);
+  }
+
+  scheduleDbBackupTrigger = scheduleDbTelegramBackup;
+
+  app.get('/api/admin/db/telegram-backup', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    res.json(dbTelegramBackupStatusView());
+  });
+
+  app.put('/api/admin/db/telegram-backup', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const body = (req.body || {}) as { enabled?: unknown; channel?: unknown };
+    let nextChannel = adminConfig.dbBackup.channel;
+    if (typeof body.channel === 'string') {
+      const normalized = normalizeDbBackupChannel(body.channel);
+      if (normalized && !isValidDbBackupChannel(normalized)) {
+        res.status(400).json({ error: 'Invalid Telegram channel format. Use @channel, -100... chat ID, or "me".' });
+        return;
+      }
+      nextChannel = normalized;
+    }
+    const nextEnabled = typeof body.enabled === 'boolean' ? body.enabled : adminConfig.dbBackup.enabled;
+    if (nextEnabled && !isValidDbBackupChannel(nextChannel)) {
+      res.status(400).json({ error: 'Set a valid target Telegram channel before enabling auto-backup.' });
+      return;
+    }
+
+    const channelChanged = nextChannel !== adminConfig.dbBackup.channel;
+    adminConfig.dbBackup.channel = nextChannel;
+    adminConfig.dbBackup.enabled = nextEnabled;
+    if (channelChanged) {
+      adminConfig.dbBackup.lastError = null;
+    }
+    saveAdminConfig(adminConfig);
+
+    if (!nextEnabled && dbBackupTimer) {
+      clearTimeout(dbBackupTimer);
+      dbBackupTimer = null;
+      dbBackupNeedsResync = false;
+    }
+
+    res.json({ success: true, ...dbTelegramBackupStatusView() });
+  });
+
+  app.post('/api/admin/db/telegram-backup/send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const body = (req.body || {}) as { channel?: unknown };
+    let channelOverride: string | undefined;
+    if (typeof body.channel === 'string' && body.channel.trim()) {
+      const normalized = normalizeDbBackupChannel(body.channel);
+      if (!isValidDbBackupChannel(normalized)) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid Telegram channel format. Use @channel, -100... chat ID, or "me".',
+          ...dbTelegramBackupStatusView(),
+        });
+        return;
+      }
+      channelOverride = normalized;
+    }
+
+    try {
+      const sent = await sendDatabaseBackupToTelegram('manual', channelOverride);
+      res.json({ success: true, sent, ...dbTelegramBackupStatusView() });
+    } catch (err) {
+      const safeErr = sanitizeTelegramError(err, adminConfig.telegram.botToken);
+      res.status(400).json({
+        success: false,
+        error: safeErr,
+        ...dbTelegramBackupStatusView(),
+      });
+    }
   });
 
   app.get('/api/admin/stats', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -16855,7 +17263,7 @@ async function startServer() {
   app.get('/api/media/stream', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const rawUrl = extractCleanHttpUrl(typeof req.query.url === 'string' ? req.query.url : '');
     const rawQuality = typeof req.query.quality === 'string' ? req.query.quality.trim() : '720p';
-    const quality = rawQuality === 'audio' ? '360p' : rawQuality;
+    const quality = rawQuality === 'audio' ? '360p' : normalizeQualityValue(rawQuality);
     const audioFormatId = validateAudioFormatId(req.query.audioFormatId);
     const requestedJobId = typeof req.query.jobId === 'string' ? req.query.jobId.trim() : '';
     const rawStart = typeof req.query.start === 'string' ? Number(req.query.start) : 0;
@@ -17315,7 +17723,11 @@ async function startServer() {
           .filter((f: VideoFormat) => f.hasVideo && f.hasAudio && getVideoFormatResolution(f) <= targetH)
           .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a))[0];
 
-        if (!customAudio && muxed?.url && (targetH <= 360 || getVideoFormatResolution(muxed) >= Math.min(targetH, 720))) {
+        if (
+          !customAudio &&
+          muxed?.url &&
+          (targetH <= 360 || getVideoFormatResolution(muxed) >= Math.floor(targetH * 0.9))
+        ) {
           if (startSeconds > 0) {
             await spawnFfmpegStream(
               [{ url: muxed.url, headers: buildUpstreamHeaders(), ext: muxed.container || 'mp4' }],
@@ -19092,11 +19504,59 @@ async function startServer() {
       const exactDurationSeconds = Number.isFinite(rawLen) && rawLen > 0 ? Math.floor(rawLen) : null;
       const playerChannelId =
         typeof vd?.channelId === 'string' && /^UC[a-zA-Z0-9_-]{10,}$/.test(vd.channelId) ? vd.channelId : null;
+
+      const extractAvailableQualities = (): string[] => {
+        const tiers = [2160, 1440, 1080, 720, 480, 360, 240, 144];
+        const found = new Set<string>();
+        const addRes = (wRaw: unknown, hRaw: unknown) => {
+          const w = typeof wRaw === 'number' && Number.isFinite(wRaw) ? wRaw : 0;
+          const h = typeof hRaw === 'number' && Number.isFinite(hRaw) ? hRaw : 0;
+          const res = w > 0 && h > 0 ? Math.min(w, h) : h || w || 0;
+          if (res <= 0) return;
+          for (const tier of tiers) {
+            if (Math.abs(res - tier) <= tier * 0.12) {
+              found.add(`${tier}p`);
+              break;
+            }
+          }
+        };
+
+        const sd = playerData?.streamingData as
+          | { formats?: Array<Record<string, unknown>>; adaptiveFormats?: Array<Record<string, unknown>> }
+          | undefined;
+        const playerFmts = [
+          ...(Array.isArray(sd?.formats) ? sd.formats : []),
+          ...(Array.isArray(sd?.adaptiveFormats) ? sd.adaptiveFormats : []),
+        ];
+        for (const f of playerFmts) {
+          const mime = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
+          if (mime && !mime.startsWith('video/')) continue;
+          addRes(f.width, f.height);
+        }
+
+        if (found.size === 0) {
+          const cachedRaw = youtubeRawInfoCache.get(`${videoId}::${getYouTubeConfigFingerprint()}`);
+          const rawFmts =
+            cachedRaw && cachedRaw.expiresAt > Date.now() && Array.isArray(cachedRaw.info.formats)
+              ? (cachedRaw.info.formats as Array<Record<string, unknown>>)
+              : [];
+          for (const f of rawFmts) {
+            const vc = typeof f.vcodec === 'string' ? f.vcodec.toLowerCase() : '';
+            if (!vc || vc === 'none') continue;
+            addRes(f.width, f.height);
+          }
+        }
+        return tiers.map((t) => `${t}p`).filter((q) => found.has(q));
+      };
+
+      const availableQualities = extractAvailableQualities();
+
       if (details) {
         details = {
           ...details,
           channelId: details.channelId || playerChannelId,
           durationSeconds: exactDurationSeconds ?? details.durationSeconds,
+          ...(availableQualities.length > 0 ? { availableQualities } : {}),
         };
       } else if (vd?.title || exactDurationSeconds) {
         const vcNum = Number(vd?.viewCount);
@@ -19111,6 +19571,7 @@ async function startServer() {
           publishedText: null,
           durationSeconds: exactDurationSeconds,
           description: null,
+          ...(availableQualities.length > 0 ? { availableQualities } : {}),
         };
       }
       if (items.length === 0 && (vd?.title || vd?.author)) {
@@ -19417,6 +19878,10 @@ export class ErrorOverlay {}
   void bootBackgroundServices();
 
   const handleShutdown = () => {
+    if (dbBackupTimer) {
+      clearTimeout(dbBackupTimer);
+      dbBackupTimer = null;
+    }
     void Promise.allSettled([
       stopBgutilPotServer(),
       stopXrayProcess(),

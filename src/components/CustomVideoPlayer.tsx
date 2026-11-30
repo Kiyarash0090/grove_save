@@ -10,6 +10,8 @@ import {
   RotateCw,
   PictureInPicture2,
   Subtitles as SubtitlesIcon,
+  SlidersHorizontal,
+  Check,
 } from 'lucide-react';
 
 const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -24,6 +26,11 @@ interface CustomVideoPlayerProps {
   isVertical?: boolean;
   crossOrigin?: '' | 'anonymous' | 'use-credentials';
   selectedSubtitle?: { lang: string; isAuto: boolean; label: string } | null;
+  qualityOptions?: string[];
+  selectedQuality?: string;
+  onQualityChange?: (quality: string) => void;
+  qualityLabel?: string;
+  qualitySubLabels?: Record<string, { label: string; sub: string }>;
   apiBase: string;
   mediaUrl: string;
   onLoadedData?: () => void;
@@ -69,6 +76,11 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   isVertical = false,
   crossOrigin,
   selectedSubtitle,
+  qualityOptions,
+  selectedQuality,
+  onQualityChange,
+  qualityLabel = 'Quality',
+  qualitySubLabels,
   apiBase,
   mediaUrl,
   onLoadedData,
@@ -100,6 +112,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
 
   const controlsTimeoutRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
@@ -114,6 +127,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     setBufferedEnd(0);
     setScrubTime(null);
     setVideoDuration(durationSeconds || 0);
+    setIsBuffering(true);
     pendingSeekRef.current = null;
   }, [src, initialStartSeconds]);
 
@@ -213,6 +227,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
         setShowSpeedMenu(false);
+        setShowQualityMenu(false);
       }, 3000);
     }
   };
@@ -227,6 +242,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
         setShowSpeedMenu(false);
+        setShowQualityMenu(false);
       }, 3000);
     }
   };
@@ -242,6 +258,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       controlsTimeoutRef.current = window.setTimeout(() => {
         setShowControls(false);
         setShowSpeedMenu(false);
+        setShowQualityMenu(false);
       }, 8000);
     }
   }, [isFullscreen, isMobile, isPlaying]);
@@ -454,6 +471,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         if (isPlaying && !isDraggingRef.current) {
           setShowControls(false);
           setShowSpeedMenu(false);
+          setShowQualityMenu(false);
         }
       }}
       onTouchStart={handleTouchStart}
@@ -524,8 +542,15 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => setIsBuffering(false)}
         onEnded={() => setIsPlaying(false)}
-        onError={onError}
-        onClick={togglePlay}
+        onError={() => {
+          setIsBuffering(false);
+          if (onError) onError();
+        }}
+        onClick={() => {
+          setShowSpeedMenu(false);
+          setShowQualityMenu(false);
+          togglePlay();
+        }}
         className={
           isVertical
             ? 'w-full max-h-[72vh] object-contain cursor-pointer'
@@ -601,13 +626,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         </div>
 
         {/* Controls Row */}
-        <div className="flex items-center justify-between text-white text-xs sm:text-sm">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 text-white text-xs sm:text-sm">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={togglePlay}
               aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition"
+              className="p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition shrink-0"
             >
               {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
             </button>
@@ -616,7 +641,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => skipTime(-10)}
               aria-label="Rewind 10s"
-              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white"
+              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0"
               title="Rewind 10s"
             >
               <RotateCcw className="w-4 h-4" />
@@ -626,14 +651,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => skipTime(10)}
               aria-label="Forward 10s"
-              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white"
+              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0"
               title="Forward 10s"
             >
               <RotateCw className="w-4 h-4" />
             </button>
 
             {/* Volume Control */}
-            <div className="flex items-center gap-2 group/vol">
+            <div className="flex items-center gap-1.5 sm:gap-2 group/vol shrink-0">
               <button
                 type="button"
                 onClick={toggleMute}
@@ -650,19 +675,19 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                 value={isMuted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
                 aria-label="Volume"
-                className="w-16 sm:w-20 accent-red-600 h-1 bg-white/20 rounded-lg cursor-pointer"
+                className="hidden min-[420px]:block w-14 sm:w-20 accent-red-600 h-1 bg-white/20 rounded-lg cursor-pointer"
               />
             </div>
 
             {/* Time Readout */}
-            <div className="text-xs font-mono text-white/90 tabular-nums select-none">
+            <div className="text-[11px] sm:text-xs font-mono text-white/90 tabular-nums select-none whitespace-nowrap">
               <span>{formatTime(actualCurrentTime)}</span>
               <span className="mx-1 text-white/50">/</span>
               <span>{formatTime(effectiveDuration)}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 relative">
+          <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0">
             {selectedSubtitle && (
               <div
                 title={selectedSubtitle.label}
@@ -673,25 +698,99 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               </div>
             )}
 
+            {/* Quality Selector Menu */}
+            {qualityOptions && qualityOptions.length > 0 && onQualityChange && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowSpeedMenu(false);
+                    setShowQualityMenu((v) => !v);
+                  }}
+                  aria-label={qualityLabel}
+                  title={qualityLabel}
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-xs font-semibold transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-white/80" />
+                  <span>{selectedQuality || qualityOptions[0]}</span>
+                </button>
+
+                {showQualityMenu && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 bottom-full mb-2 w-36 max-h-[124px] sm:max-h-60 overflow-y-auto py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col"
+                  >
+                    <div className="px-3 py-1 text-[10px] font-semibold text-zinc-400 border-b border-white/10">
+                      {qualityLabel}
+                    </div>
+                    {qualityOptions.map((q) => {
+                      const active = selectedQuality === q;
+                      const badge =
+                        q === '2160p'
+                          ? '4K'
+                          : q === '1440p'
+                            ? '2K'
+                            : q === '1080p'
+                              ? 'FHD'
+                              : q === '720p'
+                                ? 'HD'
+                                : qualitySubLabels?.[q]?.sub;
+                      return (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            setShowQualityMenu(false);
+                            if (q !== selectedQuality) {
+                              onQualityChange(q);
+                            }
+                          }}
+                          className={`px-3 py-1.5 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                            active
+                              ? 'bg-red-600 text-white font-bold'
+                              : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums">{q}</span>
+                          <span className="inline-flex items-center gap-1 text-[10px] opacity-80">
+                            {badge && <span>{badge}</span>}
+                            {active && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Speed Menu Toggle */}
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowSpeedMenu((v) => !v)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowQualityMenu(false);
+                  setShowSpeedMenu((v) => !v);
+                }}
                 aria-label="Playback Speed"
-                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-xs font-semibold transition"
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {playbackRate}x
               </button>
 
               {showSpeedMenu && (
-                <div className="absolute right-0 bottom-full mb-2 w-28 py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 bottom-full mb-2 w-28 max-h-[124px] sm:max-h-60 overflow-y-auto py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col"
+                >
                   {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
                     <button
                       key={rate}
                       type="button"
                       onClick={() => changePlaybackRate(rate)}
-                      className={`px-3 py-1.5 text-left text-xs transition font-mono ${
+                      className={`px-3 py-1.5 text-left text-xs transition font-mono cursor-pointer ${
                         playbackRate === rate
                           ? 'bg-red-600 text-white font-bold'
                           : 'text-zinc-300 hover:bg-white/10 hover:text-white'

@@ -7,6 +7,7 @@ import {
   BookmarkCheck,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Film,
@@ -16,6 +17,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Tv,
   UserCheck,
@@ -53,6 +55,7 @@ interface YouTubeWatchDetails {
   viewCountText: string | null;
   publishedText: string | null;
   durationSeconds?: number | null;
+  availableQualities?: string[];
   description: string | null;
 }
 
@@ -135,6 +138,21 @@ interface YouTubeViewProps {
 }
 
 const RECENT_SEARCHES_KEY = 'grove_yt_recent_searches';
+const STREAM_QUALITY_KEY = 'grove_yt_stream_quality';
+const ALLOWED_YT_QUALITIES = ['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'];
+
+function loadSavedStreamQuality(fallbackDefault: string): string {
+  try {
+    const saved = localStorage.getItem(STREAM_QUALITY_KEY);
+    if (saved && ALLOWED_YT_QUALITIES.includes(saved)) return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  if (fallbackDefault && ALLOWED_YT_QUALITIES.includes(fallbackDefault)) {
+    return fallbackDefault === '2160p' || fallbackDefault === '1440p' ? '1080p' : fallbackDefault;
+  }
+  return '720p';
+}
 
 function loadRecentSearches(): string[] {
   try {
@@ -200,6 +218,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [useYoutubeEmbed, setUseYoutubeEmbed] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamRetryNonce, setStreamRetryNonce] = useState(0);
+  const [selectedStreamQuality, setSelectedStreamQuality] = useState<string>(() =>
+    loadSavedStreamQuality(defaultQuality)
+  );
+  const [qualitySwitchStartSec, setQualitySwitchStartSec] = useState<number>(0);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Channel detail view state
@@ -221,6 +244,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [failedBanner, setFailedBanner] = useState(false);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const qualityMenuRef = useRef<HTMLDivElement | null>(null);
+  const currentWatchPosRef = useRef<number>(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
 
@@ -592,11 +617,14 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     };
   }, [searchInput, dropdownOpen, apiBase, language, isAuthenticated, buildAuthHeaders]);
 
-  // Close autocomplete dropdown on outside click
+  // Close autocomplete & quality menus on outside click
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
+      }
+      if (qualityMenuRef.current && !qualityMenuRef.current.contains(e.target as Node)) {
+        setQualityMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -616,6 +644,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     setStreamError(null);
     setUseYoutubeEmbed(false);
     setStreamRetryNonce(0);
+    setQualitySwitchStartSec(0);
+    setQualityMenuOpen(false);
+    currentWatchPosRef.current = 0;
 
     fetch(
       `${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(language)}`,
@@ -706,10 +737,44 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const isLoading = activeQuery ? searchLoading : feedLoading;
   const currentError = activeQuery ? searchError : feedError;
 
-  const effectiveStreamQuality =
-    defaultQuality === 'audio' || defaultQuality === '2160p' || defaultQuality === '1440p'
-      ? '1080p'
-      : defaultQuality || '720p';
+  const availableQualityOptions = useMemo(() => {
+    const fromDetails = watchDetails?.availableQualities?.filter((q) => ALLOWED_YT_QUALITIES.includes(q));
+    if (fromDetails && fromDetails.length > 0) {
+      return fromDetails;
+    }
+    return ALLOWED_YT_QUALITIES;
+  }, [watchDetails?.availableQualities]);
+
+  const effectiveStreamQuality = useMemo(() => {
+    if (availableQualityOptions.includes(selectedStreamQuality)) {
+      return selectedStreamQuality;
+    }
+    const desiredH = parseInt(selectedStreamQuality, 10) || 720;
+    const sorted = [...availableQualityOptions].sort((a, b) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0));
+    const lowerOrEqual = sorted.find((q) => (parseInt(q, 10) || 0) <= desiredH);
+    return lowerOrEqual || sorted[sorted.length - 1] || '720p';
+  }, [availableQualityOptions, selectedStreamQuality]);
+
+  const handleSelectStreamQuality = useCallback(
+    (nextQuality: string) => {
+      if (!ALLOWED_YT_QUALITIES.includes(nextQuality)) return;
+      setQualityMenuOpen(false);
+      if (nextQuality === effectiveStreamQuality) {
+        setSelectedStreamQuality(nextQuality);
+        try {
+          localStorage.setItem(STREAM_QUALITY_KEY, nextQuality);
+        } catch {}
+        return;
+      }
+      setStreamError(null);
+      setQualitySwitchStartSec(Math.max(0, Math.floor(currentWatchPosRef.current)));
+      setSelectedStreamQuality(nextQuality);
+      try {
+        localStorage.setItem(STREAM_QUALITY_KEY, nextQuality);
+      } catch {}
+    },
+    [effectiveStreamQuality]
+  );
 
   const renderVideoGrid = (videos: YouTubeVideoItem[], hideChannelClick = false) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7">
@@ -1117,7 +1182,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Main Player + Info */}
             <div className="lg:col-span-8 space-y-4">
-              <div className="rounded-2xl overflow-hidden bg-black border border-black/15 dark:border-white/15 shadow-lg">
+              <div className="relative z-10 rounded-2xl overflow-hidden bg-black border border-black/15 dark:border-white/15 shadow-lg">
                 {useYoutubeEmbed ? (
                   <iframe
                     key={`yt-embed-${watchingVideo.id}`}
@@ -1133,7 +1198,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   />
                 ) : (
                   <CustomVideoPlayer
-                    key={`yt-stream-${watchingVideo.id}-${effectiveStreamQuality}-${streamRetryNonce}`}
+                    key={`yt-stream-${watchingVideo.id}-${streamRetryNonce}`}
                     src={`${apiBase}/api/media/stream?url=${encodeURIComponent(
                       watchingVideo.url
                     )}&quality=${encodeURIComponent(effectiveStreamQuality)}${
@@ -1148,12 +1213,21 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           watchingVideo.durationSeconds ??
                           parseDurationTextToSeconds(watchingVideo.durationText))
                     }
+                    initialStartSeconds={qualitySwitchStartSec}
                     isVertical={watchingVideo.isShort}
+                    qualityOptions={availableQualityOptions}
+                    selectedQuality={effectiveStreamQuality}
+                    onQualityChange={handleSelectStreamQuality}
+                    qualityLabel={t.youtubeQualityLabel}
+                    qualitySubLabels={t.qualityLabels}
                     apiBase={apiBase}
                     mediaUrl={watchingVideo.url}
                     onLoadedData={() => setStreamError(null)}
                     onCanPlay={() => setStreamError(null)}
                     onError={() => setStreamError(t.streamFailed)}
+                    onTimePositionChange={(sec) => {
+                      currentWatchPosRef.current = sec;
+                    }}
                   />
                 )}
               </div>
@@ -1183,7 +1257,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 </div>
               )}
 
-              <div className="theme-surface rounded-2xl p-4 sm:p-5 border border-black/10 dark:border-white/15 space-y-4">
+              <div className="relative z-30 theme-surface rounded-2xl p-4 sm:p-5 border border-black/10 dark:border-white/15 space-y-4">
                 <h1 className="text-base sm:text-xl font-bold text-black dark:text-white leading-snug text-balance">
                   {watchDetails?.title || watchingVideo.title}
                 </h1>
@@ -1282,13 +1356,60 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       </button>
                     )}
 
+                    {!useYoutubeEmbed && (
+                      <div ref={qualityMenuRef} className="relative shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setQualityMenuOpen((v) => !v)}
+                          aria-expanded={qualityMenuOpen}
+                          aria-label={t.youtubeQualityLabel}
+                          className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+                          <span className="tabular-nums">{effectiveStreamQuality}</span>
+                          <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${qualityMenuOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {qualityMenuOpen && (
+                          <div className="absolute start-0 sm:start-auto sm:end-0 top-full mt-2 w-48 max-h-56 overflow-y-auto py-1.5 rounded-2xl border border-black/12 dark:border-white/15 bg-white dark:bg-zinc-900 shadow-2xl z-50">
+                            <div className="px-3.5 py-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-b border-black/10 dark:border-white/10">
+                              {t.youtubeQualityLabel}
+                            </div>
+                            {availableQualityOptions.map((q) => {
+                              const active = q === effectiveStreamQuality;
+                              const metaSub = t.qualityLabels?.[q]?.sub;
+                              return (
+                                <button
+                                  key={q}
+                                  type="button"
+                                  onClick={() => handleSelectStreamQuality(q)}
+                                  className={`w-full min-h-[38px] px-3.5 py-2 text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                                    active
+                                      ? 'bg-red-600/12 text-red-600 dark:text-red-400 font-bold'
+                                      : 'text-black dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  <span className="font-mono tabular-nums">{q}</span>
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] opacity-75">
+                                    {metaSub && <span>{metaSub}</span>}
+                                    {active && <Check className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
                         setStreamError(null);
+                        setQualityMenuOpen(false);
                         setUseYoutubeEmbed((v) => !v);
                       }}
-                      className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition whitespace-nowrap shrink-0"
+                      className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Tv className="w-3.5 h-3.5" />
                       <span>{useYoutubeEmbed ? t.youtubeUseServerStreamBtn : t.youtubeUseEmbedBtn}</span>
