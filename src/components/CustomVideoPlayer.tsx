@@ -129,6 +129,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const switchingSrcRef = useRef(false);
   const resumePlayAfterReloadRef = useRef(false);
   const userPausedRef = useRef(false);
+  const lastPointerTypeRef = useRef<string>('mouse');
+  const controlsHiddenOnPointerDownRef = useRef(false);
+  const pendingNativeFsRef = useRef(false);
   const onFullscreenChangeRef = useRef(onFullscreenChange);
   onFullscreenChangeRef.current = onFullscreenChange;
 
@@ -262,14 +265,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   );
 
   const handleMouseMove = () => {
+    if (lastPointerTypeRef.current === 'touch') return;
     setShowControls(true);
     scheduleHideControls();
   };
 
-  // Touch events for mobile - show controls on tap
-  const handleTouchStart = () => {
-    setShowControls(true);
-    scheduleHideControls();
+  const handlePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
+    controlsHiddenOnPointerDownRef.current = !showControls;
+    if (e.pointerType === 'touch' && showControls) {
+      scheduleHideControls();
+    }
   };
 
   useEffect(() => {
@@ -415,24 +421,42 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     setShowSpeedMenu(false);
   };
 
+  const lockOrientationForVideo = useCallback(() => {
+    if (!isMobile || typeof screen === 'undefined' || !screen.orientation || !('lock' in screen.orientation)) {
+      return;
+    }
+    const targetOrientation = isVertical ? 'portrait' : 'landscape';
+    void (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })
+      .lock?.(targetOrientation)
+      .catch(() => {});
+  }, [isVertical]);
+
+  const unlockOrientation = useCallback(() => {
+    if (!isMobile || typeof screen === 'undefined' || !screen.orientation || !('unlock' in screen.orientation)) {
+      return;
+    }
+    try {
+      screen.orientation.unlock();
+    } catch {}
+  }, []);
+
   const exitFullscreen = useCallback(() => {
+    pendingNativeFsRef.current = false;
     setIsInAppFullscreen(false);
+    setIsNativeFullscreen(false);
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => void;
+    };
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
-    } else {
-      const docWithWebkit = document as Document & { webkitExitFullscreen?: () => void };
-      if (typeof docWithWebkit.webkitExitFullscreen === 'function') {
-        try {
-          docWithWebkit.webkitExitFullscreen();
-        } catch {}
-      }
-    }
-    if (isMobile && typeof screen !== 'undefined' && screen.orientation && 'unlock' in screen.orientation) {
+    } else if (docWithWebkit.webkitFullscreenElement && typeof docWithWebkit.webkitExitFullscreen === 'function') {
       try {
-        screen.orientation.unlock();
+        docWithWebkit.webkitExitFullscreen();
       } catch {}
     }
-  }, []);
+    unlockOrientation();
+  }, [unlockOrientation]);
 
   const enterFullscreen = useCallback(async () => {
     const container = containerRef.current;
@@ -442,31 +466,51 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     const elWithWebkit = container as HTMLDivElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+    };
+
+    const isContainerNativeFullscreen = () => {
+      const fsEl = document.fullscreenElement || docWithWebkit.webkitFullscreenElement || null;
+      return Boolean(fsEl && (fsEl === container || container.contains(fsEl)));
+    };
 
     if (!isIOS) {
+      pendingNativeFsRef.current = true;
       try {
         if (typeof container.requestFullscreen === 'function') {
-          await container.requestFullscreen();
-          setIsNativeFullscreen(true);
-          if (isMobile && typeof screen !== 'undefined' && screen.orientation && 'lock' in screen.orientation) {
-            void (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })
-              .lock?.('landscape')
-              .catch(() => {});
+          try {
+            await container.requestFullscreen({ navigationUI: 'hide' });
+          } catch (err) {
+            if (err instanceof TypeError) {
+              await container.requestFullscreen();
+            } else {
+              throw err;
+            }
           }
-          return;
-        }
-        if (typeof elWithWebkit.webkitRequestFullscreen === 'function') {
+          if (isContainerNativeFullscreen()) {
+            pendingNativeFsRef.current = false;
+            setIsNativeFullscreen(true);
+            lockOrientationForVideo();
+            return;
+          }
+        } else if (typeof elWithWebkit.webkitRequestFullscreen === 'function') {
           await elWithWebkit.webkitRequestFullscreen();
-          setIsNativeFullscreen(true);
-          return;
+          if (isContainerNativeFullscreen()) {
+            pendingNativeFsRef.current = false;
+            setIsNativeFullscreen(true);
+            lockOrientationForVideo();
+            return;
+          }
         }
       } catch {
         // Fall through to dedicated in-app custom fullscreen mode
       }
+      pendingNativeFsRef.current = false;
     }
 
     setIsInAppFullscreen(true);
-  }, []);
+  }, [lockOrientationForVideo]);
 
   const toggleFullscreen = useCallback(() => {
     setShowControls(true);
@@ -482,20 +526,32 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       const docWithWebkit = document as Document & { webkitFullscreenElement?: Element | null };
       const fsEl = document.fullscreenElement || docWithWebkit.webkitFullscreenElement || null;
       const active = Boolean(fsEl && containerRef.current && (fsEl === containerRef.current || containerRef.current.contains(fsEl)));
+      if (active) {
+        pendingNativeFsRef.current = false;
+      }
       setIsNativeFullscreen(active);
-      if (!active && isMobile && typeof screen !== 'undefined' && screen.orientation && 'unlock' in screen.orientation) {
-        try {
-          screen.orientation.unlock();
-        } catch {}
+      if (!active) {
+        unlockOrientation();
+      }
+    };
+    const onFsError = () => {
+      if (pendingNativeFsRef.current) {
+        pendingNativeFsRef.current = false;
+        setIsNativeFullscreen(false);
+        setIsInAppFullscreen(true);
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
+    document.addEventListener('fullscreenerror', onFsError);
+    document.addEventListener('webkitfullscreenerror', onFsError);
     return () => {
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('webkitfullscreenchange', onFsChange);
+      document.removeEventListener('fullscreenerror', onFsError);
+      document.removeEventListener('webkitfullscreenerror', onFsError);
     };
-  }, []);
+  }, [unlockOrientation]);
 
   const actualCurrentTimeRef = useRef(actualCurrentTime);
   actualCurrentTimeRef.current = actualCurrentTime;
@@ -505,13 +561,23 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   toggleMuteRef.current = toggleMute;
 
   useEffect(() => {
+    const inAppActive = isInAppFullscreen && !isNativeFullscreen;
     onFullscreenChangeRef.current?.(isFullscreen);
-    window.dispatchEvent(new CustomEvent('grove:video-fullscreen', { detail: { active: isFullscreen } }));
+    window.dispatchEvent(
+      new CustomEvent('grove:video-fullscreen', {
+        detail: { active: isFullscreen, inApp: inAppActive },
+      })
+    );
 
-    if (!isFullscreen) return;
+    if (!isFullscreen) {
+      document.documentElement.classList.remove('grove-fs-lock');
+      return;
+    }
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    document.documentElement.classList.add('grove-fs-lock');
+    const onExitRequest = () => {
+      exitFullscreen();
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -535,12 +601,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         seekToTimeRef.current(actualCurrentTimeRef.current + 10);
       }
     };
+    window.addEventListener('grove:exit-video-fullscreen', onExitRequest);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.documentElement.classList.remove('grove-fs-lock');
+      window.removeEventListener('grove:exit-video-fullscreen', onExitRequest);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFullscreen, isInAppFullscreen, exitFullscreen, toggleFullscreen, togglePlay]);
+  }, [isFullscreen, isInAppFullscreen, isNativeFullscreen, exitFullscreen, toggleFullscreen, togglePlay]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -549,8 +617,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         window.clearTimeout(controlsTimeoutRef.current);
         controlsTimeoutRef.current = null;
       }
+      document.documentElement.classList.remove('grove-fs-lock');
       onFullscreenChangeRef.current?.(false);
-      window.dispatchEvent(new CustomEvent('grove:video-fullscreen', { detail: { active: false } }));
+      window.dispatchEvent(new CustomEvent('grove:video-fullscreen', { detail: { active: false, inApp: false } }));
       if (
         container &&
         document.fullscreenElement &&
@@ -558,8 +627,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       ) {
         void document.exitFullscreen().catch(() => {});
       }
+      unlockOrientation();
     };
-  }, []);
+  }, [unlockOrientation]);
 
   const togglePiP = async () => {
     const vid = videoRef.current;
@@ -594,22 +664,16 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setShowQualityMenu(false);
         }
       }}
-      onTouchStart={handleTouchStart}
-      className={`relative group overflow-hidden bg-black select-none ${
-        isFullscreen
-          ? 'fixed inset-0 z-[9999] w-screen h-[100dvh] flex items-center justify-center'
-          : isVertical
-            ? 'w-full max-h-[72vh] flex items-center justify-center'
-            : 'w-full aspect-video'
+      onPointerDownCapture={handlePointerDownCapture}
+      className={`grove-player-container relative group overflow-hidden bg-black select-none ${
+        isNativeFullscreen
+          ? 'w-full h-full flex items-center justify-center'
+          : isInAppFullscreen
+            ? 'fixed inset-0 z-[9999] w-full h-full flex items-center justify-center'
+            : isVertical
+              ? 'w-full max-h-[72vh] flex items-center justify-center'
+              : 'w-full aspect-video'
       }`}
-      style={{
-        ...(isFullscreen && {
-          paddingTop: 'env(safe-area-inset-top)',
-          paddingBottom: 'env(safe-area-inset-bottom)',
-          paddingLeft: 'env(safe-area-inset-left)',
-          paddingRight: 'env(safe-area-inset-right)',
-        }),
-      }}
     >
       <video
         ref={videoRef}
@@ -694,9 +758,22 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             setShowQualityMenu(false);
             return;
           }
+          if (lastPointerTypeRef.current === 'touch') {
+            if (controlsHiddenOnPointerDownRef.current || !showControls) {
+              controlsHiddenOnPointerDownRef.current = false;
+              setShowControls(true);
+              scheduleHideControls();
+              return;
+            }
+            if (isPlaying) {
+              setShowControls(false);
+              return;
+            }
+          }
           togglePlay();
         }}
         onDoubleClick={() => {
+          if (lastPointerTypeRef.current === 'touch') return;
           toggleFullscreen();
         }}
         className={
@@ -731,13 +808,36 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       {/* Center Play Overlay on Pause */}
       {!isPlaying && !isBuffering && (
         <div
-          onClick={togglePlay}
+          onClick={() => {
+            if (lastPointerTypeRef.current === 'touch' && (controlsHiddenOnPointerDownRef.current || !showControls)) {
+              controlsHiddenOnPointerDownRef.current = false;
+              setShowControls(true);
+              scheduleHideControls();
+              return;
+            }
+            togglePlay();
+          }}
           className="absolute inset-0 flex items-center justify-center bg-black/30 cursor-pointer transition group-hover:bg-black/40"
         >
           <div className="w-16 h-16 rounded-full bg-white/95 dark:bg-white/90 text-black flex items-center justify-center shadow-2xl transform transition hover:scale-105 active:scale-95">
             <Play className="w-7 h-7 fill-current ms-1" />
           </div>
         </div>
+      )}
+
+      {/* Mobile Center Pause Button when Controls are Visible */}
+      {isPlaying && !isBuffering && isMobile && showControls && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          aria-label="Pause"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-14 h-14 rounded-full bg-black/50 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-xl active:scale-95 transition"
+        >
+          <Pause className="w-6 h-6 fill-current" />
+        </button>
       )}
 
       {/* Dedicated Fullscreen Top Bar */}
@@ -781,7 +881,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           setShowSpeedMenu(false);
           setShowQualityMenu(false);
         }}
-        className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pt-10 pb-3 flex flex-col gap-2.5 ${
+        className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 sm:px-4 pt-10 pb-3 flex flex-col gap-2.5 ${
           showControls || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         style={{
@@ -789,8 +889,8 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             paddingBottom: isMobile
               ? 'calc(1.25rem + env(safe-area-inset-bottom))'
               : 'max(1rem, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(1rem, env(safe-area-inset-left))',
-            paddingRight: 'max(1rem, env(safe-area-inset-right))',
+            paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
           }),
         }}
       >
@@ -799,33 +899,35 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           ref={progressRef}
           onPointerDown={handleProgressPointerDown}
           onClick={(e) => e.stopPropagation()}
-          className="relative h-2.5 w-full bg-white/20 rounded-full cursor-pointer group/progress flex items-center touch-none"
+          className="relative py-2 -my-2 w-full cursor-pointer group/progress flex items-center touch-none"
         >
-          {scrubTime !== null && (
+          <div className="relative h-2 sm:h-2.5 w-full bg-white/20 rounded-full flex items-center">
+            {scrubTime !== null && (
+              <div
+                className="absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/90 border border-white/15 text-[11px] font-mono tabular-nums text-white pointer-events-none shadow-lg"
+                style={{ left: `${progressPercent}%` }}
+              >
+                {formatTime(scrubTime)}
+              </div>
+            )}
+            {/* Buffered Bar */}
             <div
-              className="absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/90 border border-white/15 text-[11px] font-mono tabular-nums text-white pointer-events-none shadow-lg"
-              style={{ left: `${progressPercent}%` }}
+              className="absolute left-0 h-full bg-white/30 rounded-full pointer-events-none transition-all"
+              style={{ width: `${bufferedPercent}%` }}
+            />
+            {/* Progress Fill */}
+            <div
+              className="absolute left-0 h-full bg-red-600 rounded-full pointer-events-none flex items-center justify-end"
+              style={{ width: `${progressPercent}%` }}
             >
-              {formatTime(scrubTime)}
+              <div className="w-3.5 h-3.5 -mr-1.5 bg-white rounded-full shadow-md transform scale-75 group-hover/progress:scale-100 transition" />
             </div>
-          )}
-          {/* Buffered Bar */}
-          <div
-            className="absolute left-0 h-full bg-white/30 rounded-full pointer-events-none transition-all"
-            style={{ width: `${bufferedPercent}%` }}
-          />
-          {/* Progress Fill */}
-          <div
-            className="absolute left-0 h-full bg-red-600 rounded-full pointer-events-none flex items-center justify-end"
-            style={{ width: `${progressPercent}%` }}
-          >
-            <div className="w-3.5 h-3.5 -mr-1.5 bg-white rounded-full shadow-md transform scale-75 group-hover/progress:scale-100 transition" />
           </div>
         </div>
 
         {/* Controls Row */}
-        <div className="flex items-center justify-between gap-2 text-white text-xs sm:text-sm">
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-white text-xs sm:text-sm min-w-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={togglePlay}
@@ -840,7 +942,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               onClick={() => skipTime(-10)}
               aria-label="Rewind 10s"
               className={`${
-                isFullscreen ? 'flex' : 'hidden sm:flex'
+                isFullscreen ? 'hidden min-[400px]:flex' : 'hidden sm:flex'
               } p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0`}
               title="Rewind 10s"
             >
@@ -852,7 +954,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               onClick={() => skipTime(10)}
               aria-label="Forward 10s"
               className={`${
-                isFullscreen ? 'flex' : 'hidden sm:flex'
+                isFullscreen ? 'hidden min-[400px]:flex' : 'hidden sm:flex'
               } p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0`}
               title="Forward 10s"
             >
@@ -932,7 +1034,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                   <div
                     onClick={(e) => e.stopPropagation()}
                     className={`absolute right-0 bottom-full mb-2 w-44 ${
-                      isFullscreen ? 'max-h-[55vh]' : 'max-h-[124px] sm:max-h-60'
+                      isFullscreen ? 'max-h-[48dvh]' : 'max-h-[124px] sm:max-h-60'
                     } overflow-y-auto touch-pan-y py-1 rounded-xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl z-40 flex flex-col`}
                   >
                     <div className="px-3 py-1.5 text-[10px] font-semibold text-zinc-400 border-b border-white/10">
@@ -1001,7 +1103,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               {showSpeedMenu && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 bottom-full mb-2 w-28 max-h-[124px] sm:max-h-60 overflow-y-auto py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col"
+                  className={`absolute right-0 bottom-full mb-2 w-28 ${
+                    isFullscreen ? 'max-h-[48dvh]' : 'max-h-[124px] sm:max-h-60'
+                  } overflow-y-auto touch-pan-y py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col`}
                 >
                   {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
                     <button

@@ -401,3 +401,23 @@
   }
 }
 
+.grove-player-container:fullscreen,
+.grove-player-container:-webkit-full-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background-color: #000000 !important;
+}
+
+html.grove-fs-lock,
+html.grove-fs-lock body {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+

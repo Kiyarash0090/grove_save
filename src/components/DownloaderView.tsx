@@ -2770,6 +2770,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.2 }}
+                style={isHistoryPlayerFullscreen ? { transform: 'none' } : undefined}
                 className={
                   isHistoryPlayerFullscreen
                     ? 'relative z-[9999] bg-black'

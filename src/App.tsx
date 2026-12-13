@@ -24,6 +24,7 @@ interface NavHistoryState {
   authModal: boolean;
   iosGuide: boolean;
   subOverlay: boolean;
+  videoFullscreen?: boolean;
   depth: number;
 }
 
@@ -100,11 +101,41 @@ export default function App() {
   const pendingReplaceAfterPopRef = useRef<NavHistoryState | null>(null);
   const subOverlayCloseRef = useRef<(() => void) | null>(null);
   const [videoFullscreen, setVideoFullscreen] = useState(false);
+  const videoFullscreenRef = useRef(false);
+  const inAppVideoFsRef = useRef(false);
 
   useEffect(() => {
     const onFs = (ev: Event) => {
-      const active = Boolean((ev as CustomEvent<{ active?: boolean }>).detail?.active);
+      const detail = (ev as CustomEvent<{ active?: boolean; inApp?: boolean }>).detail;
+      const active = Boolean(detail?.active);
+      const inApp = Boolean(detail?.active && detail?.inApp);
+      videoFullscreenRef.current = active;
+      inAppVideoFsRef.current = inApp;
       setVideoFullscreen(active);
+
+      const curState = window.history.state as Partial<NavHistoryState> | null;
+      if (inApp) {
+        if (!curState?.videoFullscreen) {
+          const nextDepth = navDepthRef.current + 1;
+          navDepthRef.current = nextDepth;
+          window.history.pushState(
+            {
+              groveNav: true,
+              tab: curState?.tab ?? activeTabRef.current,
+              adminPage: curState?.adminPage ?? 'main',
+              authModal: Boolean(curState?.authModal),
+              iosGuide: Boolean(curState?.iosGuide),
+              subOverlay: Boolean(curState?.subOverlay),
+              videoFullscreen: true,
+              depth: nextDepth,
+            } satisfies NavHistoryState,
+            ''
+          );
+        }
+      } else if (!active && curState?.groveNav && curState.videoFullscreen && navDepthRef.current > 0) {
+        navDepthRef.current -= 1;
+        window.history.back();
+      }
     };
     window.addEventListener('grove:video-fullscreen', onFs);
     return () => window.removeEventListener('grove:video-fullscreen', onFs);
@@ -329,6 +360,13 @@ export default function App() {
       }
 
       const state = event.state as Partial<NavHistoryState> | null;
+      if (inAppVideoFsRef.current && !state?.videoFullscreen) {
+        navDepthRef.current = typeof state?.depth === 'number' ? state.depth : navDepthRef.current;
+        inAppVideoFsRef.current = false;
+        window.dispatchEvent(new CustomEvent('grove:exit-video-fullscreen'));
+        return;
+      }
+
       if (state && state.groveNav) {
         const targetTab: TabIndex =
           state.tab === 1 || state.tab === 2 || state.tab === 3 ? state.tab : 0;
@@ -751,9 +789,12 @@ export default function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const onTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (videoFullscreenRef.current || e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
     const targetEl = e.target as HTMLElement | null;
-    if (targetEl?.closest('.overflow-x-auto')) {
+    if (targetEl?.closest('.overflow-x-auto') || targetEl?.closest('.grove-player-container')) {
       touchStartRef.current = null;
       return;
     }
@@ -764,7 +805,10 @@ export default function App() {
   };
 
   const onTouchEnd = (e: React.TouchEvent) => {
-    if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+    if (videoFullscreenRef.current || !touchStartRef.current || e.changedTouches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
     const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
     const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
     touchStartRef.current = null;
@@ -983,6 +1027,7 @@ export default function App() {
           initial={false}
           animate={activeTab === 1 ? { opacity: 1, x: 0 } : { opacity: 0, x: swipeDir * -24 }}
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          style={videoFullscreen && activeTab === 1 ? { transform: 'none' } : undefined}
           className={activeTab === 1 ? 'block' : 'hidden'}
           aria-hidden={activeTab !== 1}
         >
@@ -1013,6 +1058,7 @@ export default function App() {
               initial={{ opacity: 0, x: swipeDir * -24 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              style={videoFullscreen ? { transform: 'none' } : undefined}
             >
               <YouTubeView
                 t={t}
