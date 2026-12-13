@@ -1027,6 +1027,7 @@ export default function App() {
           initial={false}
           animate={activeTab === 1 ? { opacity: 1, x: 0 } : { opacity: 0, x: swipeDir * -24 }}
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          transformTemplate={videoFullscreen && activeTab === 1 ? () => 'none' : undefined}
           style={videoFullscreen && activeTab === 1 ? { transform: 'none' } : undefined}
           className={activeTab === 1 ? 'block' : 'hidden'}
           aria-hidden={activeTab !== 1}
@@ -1058,6 +1059,7 @@ export default function App() {
               initial={{ opacity: 0, x: swipeDir * -24 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              transformTemplate={videoFullscreen ? () => 'none' : undefined}
               style={videoFullscreen ? { transform: 'none' } : undefined}
             >
               <YouTubeView

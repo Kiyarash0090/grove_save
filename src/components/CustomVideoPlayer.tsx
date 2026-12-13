@@ -14,6 +14,10 @@ import {
   Check,
   Loader2,
 } from 'lucide-react';
+import {
+  detectTelegramMiniApp,
+  isEmbeddedWebViewOrStandalone,
+} from '../utils/googleOAuth';
 
 const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
 const isMobile = typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent);
@@ -462,6 +466,17 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
+    // Telegram Mini Apps & embedded WebViews often report document.fullscreenElement
+    // without visually resizing <div> elements, so always use our dedicated viewport-fixed player there.
+    if (isIOS || detectTelegramMiniApp() || isEmbeddedWebViewOrStandalone()) {
+      try {
+        window.Telegram?.WebApp?.expand?.();
+      } catch {}
+      setIsNativeFullscreen(false);
+      setIsInAppFullscreen(true);
+      return;
+    }
+
     // Always request fullscreen on the container (never the raw <video>) so our custom controls & quality selector stay mounted
     const elWithWebkit = container as HTMLDivElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
@@ -475,40 +490,57 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       return Boolean(fsEl && (fsEl === container || container.contains(fsEl)));
     };
 
-    if (!isIOS) {
-      pendingNativeFsRef.current = true;
-      try {
-        if (typeof container.requestFullscreen === 'function') {
-          try {
-            await container.requestFullscreen({ navigationUI: 'hide' });
-          } catch (err) {
-            if (err instanceof TypeError) {
-              await container.requestFullscreen();
-            } else {
-              throw err;
-            }
+    const verifyExpandedOrFallback = () => {
+      window.setTimeout(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const coversViewport =
+          rect.width >= window.innerWidth * 0.85 && rect.height >= window.innerHeight * 0.85;
+        if (!coversViewport) {
+          pendingNativeFsRef.current = false;
+          setIsNativeFullscreen(false);
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
           }
-          if (isContainerNativeFullscreen()) {
-            pendingNativeFsRef.current = false;
-            setIsNativeFullscreen(true);
-            lockOrientationForVideo();
-            return;
-          }
-        } else if (typeof elWithWebkit.webkitRequestFullscreen === 'function') {
-          await elWithWebkit.webkitRequestFullscreen();
-          if (isContainerNativeFullscreen()) {
-            pendingNativeFsRef.current = false;
-            setIsNativeFullscreen(true);
-            lockOrientationForVideo();
-            return;
+          setIsInAppFullscreen(true);
+        }
+      }, 180);
+    };
+
+    pendingNativeFsRef.current = true;
+    try {
+      if (typeof container.requestFullscreen === 'function') {
+        try {
+          await container.requestFullscreen({ navigationUI: 'hide' });
+        } catch (err) {
+          if (err instanceof TypeError) {
+            await container.requestFullscreen();
+          } else {
+            throw err;
           }
         }
-      } catch {
-        // Fall through to dedicated in-app custom fullscreen mode
+        if (isContainerNativeFullscreen()) {
+          pendingNativeFsRef.current = false;
+          setIsNativeFullscreen(true);
+          lockOrientationForVideo();
+          verifyExpandedOrFallback();
+          return;
+        }
+      } else if (typeof elWithWebkit.webkitRequestFullscreen === 'function') {
+        await elWithWebkit.webkitRequestFullscreen();
+        if (isContainerNativeFullscreen()) {
+          pendingNativeFsRef.current = false;
+          setIsNativeFullscreen(true);
+          lockOrientationForVideo();
+          verifyExpandedOrFallback();
+          return;
+        }
       }
-      pendingNativeFsRef.current = false;
+    } catch {
+      // Fall through to dedicated in-app custom fullscreen mode
     }
-
+    pendingNativeFsRef.current = false;
     setIsInAppFullscreen(true);
   }, [lockOrientationForVideo]);
 
@@ -665,14 +697,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         }
       }}
       onPointerDownCapture={handlePointerDownCapture}
-      className={`grove-player-container relative group overflow-hidden bg-black select-none ${
+      className={`grove-player-container group overflow-hidden bg-black select-none ${
         isNativeFullscreen
-          ? 'w-full h-full flex items-center justify-center'
+          ? 'relative w-full h-full flex items-center justify-center'
           : isInAppFullscreen
-            ? 'fixed inset-0 z-[9999] w-full h-full flex items-center justify-center'
+            ? 'fixed inset-0 z-[9999] w-screen h-[100dvh] flex items-center justify-center'
             : isVertical
-              ? 'w-full max-h-[72vh] flex items-center justify-center'
-              : 'w-full aspect-video'
+              ? 'relative w-full max-h-[72vh] flex items-center justify-center'
+              : 'relative w-full aspect-video'
       }`}
     >
       <video

@@ -1637,7 +1637,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-              className="rounded-2xl p-4 sm:p-5 backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-5"
+              transformTemplate={isMainPlayerFullscreen ? () => 'none' : undefined}
+              style={isMainPlayerFullscreen ? { transform: 'none' } : undefined}
+              className={`rounded-2xl p-4 sm:p-5 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-5 ${
+                isMainPlayerFullscreen ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+              }`}
             >
               <div className="flex items-start gap-4">
                 {canTogglePreview ? (
@@ -2752,7 +2756,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </div>
         )}
 
-        <div className="rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 sm:p-5 space-y-4">
+        <div
+          className={`rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 sm:p-5 space-y-4 ${
+            isHistoryPlayerFullscreen ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-black dark:text-white">
               {t.recentSaves}
@@ -2770,6 +2778,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.2 }}
+                transformTemplate={isHistoryPlayerFullscreen ? () => 'none' : undefined}
                 style={isHistoryPlayerFullscreen ? { transform: 'none' } : undefined}
                 className={
                   isHistoryPlayerFullscreen
