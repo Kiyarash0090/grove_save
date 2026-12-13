@@ -12,6 +12,7 @@ import {
   Subtitles as SubtitlesIcon,
   SlidersHorizontal,
   Check,
+  Loader2,
 } from 'lucide-react';
 
 const isIOS = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -27,6 +28,7 @@ interface CustomVideoPlayerProps {
   crossOrigin?: '' | 'anonymous' | 'use-credentials';
   selectedSubtitle?: { lang: string; isAuto: boolean; label: string } | null;
   qualityOptions?: string[];
+  qualitiesLoading?: boolean;
   selectedQuality?: string;
   onQualityChange?: (quality: string) => void;
   qualityLabel?: string;
@@ -38,6 +40,7 @@ interface CustomVideoPlayerProps {
   onError?: () => void;
   onResumeInit?: (video: HTMLVideoElement) => void;
   onTimePositionChange?: (seconds: number) => void;
+  onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
 function formatTime(seconds: number): string {
@@ -71,12 +74,14 @@ function buildStreamSrcWithStart(baseSrc: string, startSec: number): string {
 export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   src,
   poster,
+  title,
   durationSeconds,
   initialStartSeconds = 0,
   isVertical = false,
   crossOrigin,
   selectedSubtitle,
   qualityOptions,
+  qualitiesLoading = false,
   selectedQuality,
   onQualityChange,
   qualityLabel = 'Quality',
@@ -88,6 +93,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   onError,
   onResumeInit,
   onTimePositionChange,
+  onFullscreenChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -108,7 +114,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isInAppFullscreen, setIsInAppFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isInAppFullscreen;
   const [showControls, setShowControls] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
@@ -117,12 +125,19 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const controlsTimeoutRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
   const pendingSeekRef = useRef<{ targetAbsolute: number; prevLocal: number; ts: number } | null>(null);
+  const prevActiveSrcRef = useRef<string>(activeSrc);
+  const switchingSrcRef = useRef(false);
+  const resumePlayAfterReloadRef = useRef(false);
+  const userPausedRef = useRef(false);
+  const onFullscreenChangeRef = useRef(onFullscreenChange);
+  onFullscreenChangeRef.current = onFullscreenChange;
 
   useEffect(() => {
     const nextOffset =
       initialStartSeconds > 0 && src.includes('/api/media/stream') ? Math.floor(initialStartSeconds) : 0;
+    const nextActiveSrc = nextOffset > 0 ? buildStreamSrcWithStart(src, nextOffset) : src;
     setStreamStartOffset(nextOffset);
-    setActiveSrc(nextOffset > 0 ? buildStreamSrcWithStart(src, nextOffset) : src);
+    setActiveSrc(nextActiveSrc);
     setCurrentTime(0);
     setBufferedEnd(0);
     setScrubTime(null);
@@ -132,21 +147,32 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   }, [src, initialStartSeconds]);
 
   useEffect(() => {
+    if (prevActiveSrcRef.current === activeSrc) return;
+    prevActiveSrcRef.current = activeSrc;
+    const vid = videoRef.current;
+    if (!vid) return;
+    switchingSrcRef.current = true;
+    resumePlayAfterReloadRef.current = !userPausedRef.current;
+    vid.src = activeSrc;
+    vid.load();
+    if (resumePlayAfterReloadRef.current) {
+      void vid.play().catch(() => {});
+    }
+  }, [activeSrc]);
+
+  useEffect(() => {
     if (durationSeconds && durationSeconds > 0) {
       setVideoDuration((prev) => Math.max(prev, durationSeconds));
     }
   }, [durationSeconds]);
 
-  // Set webkitPlaysInline on the video element for iOS
+  // Always keep inline playback on iOS so native player never hijacks custom fullscreen & quality controls
   useEffect(() => {
     const vid = videoRef.current;
-    if (vid) {
-      // On iOS, use webkit-playsinline attribute
-      if (isIOS) {
-        (vid as HTMLVideoElement & { webkitPlaysInline?: boolean }).webkitPlaysInline = !isMobile && !isFullscreen;
-      }
+    if (vid && isIOS) {
+      (vid as HTMLVideoElement & { webkitPlaysInline?: boolean }).webkitPlaysInline = true;
     }
-  }, [isMobile, isFullscreen]);
+  }, []);
 
   const rawVidDuration =
     videoRef.current && Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : 0;
@@ -218,60 +244,64 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     [effectiveDuration, streamStartOffset, activeSrc, onTimePositionChange, triggerServerSeek]
   );
 
+  const scheduleHideControls = useCallback(
+    (delayMs = isFullscreen && isMobile ? 5000 : 3000) => {
+      if (controlsTimeoutRef.current) {
+        window.clearTimeout(controlsTimeoutRef.current);
+        controlsTimeoutRef.current = null;
+      }
+      if (isPlaying && !isDraggingRef.current && !showQualityMenu && !showSpeedMenu) {
+        controlsTimeoutRef.current = window.setTimeout(() => {
+          setShowControls(false);
+          setShowSpeedMenu(false);
+          setShowQualityMenu(false);
+        }, delayMs);
+      }
+    },
+    [isPlaying, isFullscreen, showQualityMenu, showSpeedMenu]
+  );
+
   const handleMouseMove = () => {
     setShowControls(true);
-    if (controlsTimeoutRef.current) {
-      window.clearTimeout(controlsTimeoutRef.current);
-    }
-    if (isPlaying && !isDraggingRef.current) {
-      controlsTimeoutRef.current = window.setTimeout(() => {
-        setShowControls(false);
-        setShowSpeedMenu(false);
-        setShowQualityMenu(false);
-      }, 3000);
-    }
+    scheduleHideControls();
   };
 
   // Touch events for mobile - show controls on tap
   const handleTouchStart = () => {
     setShowControls(true);
-    if (controlsTimeoutRef.current) {
-      window.clearTimeout(controlsTimeoutRef.current);
-    }
-    if (isPlaying && !isDraggingRef.current) {
-      controlsTimeoutRef.current = window.setTimeout(() => {
-        setShowControls(false);
-        setShowSpeedMenu(false);
-        setShowQualityMenu(false);
-      }, 3000);
-    }
+    scheduleHideControls();
   };
 
-  // On mobile fullscreen, keep controls visible longer or permanently
   useEffect(() => {
-    if (isFullscreen && isMobile && isPlaying) {
+    if (showQualityMenu || showSpeedMenu) {
       setShowControls(true);
       if (controlsTimeoutRef.current) {
         window.clearTimeout(controlsTimeoutRef.current);
+        controlsTimeoutRef.current = null;
       }
-      // Longer timeout for mobile fullscreen
-      controlsTimeoutRef.current = window.setTimeout(() => {
-        setShowControls(false);
-        setShowSpeedMenu(false);
-        setShowQualityMenu(false);
-      }, 8000);
+    } else if (isPlaying && !isDraggingRef.current) {
+      scheduleHideControls();
     }
-  }, [isFullscreen, isMobile, isPlaying]);
+  }, [showQualityMenu, showSpeedMenu, isPlaying, scheduleHideControls]);
 
-  const togglePlay = () => {
+  useEffect(() => {
+    if (isFullscreen && isMobile && isPlaying && !showQualityMenu && !showSpeedMenu) {
+      setShowControls(true);
+      scheduleHideControls(5000);
+    }
+  }, [isFullscreen, isPlaying, showQualityMenu, showSpeedMenu, scheduleHideControls]);
+
+  const togglePlay = useCallback(() => {
     const vid = videoRef.current;
     if (!vid) return;
     if (vid.paused) {
+      userPausedRef.current = false;
       void vid.play().catch(() => {});
     } else {
+      userPausedRef.current = true;
       vid.pause();
     }
-  };
+  }, []);
 
   const handleTimeUpdate = () => {
     const vid = videoRef.current;
@@ -364,7 +394,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     vid.muted = newVol === 0;
   };
 
-  const toggleMute = () => {
+  const toggleMute = useCallback(() => {
     const vid = videoRef.current;
     if (!vid) return;
     if (isMuted) {
@@ -375,7 +405,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       vid.muted = true;
       setIsMuted(true);
     }
-  };
+  }, [isMuted, volume]);
 
   const changePlaybackRate = (rate: number) => {
     const vid = videoRef.current;
@@ -385,60 +415,150 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     setShowSpeedMenu(false);
   };
 
-  const toggleFullscreen = () => {
-    const vid = videoRef.current;
-    const container = containerRef.current;
-    if (!vid && !container) return;
-
-    if (!document.fullscreenElement) {
-      // On iOS, use webkitEnterFullscreen on the video element
-      if (isIOS && vid && 'webkitEnterFullscreen' in vid) {
-        (vid as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
-        return;
-      }
-      // On other platforms, prefer requesting fullscreen on the video element for native controls
-      // but fall back to container if needed
-      if (vid && typeof vid.requestFullscreen === 'function') {
-        void vid.requestFullscreen().catch(() => {
-          // Fallback to container if video fullscreen fails
-          if (container) {
-            void container.requestFullscreen().catch(() => {});
-          }
-        });
-      } else if (container) {
-        void container.requestFullscreen().catch(() => {});
-      }
-    } else {
-      // On iOS, use webkitExitFullscreen
-      if (isIOS && 'webkitExitFullscreen' in document) {
-        (document as Document & { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
-        return;
-      }
+  const exitFullscreen = useCallback(() => {
+    setIsInAppFullscreen(false);
+    if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
+    } else {
+      const docWithWebkit = document as Document & { webkitExitFullscreen?: () => void };
+      if (typeof docWithWebkit.webkitExitFullscreen === 'function') {
+        try {
+          docWithWebkit.webkitExitFullscreen();
+        } catch {}
+      }
     }
-  };
+    if (isMobile && typeof screen !== 'undefined' && screen.orientation && 'unlock' in screen.orientation) {
+      try {
+        screen.orientation.unlock();
+      } catch {}
+    }
+  }, []);
+
+  const enterFullscreen = useCallback(async () => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    // Always request fullscreen on the container (never the raw <video>) so our custom controls & quality selector stay mounted
+    const elWithWebkit = container as HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    if (!isIOS) {
+      try {
+        if (typeof container.requestFullscreen === 'function') {
+          await container.requestFullscreen();
+          setIsNativeFullscreen(true);
+          if (isMobile && typeof screen !== 'undefined' && screen.orientation && 'lock' in screen.orientation) {
+            void (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })
+              .lock?.('landscape')
+              .catch(() => {});
+          }
+          return;
+        }
+        if (typeof elWithWebkit.webkitRequestFullscreen === 'function') {
+          await elWithWebkit.webkitRequestFullscreen();
+          setIsNativeFullscreen(true);
+          return;
+        }
+      } catch {
+        // Fall through to dedicated in-app custom fullscreen mode
+      }
+    }
+
+    setIsInAppFullscreen(true);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    setShowControls(true);
+    if (isFullscreen) {
+      exitFullscreen();
+    } else {
+      void enterFullscreen();
+    }
+  }, [isFullscreen, exitFullscreen, enterFullscreen]);
 
   useEffect(() => {
     const onFsChange = () => {
-      const isFs = Boolean(document.fullscreenElement);
-      // On iOS, also check webkitDisplayingFullscreen
-      const vid = videoRef.current;
-      const isWebkitFs = Boolean(isIOS && vid && (vid as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen);
-      setIsFullscreen(isFs || isWebkitFs);
+      const docWithWebkit = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = document.fullscreenElement || docWithWebkit.webkitFullscreenElement || null;
+      const active = Boolean(fsEl && containerRef.current && (fsEl === containerRef.current || containerRef.current.contains(fsEl)));
+      setIsNativeFullscreen(active);
+      if (!active && isMobile && typeof screen !== 'undefined' && screen.orientation && 'unlock' in screen.orientation) {
+        try {
+          screen.orientation.unlock();
+        } catch {}
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    // iOS fullscreen events
-    if (isIOS && videoRef.current) {
-      const vid = videoRef.current;
-      vid.addEventListener('webkitbeginfullscreen', onFsChange);
-      vid.addEventListener('webkitendfullscreen', onFsChange);
-      return () => {
-        document.removeEventListener('fullscreenchange', onFsChange);
-        vid.removeEventListener('webkitbeginfullscreen', onFsChange);
-        vid.removeEventListener('webkitendfullscreen', onFsChange);
-      };
-    }
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const actualCurrentTimeRef = useRef(actualCurrentTime);
+  actualCurrentTimeRef.current = actualCurrentTime;
+  const seekToTimeRef = useRef(seekToTime);
+  seekToTimeRef.current = seekToTime;
+  const toggleMuteRef = useRef(toggleMute);
+  toggleMuteRef.current = toggleMute;
+
+  useEffect(() => {
+    onFullscreenChangeRef.current?.(isFullscreen);
+    window.dispatchEvent(new CustomEvent('grove:video-fullscreen', { detail: { active: isFullscreen } }));
+
+    if (!isFullscreen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape' && isInAppFullscreen) {
+        e.preventDefault();
+        exitFullscreen();
+      } else if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleMuteRef.current();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        seekToTimeRef.current(actualCurrentTimeRef.current - 10);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        seekToTimeRef.current(actualCurrentTimeRef.current + 10);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen, isInAppFullscreen, exitFullscreen, toggleFullscreen, togglePlay]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    return () => {
+      if (controlsTimeoutRef.current) {
+        window.clearTimeout(controlsTimeoutRef.current);
+        controlsTimeoutRef.current = null;
+      }
+      onFullscreenChangeRef.current?.(false);
+      window.dispatchEvent(new CustomEvent('grove:video-fullscreen', { detail: { active: false } }));
+      if (
+        container &&
+        document.fullscreenElement &&
+        (document.fullscreenElement === container || container.contains(document.fullscreenElement))
+      ) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    };
   }, []);
 
   const togglePiP = async () => {
@@ -468,7 +588,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       dir="ltr"
       onMouseMove={handleMouseMove}
       onMouseLeave={() => {
-        if (isPlaying && !isDraggingRef.current) {
+        if (isPlaying && !isDraggingRef.current && !showQualityMenu && !showSpeedMenu) {
           setShowControls(false);
           setShowSpeedMenu(false);
           setShowQualityMenu(false);
@@ -476,10 +596,13 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       }}
       onTouchStart={handleTouchStart}
       className={`relative group overflow-hidden bg-black select-none ${
-        isVertical ? 'w-full max-h-[72vh] flex items-center justify-center' : 'w-full aspect-video'
-      } ${isFullscreen ? 'fixed inset-0 z-[9999]' : ''}`}
+        isFullscreen
+          ? 'fixed inset-0 z-[9999] w-screen h-[100dvh] flex items-center justify-center'
+          : isVertical
+            ? 'w-full max-h-[72vh] flex items-center justify-center'
+            : 'w-full aspect-video'
+      }`}
       style={{
-        // Safe area handling for notches and home indicators
         ...(isFullscreen && {
           paddingTop: 'env(safe-area-inset-top)',
           paddingBottom: 'env(safe-area-inset-bottom)',
@@ -492,9 +615,7 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         ref={videoRef}
         src={activeSrc}
         poster={poster}
-        // Disable playsInline on mobile to allow native fullscreen
-        playsInline={!isMobile && !isFullscreen}
-        // iOS needs webkit-playsinline for inline mode (set via ref)
+        playsInline
         autoPlay
         crossOrigin={crossOrigin}
         onLoadedData={() => {
@@ -503,6 +624,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         }}
         onCanPlay={() => {
           setIsBuffering(false);
+          switchingSrcRef.current = false;
+          if (resumePlayAfterReloadRef.current) {
+            resumePlayAfterReloadRef.current = false;
+            const vid = videoRef.current;
+            if (vid && vid.paused) {
+              void vid.play().catch(() => {});
+            }
+          }
           if (onCanPlay) onCanPlay();
         }}
         onLoadedMetadata={() => {
@@ -537,24 +666,45 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             setCurrentTime(vid.currentTime);
           }
         }}
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPlay={() => {
+          switchingSrcRef.current = false;
+          userPausedRef.current = false;
+          setIsPlaying(true);
+        }}
+        onPause={() => {
+          if (!switchingSrcRef.current && videoRef.current && !videoRef.current.ended) {
+            userPausedRef.current = true;
+          }
+          setIsPlaying(false);
+        }}
         onWaiting={() => setIsBuffering(true)}
-        onPlaying={() => setIsBuffering(false)}
+        onPlaying={() => {
+          switchingSrcRef.current = false;
+          resumePlayAfterReloadRef.current = false;
+          setIsBuffering(false);
+        }}
         onEnded={() => setIsPlaying(false)}
         onError={() => {
           setIsBuffering(false);
           if (onError) onError();
         }}
         onClick={() => {
-          setShowSpeedMenu(false);
-          setShowQualityMenu(false);
+          if (showSpeedMenu || showQualityMenu) {
+            setShowSpeedMenu(false);
+            setShowQualityMenu(false);
+            return;
+          }
           togglePlay();
         }}
+        onDoubleClick={() => {
+          toggleFullscreen();
+        }}
         className={
-          isVertical
-            ? 'w-full max-h-[72vh] object-contain cursor-pointer'
-            : 'w-full aspect-video object-contain cursor-pointer'
+          isFullscreen
+            ? 'w-full h-full object-contain cursor-pointer'
+            : isVertical
+              ? 'w-full max-h-[72vh] object-contain cursor-pointer'
+              : 'w-full aspect-video object-contain cursor-pointer'
         }
       >
         {selectedSubtitle && (
@@ -590,17 +740,57 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
         </div>
       )}
 
+      {/* Dedicated Fullscreen Top Bar */}
+      {isFullscreen && (
+        <div
+          onClick={() => {
+            setShowSpeedMenu(false);
+            setShowQualityMenu(false);
+          }}
+          className={`absolute inset-x-0 top-0 z-20 transition-opacity duration-300 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-4 sm:px-6 pt-3 pb-8 flex items-center justify-between gap-3 ${
+            showControls || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+          style={{
+            paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+            paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+            paddingRight: 'max(1rem, env(safe-area-inset-right))',
+          }}
+        >
+          <div className="min-w-0 flex-1 flex items-center gap-2.5">
+            <h2 className="text-sm sm:text-base font-semibold text-white truncate drop-shadow">
+              {title}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              exitFullscreen();
+            }}
+            aria-label="Exit Fullscreen"
+            className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition cursor-pointer shrink-0"
+          >
+            <Minimize className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Custom Control Bar Overlay */}
       <div
-        className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-4 pt-10 pb-3 flex flex-col gap-2.5 ${
+        onClick={() => {
+          setShowSpeedMenu(false);
+          setShowQualityMenu(false);
+        }}
+        className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pt-10 pb-3 flex flex-col gap-2.5 ${
           showControls || !isPlaying ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         style={{
-          // Add safe area padding in fullscreen for mobile devices
-          ...(isFullscreen && isMobile && {
-            paddingBottom: 'calc(3rem + env(safe-area-inset-bottom))',
-            paddingLeft: 'calc(1rem + env(safe-area-inset-left))',
-            paddingRight: 'calc(1rem + env(safe-area-inset-right))',
+          ...(isFullscreen && {
+            paddingBottom: isMobile
+              ? 'calc(1.25rem + env(safe-area-inset-bottom))'
+              : 'max(1rem, env(safe-area-inset-bottom))',
+            paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+            paddingRight: 'max(1rem, env(safe-area-inset-right))',
           }),
         }}
       >
@@ -611,6 +801,14 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           onClick={(e) => e.stopPropagation()}
           className="relative h-2.5 w-full bg-white/20 rounded-full cursor-pointer group/progress flex items-center touch-none"
         >
+          {scrubTime !== null && (
+            <div
+              className="absolute -top-8 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/90 border border-white/15 text-[11px] font-mono tabular-nums text-white pointer-events-none shadow-lg"
+              style={{ left: `${progressPercent}%` }}
+            >
+              {formatTime(scrubTime)}
+            </div>
+          )}
           {/* Buffered Bar */}
           <div
             className="absolute left-0 h-full bg-white/30 rounded-full pointer-events-none transition-all"
@@ -641,7 +839,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => skipTime(-10)}
               aria-label="Rewind 10s"
-              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0"
+              className={`${
+                isFullscreen ? 'flex' : 'hidden sm:flex'
+              } p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0`}
               title="Rewind 10s"
             >
               <RotateCcw className="w-4 h-4" />
@@ -651,7 +851,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               type="button"
               onClick={() => skipTime(10)}
               aria-label="Forward 10s"
-              className="hidden sm:flex p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0"
+              className={`${
+                isFullscreen ? 'flex' : 'hidden sm:flex'
+              } p-1.5 rounded-lg hover:bg-white/20 active:scale-95 transition text-white/80 hover:text-white shrink-0`}
               title="Forward 10s"
             >
               <RotateCw className="w-4 h-4" />
@@ -699,43 +901,57 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             )}
 
             {/* Quality Selector Menu */}
-            {qualityOptions && qualityOptions.length > 0 && onQualityChange && (
+            {onQualityChange && ((qualityOptions && qualityOptions.length > 0) || qualitiesLoading) && (
               <div className="relative">
                 <button
                   type="button"
+                  disabled={!qualityOptions || qualityOptions.length === 0}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (!qualityOptions || qualityOptions.length === 0) return;
                     setShowSpeedMenu(false);
                     setShowQualityMenu((v) => !v);
                   }}
                   aria-label={qualityLabel}
                   title={qualityLabel}
-                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-xs font-semibold transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-mono text-xs font-semibold transition inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-75 disabled:cursor-wait"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-white/80" />
-                  <span>{selectedQuality || qualityOptions[0]}</span>
+                  {(!qualityOptions || qualityOptions.length === 0) && qualitiesLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white/80" />
+                  ) : (
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-white/80" />
+                  )}
+                  <span>
+                    {qualityOptions && qualityOptions.length > 0
+                      ? selectedQuality || qualityOptions[0]
+                      : '...'}
+                  </span>
                 </button>
 
-                {showQualityMenu && (
+                {showQualityMenu && qualityOptions && qualityOptions.length > 0 && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute right-0 bottom-full mb-2 w-36 max-h-[124px] sm:max-h-60 overflow-y-auto py-1 rounded-xl bg-zinc-900/95 backdrop-blur-md border border-white/15 shadow-2xl z-30 flex flex-col"
+                    className={`absolute right-0 bottom-full mb-2 w-44 ${
+                      isFullscreen ? 'max-h-[55vh]' : 'max-h-[124px] sm:max-h-60'
+                    } overflow-y-auto touch-pan-y py-1 rounded-xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl z-40 flex flex-col`}
                   >
-                    <div className="px-3 py-1 text-[10px] font-semibold text-zinc-400 border-b border-white/10">
+                    <div className="px-3 py-1.5 text-[10px] font-semibold text-zinc-400 border-b border-white/10">
                       {qualityLabel}
                     </div>
                     {qualityOptions.map((q) => {
                       const active = selectedQuality === q;
                       const badge =
-                        q === '2160p'
-                          ? '4K'
-                          : q === '1440p'
-                            ? '2K'
-                            : q === '1080p'
-                              ? 'FHD'
-                              : q === '720p'
-                                ? 'HD'
-                                : qualitySubLabels?.[q]?.sub;
+                        q === '4320p'
+                          ? '8K'
+                          : q === '2160p'
+                            ? '4K'
+                            : q === '1440p'
+                              ? '2K'
+                              : q === '1080p'
+                                ? 'FHD'
+                                : q === '720p'
+                                  ? 'HD'
+                                  : qualitySubLabels?.[q]?.sub;
                       return (
                         <button
                           key={q}
@@ -746,7 +962,9 @@ export const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
                               onQualityChange(q);
                             }
                           }}
-                          className={`px-3 py-1.5 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                          className={`px-3 ${
+                            isFullscreen ? 'min-h-[38px] py-2' : 'py-1.5'
+                          } text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
                             active
                               ? 'bg-red-600 text-white font-bold'
                               : 'text-zinc-200 hover:bg-white/10 hover:text-white'

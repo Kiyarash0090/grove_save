@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, Mail, Lock, User as UserIcon, X } from 'lucide-react';
 import type { AppTheme, TranslationDict } from '../i18n';
+import {
+  isInIframe,
+  shouldUseGoogleRedirectFlow,
+  startGoogleRedirectAuth,
+} from '../utils/googleOAuth';
 
 const GOOGLE_SVG = (
   <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -30,6 +35,7 @@ interface AuthModalProps {
   onClose: () => void;
   t: TranslationDict;
   apiBase: string;
+  initialError?: string | null;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
 
@@ -59,6 +65,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   t,
   apiBase,
+  initialError = null,
   onAuthenticated,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -66,25 +73,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [googleRedirectUri, setGoogleRedirectUri] = useState<string | null>(null);
   const [googleHint, setGoogleHint] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
+  const [gsiLoadFailed, setGsiLoadFailed] = useState(false);
   const tokenClientRef = useRef<GoogleTokenClient | null>(null);
+  const useRedirectFlow = shouldUseGoogleRedirectFlow();
 
   useEffect(() => {
     if (!open) return;
-    setError(null);
+    setError(initialError || null);
     setGoogleHint(false);
+    setGsiLoadFailed(false);
     let cancelled = false;
 
     fetch(`${apiBase}/api/auth/config`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { googleConfigured?: boolean; googleClientId?: string | null } | null) => {
-        if (!cancelled && data?.googleConfigured && data.googleClientId) {
-          setGoogleClientId(data.googleClientId);
+      .then(
+        (
+          data: {
+            googleConfigured?: boolean;
+            googleClientId?: string | null;
+            googleRedirectUri?: string | null;
+          } | null
+        ) => {
+          if (!cancelled && data?.googleConfigured && data.googleClientId) {
+            setGoogleClientId(data.googleClientId);
+            setGoogleRedirectUri(data.googleRedirectUri || null);
+          }
         }
-      })
+      )
       .catch(() => {
         // Keep null if offline
       });
@@ -92,10 +112,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, apiBase]);
+  }, [open, apiBase, initialError]);
 
   useEffect(() => {
     if (!open || !googleClientId) return;
+    if (useRedirectFlow) {
+      setGoogleReady(true);
+      return;
+    }
+
     let cancelled = false;
 
     const initOAuth2Client = () => {
@@ -134,8 +159,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             setLoading(false);
           }
         },
-        error_callback: () => {
+        error_callback: (err) => {
           setLoading(false);
+          if (err?.type === 'popup_failed_to_open' && !isInIframe()) {
+            startGoogleRedirectAuth(googleClientId, googleRedirectUri);
+          }
         },
       });
       setGoogleReady(true);
@@ -162,12 +190,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     script.async = true;
     script.defer = true;
     script.onload = initOAuth2Client;
+    script.onerror = () => {
+      if (!cancelled) {
+        setGsiLoadFailed(true);
+        setGoogleReady(true);
+      }
+    };
     document.head.appendChild(script);
 
     return () => {
       cancelled = true;
     };
-  }, [open, googleClientId, apiBase, onAuthenticated, onClose]);
+  }, [open, googleClientId, googleRedirectUri, useRedirectFlow, apiBase, onAuthenticated, onClose]);
 
   const handleGoogleSignIn = () => {
     setError(null);
@@ -175,7 +209,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setGoogleHint((v) => !v);
       return;
     }
+    if (useRedirectFlow || (gsiLoadFailed && !isInIframe())) {
+      setLoading(true);
+      startGoogleRedirectAuth(googleClientId, googleRedirectUri);
+      return;
+    }
     if (!tokenClientRef.current) {
+      if (!isInIframe()) {
+        setLoading(true);
+        startGoogleRedirectAuth(googleClientId, googleRedirectUri);
+        return;
+      }
       setError('Google sign-in is still loading. Please try again.');
       return;
     }
@@ -266,7 +310,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
-                disabled={loading || (Boolean(googleClientId) && !googleReady)}
+                disabled={loading || (!useRedirectFlow && Boolean(googleClientId) && !googleReady)}
                 className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-black/15 dark:border-white/20 bg-white/65 dark:bg-white/[0.06] backdrop-blur-md text-black dark:text-white font-semibold text-sm flex items-center justify-center gap-3 hover:bg-white/80 dark:hover:bg-white/[0.11] active:scale-[0.99] transition shadow-sm disabled:opacity-60 cursor-pointer"
               >
                 {GOOGLE_SVG}

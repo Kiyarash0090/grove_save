@@ -10,6 +10,10 @@ import { SettingsView, type AdminPage } from './components/SettingsView';
 import { AuthModal, type AuthUser } from './components/AuthModal';
 import { AmbientTwinkleDots } from './components/AmbientTwinkleDots';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import {
+  consumeGoogleOAuthRedirectResult,
+  initTelegramMiniAppShell,
+} from './utils/googleOAuth';
 
 type TabIndex = 0 | 1 | 2 | 3;
 
@@ -70,10 +74,17 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalError, setAuthModalError] = useState<string | null>(null);
   const [adminPage, setAdminPage] = useState<AdminPage>('main');
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [providerGlow, setProviderGlow] = useState<ProviderGlow>('default');
   const [pendingDownloadUrl, setPendingDownloadUrl] = useState<{ url: string; nonce: number } | null>(null);
+  const [bgDownload, setBgDownload] = useState<{
+    active: boolean;
+    progress: number;
+    stage: 'idle' | 'downloading' | 'processing' | 'ready';
+  }>({ active: false, progress: 0, stage: 'idle' });
+  const [bgReadySeen, setBgReadySeen] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [seenAnnouncementKey, setSeenAnnouncementKey] = useState<string | null>(() => {
     try {
@@ -88,6 +99,16 @@ export default function App() {
   const navDepthRef = useRef<number>(0);
   const pendingReplaceAfterPopRef = useRef<NavHistoryState | null>(null);
   const subOverlayCloseRef = useRef<(() => void) | null>(null);
+  const [videoFullscreen, setVideoFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFs = (ev: Event) => {
+      const active = Boolean((ev as CustomEvent<{ active?: boolean }>).detail?.active);
+      setVideoFullscreen(active);
+    };
+    window.addEventListener('grove:video-fullscreen', onFs);
+    return () => window.removeEventListener('grove:video-fullscreen', onFs);
+  }, []);
 
   const isOnline = useOnlineStatus();
   const t = TRANSLATIONS[language];
@@ -182,8 +203,10 @@ export default function App() {
     if (!user) clearGuestHistory();
   }, [user]);
 
-  // Hydrate persistent HttpOnly cookie session from database once on initial page load / reload
+  // Hydrate persistent HttpOnly cookie session (or complete Google OAuth redirect callback) on mount
   useEffect(() => {
+    initTelegramMiniAppShell();
+
     try {
       localStorage.removeItem('grove_auth_token');
       localStorage.removeItem('grove_user');
@@ -191,6 +214,57 @@ export default function App() {
 
     let cancelled = false;
     const epochAtStart = authEpochRef.current;
+
+    const redirectResult = consumeGoogleOAuthRedirectResult();
+    if (redirectResult?.accessToken) {
+      fetch(`${apiBase}/api/auth/google`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'GroveSave',
+        },
+        body: JSON.stringify({ accessToken: redirectResult.accessToken }),
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => null)) as {
+            token?: string;
+            user?: AuthUser;
+            error?: string;
+          } | null;
+          if (cancelled || authEpochRef.current !== epochAtStart) return;
+          if (!res.ok || !data?.token || !data?.user) {
+            setAuthModalError(data?.error || 'Google sign-in failed.');
+            setAuthModalOpen(true);
+            return;
+          }
+          authEpochRef.current += 1;
+          setAuthToken(data.token);
+          setUser(data.user);
+          applyUserPreferences(data.user);
+          void loadUserHistoryFromDb(data.token);
+        })
+        .catch(() => {
+          if (!cancelled && authEpochRef.current === epochAtStart) {
+            setAuthModalError('Connection failed during Google sign-in.');
+            setAuthModalOpen(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setAuthChecking(false);
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (redirectResult?.error) {
+      setAuthModalError(redirectResult.error);
+      setAuthModalOpen(true);
+    }
 
     fetch(`${apiBase}/api/auth/me`, {
       credentials: 'include',
@@ -540,6 +614,7 @@ export default function App() {
 
   const openAuthModal = () => {
     if (authModalOpen) return;
+    setAuthModalError(null);
     setAuthModalOpen(true);
     const nextDepth = navDepthRef.current + 1;
     navDepthRef.current = nextDepth;
@@ -560,6 +635,7 @@ export default function App() {
   const closeAuthModal = () => {
     if (!authModalOpen) return;
     setAuthModalOpen(false);
+    setAuthModalError(null);
     const state = window.history.state as Partial<NavHistoryState> | null;
     if (state?.groveNav && state.authModal && navDepthRef.current > 0) {
       navDepthRef.current -= 1;
@@ -714,6 +790,24 @@ export default function App() {
     switchTab(1);
   }, [activeTab, adminPage]);
 
+  const handleDownloadStateChange = useCallback(
+    (next: { active: boolean; progress: number; stage: 'idle' | 'downloading' | 'processing' | 'ready' }) => {
+      setBgDownload(next);
+      if (next.stage === 'ready' && activeTab !== 1) {
+        setBgReadySeen(true);
+      } else if (next.stage !== 'ready') {
+        setBgReadySeen(false);
+      }
+    },
+    [activeTab]
+  );
+
+  useEffect(() => {
+    if (activeTab === 1 && bgReadySeen) {
+      setBgReadySeen(false);
+    }
+  }, [activeTab, bgReadySeen]);
+
   const effectiveGlow: ProviderGlow =
     activeTab === 0 ? 'red' : activeTab === 1 ? providerGlow : 'default';
 
@@ -766,7 +860,11 @@ export default function App() {
       <AmbientTwinkleDots providerGlow={effectiveGlow} />
 
       {/* Floating Frosted Glass Header */}
-      <header className="sticky top-0 z-30 pt-2.5 sm:pt-3.5 px-3 sm:px-6 pointer-events-none">
+      <header
+        className={`sticky top-0 pt-2.5 sm:pt-3.5 px-3 sm:px-6 pointer-events-none ${
+          videoFullscreen ? 'z-0 opacity-0 invisible' : 'z-30'
+        }`}
+      >
         <div
           aria-hidden="true"
           className="fixed inset-x-0 top-0 h-16 bg-gradient-to-b from-[var(--app-bg)]/85 via-[var(--app-bg)]/45 to-transparent pointer-events-none -z-10"
@@ -879,14 +977,41 @@ export default function App() {
       </header>
 
       {/* Main Swipeable Viewport */}
-      <main className="relative z-10 px-4 sm:px-6 pt-4 sm:pt-5">
-        <AnimatePresence mode="wait" custom={swipeDir}>
+      <main className={`relative px-4 sm:px-6 pt-4 sm:pt-5 ${videoFullscreen ? 'z-[100]' : 'z-10'}`}>
+        {/* Keep DownloaderView mounted across tab switches so active downloads never stop or reset */}
+        <motion.div
+          initial={false}
+          animate={activeTab === 1 ? { opacity: 1, x: 0 } : { opacity: 0, x: swipeDir * -24 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className={activeTab === 1 ? 'block' : 'hidden'}
+          aria-hidden={activeTab !== 1}
+        >
+          <DownloaderView
+            t={t}
+            apiBase={apiBase}
+            defaultQuality={defaultQuality}
+            history={history}
+            onAddHistory={handleAddHistory}
+            onDeleteHistoryItem={handleDeleteHistoryItem}
+            onProviderGlowChange={setProviderGlow}
+            isGuest={!user}
+            isAdmin={user?.role === 'admin'}
+            authToken={authToken}
+            onPushBackOverlay={handlePushBackOverlay}
+            onPopBackOverlay={handlePopBackOverlay}
+            externalUrlRequest={pendingDownloadUrl}
+            onExternalUrlConsumed={() => setPendingDownloadUrl(null)}
+            isActiveTab={activeTab === 1}
+            onDownloadStateChange={handleDownloadStateChange}
+          />
+        </motion.div>
+
+        <AnimatePresence custom={swipeDir}>
           {activeTab === 0 ? (
             <motion.div
               key="tab-youtube"
               initial={{ opacity: 0, x: swipeDir * -24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: swipeDir * 24 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             >
               <YouTubeView
@@ -903,37 +1028,11 @@ export default function App() {
                 onPopBackOverlay={handlePopBackOverlay}
               />
             </motion.div>
-          ) : activeTab === 1 ? (
-            <motion.div
-              key="tab-download"
-              initial={{ opacity: 0, x: swipeDir * 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: swipeDir * -24 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <DownloaderView
-                t={t}
-                apiBase={apiBase}
-                defaultQuality={defaultQuality}
-                history={history}
-                onAddHistory={handleAddHistory}
-                onDeleteHistoryItem={handleDeleteHistoryItem}
-                onProviderGlowChange={setProviderGlow}
-                isGuest={!user}
-                isAdmin={user?.role === 'admin'}
-                authToken={authToken}
-                onPushBackOverlay={handlePushBackOverlay}
-                onPopBackOverlay={handlePopBackOverlay}
-                externalUrlRequest={pendingDownloadUrl}
-                onExternalUrlConsumed={() => setPendingDownloadUrl(null)}
-              />
-            </motion.div>
           ) : activeTab === 2 ? (
             <motion.div
               key="tab-settings"
               initial={{ opacity: 0, x: swipeDir * 24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: swipeDir * -24 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             >
               <SettingsView
@@ -960,12 +1059,11 @@ export default function App() {
                 onShowIOSGuideChange={handleIosGuideChange}
               />
             </motion.div>
-          ) : (
+          ) : activeTab === 3 ? (
             <motion.div
               key="tab-info"
               initial={{ opacity: 0, x: swipeDir * 24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: swipeDir * -24 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             >
               <InfoView
@@ -974,12 +1072,12 @@ export default function App() {
                 announcements={announcements}
               />
             </motion.div>
-          )}
+          ) : null}
         </AnimatePresence>
       </main>
 
       {/* Offline Indicator */}
-      {!isOnline && (
+      {!isOnline && !videoFullscreen && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-black text-white dark:bg-white dark:text-black px-3.5 py-2 text-xs font-medium flex items-center gap-2 shadow-lg">
           <WifiOff className="w-3.5 h-3.5" />
           <span>{t.offlineBanner}</span>
@@ -989,7 +1087,9 @@ export default function App() {
       {/* Floating White-Neon Footer Dock (YouTube Tab + Download Tab + Settings Tab + Info Tab) */}
       <nav
         aria-label="Primary Navigation"
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 h-14 px-2.5 rounded-full bg-white/55 dark:bg-white/[0.08] backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.1] neon-dock flex items-center gap-1.5 sm:gap-2"
+        className={`fixed bottom-4 left-1/2 -translate-x-1/2 h-14 px-2.5 rounded-full bg-white/55 dark:bg-white/[0.08] backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.1] neon-dock flex items-center gap-1.5 sm:gap-2 ${
+          videoFullscreen ? 'hidden' : 'z-40'
+        }`}
       >
         <button
           type="button"
@@ -1017,6 +1117,20 @@ export default function App() {
           }`}
         >
           <ArrowDownToLine className="w-5 h-5" />
+          {activeTab !== 1 && bgDownload.active && (
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 end-2 px-1 min-w-[16px] h-4 rounded-full bg-black text-white dark:bg-white dark:text-black text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow animate-pulse"
+            >
+              {Math.round(bgDownload.progress)}%
+            </span>
+          )}
+          {activeTab !== 1 && !bgDownload.active && bgReadySeen && (
+            <span
+              aria-hidden="true"
+              className="absolute top-2 end-3 w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"
+            />
+          )}
         </button>
 
         <button
@@ -1060,6 +1174,7 @@ export default function App() {
         onClose={closeAuthModal}
         t={t}
         apiBase={apiBase}
+        initialError={authModalError}
         onAuthenticated={handleAuthenticated}
       />
     </div>

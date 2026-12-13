@@ -36,6 +36,7 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || '';
 const SESSION_COOKIE_NAME = 'grove_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -142,7 +143,7 @@ interface StoredUser {
   provider: 'email' | 'google';
   role: 'user' | 'admin';
   preferences: {
-    theme: 'dark' | 'light' | 'spring' | 'summer' | 'autumn' | 'winter' | 'shiraz' | 'pastelDark';
+    theme: 'dark' | 'light' | 'spring' | 'summer' | 'autumn' | 'winter' | 'shiraz' | 'pastelDark' | 'olive';
     language: 'en' | 'fa' | 'ru' | 'zh';
     defaultQuality: string;
     youtubeCookies?: string;
@@ -173,6 +174,7 @@ function resolveWorkingPaths(): void {
 resolveWorkingPaths();
 
 let CACHE_DIR = path.resolve(DATA_DIR, 'cache');
+let THUMB_CACHE_DIR = path.resolve(DATA_DIR, 'thumbnails');
 let BIN_DIR = path.resolve(DATA_DIR, 'bin');
 let YT_DLP_PLUGINS_DIR = path.resolve(DATA_DIR, 'yt-dlp-plugins');
 let YT_DLP_CACHE_DIR = path.resolve(DATA_DIR, 'yt-dlp-cache');
@@ -187,6 +189,7 @@ let DB_FILE = path.resolve(DATA_DIR, 'grove.db');
 function ensureDataDir(): void {
   resolveWorkingPaths();
   CACHE_DIR = path.resolve(DATA_DIR, 'cache');
+  THUMB_CACHE_DIR = path.resolve(DATA_DIR, 'thumbnails');
   BIN_DIR = path.resolve(DATA_DIR, 'bin');
   YT_DLP_PLUGINS_DIR = path.resolve(DATA_DIR, 'yt-dlp-plugins');
   YT_DLP_CACHE_DIR = path.resolve(DATA_DIR, 'yt-dlp-cache');
@@ -200,6 +203,9 @@ function ensureDataDir(): void {
 
   if (!fs.existsSync(CACHE_DIR)) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(THUMB_CACHE_DIR)) {
+    fs.mkdirSync(THUMB_CACHE_DIR, { recursive: true });
   }
   if (!fs.existsSync(BIN_DIR)) {
     fs.mkdirSync(BIN_DIR, { recursive: true });
@@ -215,12 +221,76 @@ function ensureDataDir(): void {
   }
 }
 
-type DownloadFileExt = 'mp4' | 'mp3' | 'jpg' | 'png' | 'webp' | 'gif' | 'zip';
+type DownloadFileExt = string;
+
+const DIRECT_FILE_EXTENSION_RE =
+  /\.(mp4|mkv|webm|mov|avi|m4v|flv|wmv|3gp|ts|mp3|m4a|ogg|opus|wav|flac|aac|wma|png|jpe?g|webp|gif|avif|svg|bmp|ico|tiff?|heic|heif|zip|rar|7z|tar|gz|bz2|xz|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|xml|yaml|yml|epub|apk|ipa|exe|msi|dmg|iso|deb|rpm|torrent|srt|vtt|ass|lrc|bin|dat)$/i;
+
+const SCRIPT_OR_PAGE_EXTENSIONS = new Set([
+  'php',
+  'asp',
+  'aspx',
+  'jsp',
+  'cgi',
+  'do',
+  'action',
+  'html',
+  'htm',
+  'xhtml',
+  'shtml',
+]);
+
+function normalizeFileExt(raw: string | null | undefined, fallback = 'bin'): DownloadFileExt {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+/, '')
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 10);
+  if (cleaned && /^[a-z0-9]{1,10}$/.test(cleaned)) {
+    return cleaned === 'jpeg' ? 'jpg' : cleaned;
+  }
+  return fallback;
+}
 
 function getMimeTypeForExt(ext: DownloadFileExt): string {
-  switch (ext) {
+  switch (normalizeFileExt(ext, 'bin')) {
+    case 'mp4':
+      return 'video/mp4';
+    case 'm4v':
+      return 'video/x-m4v';
+    case 'mkv':
+      return 'video/x-matroska';
+    case 'webm':
+      return 'video/webm';
+    case 'mov':
+      return 'video/quicktime';
+    case 'avi':
+      return 'video/x-msvideo';
+    case 'flv':
+      return 'video/x-flv';
+    case 'wmv':
+      return 'video/x-ms-wmv';
+    case '3gp':
+      return 'video/3gpp';
+    case 'ts':
+      return 'video/mp2t';
     case 'mp3':
       return 'audio/mpeg';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'ogg':
+      return 'audio/ogg';
+    case 'opus':
+      return 'audio/opus';
+    case 'wav':
+      return 'audio/wav';
+    case 'flac':
+      return 'audio/flac';
+    case 'aac':
+      return 'audio/aac';
+    case 'wma':
+      return 'audio/x-ms-wma';
     case 'jpg':
       return 'image/jpeg';
     case 'png':
@@ -229,11 +299,314 @@ function getMimeTypeForExt(ext: DownloadFileExt): string {
       return 'image/webp';
     case 'gif':
       return 'image/gif';
+    case 'avif':
+      return 'image/avif';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'bmp':
+      return 'image/bmp';
+    case 'ico':
+      return 'image/x-icon';
+    case 'tif':
+    case 'tiff':
+      return 'image/tiff';
+    case 'heic':
+      return 'image/heic';
+    case 'heif':
+      return 'image/heif';
     case 'zip':
       return 'application/zip';
+    case 'rar':
+      return 'application/vnd.rar';
+    case '7z':
+      return 'application/x-7z-compressed';
+    case 'tar':
+      return 'application/x-tar';
+    case 'gz':
+      return 'application/gzip';
+    case 'bz2':
+      return 'application/x-bzip2';
+    case 'xz':
+      return 'application/x-xz';
+    case 'pdf':
+      return 'application/pdf';
+    case 'doc':
+      return 'application/msword';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'xls':
+      return 'application/vnd.ms-excel';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'ppt':
+      return 'application/vnd.ms-powerpoint';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    case 'csv':
+      return 'text/csv; charset=utf-8';
+    case 'txt':
+    case 'md':
+    case 'srt':
+    case 'lrc':
+    case 'ass':
+      return 'text/plain; charset=utf-8';
+    case 'vtt':
+      return 'text/vtt; charset=utf-8';
+    case 'json':
+      return 'application/json';
+    case 'xml':
+      return 'application/xml';
+    case 'yaml':
+    case 'yml':
+      return 'application/yaml';
+    case 'epub':
+      return 'application/epub+zip';
+    case 'apk':
+      return 'application/vnd.android.package-archive';
+    case 'exe':
+      return 'application/vnd.microsoft.portable-executable';
+    case 'msi':
+      return 'application/x-msdownload';
+    case 'dmg':
+      return 'application/x-apple-diskimage';
+    case 'iso':
+      return 'application/x-iso9660-image';
+    case 'deb':
+      return 'application/vnd.debian.binary-package';
+    case 'rpm':
+      return 'application/x-rpm';
+    case 'torrent':
+      return 'application/x-bittorrent';
     default:
-      return 'video/mp4';
+      return 'application/octet-stream';
   }
+}
+
+function decodeUrlPartSafe(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function parseContentDispositionFilename(headerValue: string | null | undefined): string | null {
+  if (!headerValue || typeof headerValue !== 'string') return null;
+  const starMatch = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i.exec(headerValue);
+  if (starMatch?.[1]) {
+    const cleaned = path.basename(decodeUrlPartSafe(starMatch[1].trim().replace(/^["']|["']$/g, '')));
+    if (cleaned && cleaned !== '.' && cleaned !== '..') return cleaned;
+  }
+  const plainMatch = /filename\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^;\s\r\n]+))/i.exec(headerValue);
+  const rawName = plainMatch?.[1] || plainMatch?.[2] || plainMatch?.[3];
+  if (rawName) {
+    const cleaned = path.basename(decodeUrlPartSafe(rawName.trim()));
+    if (cleaned && cleaned !== '.' && cleaned !== '..') return cleaned;
+  }
+  return null;
+}
+
+function extractFilenameExtension(nameOrPath: string): string | null {
+  const base = path.basename(decodeUrlPartSafe(nameOrPath).split(/[?#]/)[0] || '');
+  const match = /\.([a-z0-9]{1,10})$/i.exec(base);
+  if (!match?.[1]) return null;
+  const ext = normalizeFileExt(match[1], '');
+  if (!ext || SCRIPT_OR_PAGE_EXTENSIONS.has(ext)) return null;
+  return ext;
+}
+
+function mapMimeTypeToExt(contentType: string): DownloadFileExt | null {
+  const ct = contentType.toLowerCase().split(';')[0].trim();
+  if (!ct) return null;
+  const mimeMap: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/x-m4v': 'm4v',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-matroska': 'mkv',
+    'video/x-msvideo': 'avi',
+    'video/x-flv': 'flv',
+    'video/x-ms-wmv': 'wmv',
+    'video/3gpp': '3gp',
+    'video/mp2t': 'ts',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/ogg': 'ogg',
+    'audio/opus': 'opus',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/flac': 'flac',
+    'audio/aac': 'aac',
+    'audio/x-ms-wma': 'wma',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/pjpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/avif': 'avif',
+    'image/svg+xml': 'svg',
+    'image/bmp': 'bmp',
+    'image/x-icon': 'ico',
+    'image/vnd.microsoft.icon': 'ico',
+    'image/tiff': 'tiff',
+    'image/heic': 'heic',
+    'image/heif': 'heif',
+    'application/pdf': 'pdf',
+    'application/zip': 'zip',
+    'application/x-zip-compressed': 'zip',
+    'application/vnd.rar': 'rar',
+    'application/x-rar-compressed': 'rar',
+    'application/x-7z-compressed': '7z',
+    'application/x-tar': 'tar',
+    'application/gzip': 'gz',
+    'application/x-gzip': 'gz',
+    'application/x-bzip2': 'bz2',
+    'application/x-xz': 'xz',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/vnd.android.package-archive': 'apk',
+    'application/vnd.microsoft.portable-executable': 'exe',
+    'application/x-msdownload': 'exe',
+    'application/x-dosexec': 'exe',
+    'application/x-apple-diskimage': 'dmg',
+    'application/x-iso9660-image': 'iso',
+    'application/vnd.debian.binary-package': 'deb',
+    'application/x-rpm': 'rpm',
+    'application/epub+zip': 'epub',
+    'application/x-bittorrent': 'torrent',
+    'application/json': 'json',
+    'application/xml': 'xml',
+    'text/csv': 'csv',
+    'text/plain': 'txt',
+    'text/vtt': 'vtt',
+    'text/xml': 'xml',
+  };
+  return mimeMap[ct] || null;
+}
+
+function inferExtFromMimeAndPath(
+  contentType: string,
+  urlPath: string,
+  fallback: DownloadFileExt = 'mp4',
+  contentDisposition?: string | null
+): DownloadFileExt {
+  const ct = contentType.toLowerCase().split(';')[0].trim();
+  const cdName = parseContentDispositionFilename(contentDisposition);
+  const cdExt = cdName ? extractFilenameExtension(cdName) : null;
+  const pathExt = extractFilenameExtension(urlPath);
+  const mimeExt = mapMimeTypeToExt(ct);
+
+  const isGenericMime =
+    !ct ||
+    ct === 'application/octet-stream' ||
+    ct === 'binary/octet-stream' ||
+    ct === 'application/force-download' ||
+    ct === 'application/download' ||
+    ct === 'application/x-download';
+  const isZipContainerExt = new Set(['apk', 'docx', 'xlsx', 'pptx', 'epub', 'ipa', 'jar', 'xpi']);
+
+  if (cdExt && (isGenericMime || (ct === 'application/zip' && isZipContainerExt.has(cdExt)) || !mimeExt)) {
+    return cdExt;
+  }
+  if (pathExt && (isGenericMime || (ct === 'application/zip' && isZipContainerExt.has(pathExt)))) {
+    return pathExt;
+  }
+  if (cdExt && mimeExt && cdExt === mimeExt) return cdExt;
+  if (mimeExt) return mimeExt;
+  if (cdExt) return cdExt;
+  if (pathExt) return pathExt;
+  return normalizeFileExt(fallback, 'bin');
+}
+
+function isDirectDownloadableProbe(
+  statusCode: number,
+  contentType: string,
+  pathname: string,
+  contentDisposition?: string | null
+): boolean {
+  if (statusCode < 200 || statusCode >= 400) return false;
+  const ct = (contentType || '').toLowerCase().split(';')[0].trim();
+  const cd = (contentDisposition || '').toLowerCase();
+  const cdFilename = parseContentDispositionFilename(contentDisposition) || '';
+  const hasAttachmentDisposition = /\battachment\b/i.test(cd);
+
+  if ((ct.startsWith('text/html') || ct === 'application/xhtml+xml') && !hasAttachmentDisposition) {
+    return false;
+  }
+  if (
+    ct === 'application/vnd.apple.mpegurl' ||
+    ct === 'application/x-mpegurl' ||
+    ct === 'audio/mpegurl' ||
+    ct === 'application/dash+xml'
+  ) {
+    return false;
+  }
+
+  if (ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('image/')) {
+    return true;
+  }
+  if (hasAttachmentDisposition) {
+    return true;
+  }
+
+  const decodedPath = decodeUrlPartSafe(pathname);
+  const hasKnownFileExt =
+    DIRECT_FILE_EXTENSION_RE.test(decodedPath) || DIRECT_FILE_EXTENSION_RE.test(cdFilename);
+
+  if (ct === 'application/octet-stream' || ct === 'binary/octet-stream') {
+    return true;
+  }
+  if (ct === 'application/json' || ct === 'application/xml' || ct === 'text/xml') {
+    return hasKnownFileExt;
+  }
+  if (
+    (ct === 'application/javascript' ||
+      ct === 'application/x-javascript' ||
+      ct === 'application/ecmascript' ||
+      ct === 'application/rss+xml' ||
+      ct === 'application/atom+xml' ||
+      ct === 'application/manifest+json' ||
+      ct === 'application/ld+json' ||
+      ct === 'application/opensearchdescription+xml') &&
+    !hasKnownFileExt
+  ) {
+    return false;
+  }
+  if (ct.startsWith('application/')) {
+    return true;
+  }
+  if (ct.startsWith('text/')) {
+    return hasKnownFileExt;
+  }
+  return hasKnownFileExt;
+}
+
+function classifyDirectMediaKind(
+  contentType: string,
+  ext: string
+): 'video' | 'audio' | 'image' | 'file' {
+  const ct = contentType.toLowerCase().split(';')[0].trim();
+  const e = normalizeFileExt(ext, 'bin');
+  if (ct.startsWith('video/') || ['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'flv', 'wmv', '3gp', 'ts'].includes(e)) {
+    return 'video';
+  }
+  if (ct.startsWith('audio/') || ['mp3', 'm4a', 'ogg', 'opus', 'wav', 'flac', 'aac', 'wma'].includes(e)) {
+    return 'audio';
+  }
+  if (
+    ct.startsWith('image/') ||
+    ['jpg', 'png', 'webp', 'gif', 'avif', 'svg', 'bmp', 'ico', 'tif', 'tiff', 'heic', 'heif'].includes(e)
+  ) {
+    return 'image';
+  }
+  return 'file';
 }
 
 interface DownloadJob {
@@ -483,6 +856,20 @@ function ensureAdminSettingsTable(targetDb: DatabaseSync): void {
   `);
 }
 
+function ensureDownloadHistoryColumns(targetDb: DatabaseSync): void {
+  try {
+    const cols = targetDb.prepare("PRAGMA table_info('download_history')").all() as Array<{ name?: string }>;
+    if (!cols.some((c) => c.name === 'mime_type')) {
+      targetDb.exec('ALTER TABLE download_history ADD COLUMN mime_type TEXT;');
+    }
+    if (!cols.some((c) => c.name === 'file_name')) {
+      targetDb.exec('ALTER TABLE download_history ADD COLUMN file_name TEXT;');
+    }
+  } catch {
+    // Ignore migration error if table is newly created
+  }
+}
+
 function ensureYouTubeFollowedChannelsTable(targetDb: DatabaseSync): void {
   targetDb.exec(`
     CREATE TABLE IF NOT EXISTS youtube_followed_channels (
@@ -624,6 +1011,8 @@ try {
   // Ignore migration error if table is newly created
 }
 
+ensureDownloadHistoryColumns(db);
+
 type ValidTheme = StoredUser['preferences']['theme'];
 
 const VALID_THEMES = new Set<ValidTheme>([
@@ -635,6 +1024,7 @@ const VALID_THEMES = new Set<ValidTheme>([
   'winter',
   'shiraz',
   'pastelDark',
+  'olive',
 ]);
 
 function normalizeThemeValue(raw: unknown): ValidTheme {
@@ -903,10 +1293,80 @@ function findTelegramMetaForHistory(
   return null;
 }
 
+const THUMB_EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  png: 'image/png',
+  gif: 'image/gif',
+  avif: 'image/avif',
+};
+
+function thumbCacheKey(sourceUrl: string): string {
+  return crypto.createHash('sha256').update(sourceUrl.trim()).digest('hex').slice(0, 32);
+}
+
+function thumbExtFromMime(contentType: string): string {
+  const ct = contentType.toLowerCase().split(';')[0].trim();
+  if (ct === 'image/webp') return 'webp';
+  if (ct === 'image/png') return 'png';
+  if (ct === 'image/gif') return 'gif';
+  if (ct === 'image/avif') return 'avif';
+  return 'jpg';
+}
+
+function findCachedThumbnailFile(cacheKey: string): { filePath: string; contentType: string } | null {
+  if (!/^[a-f0-9]{32}$/i.test(cacheKey)) return null;
+  for (const ext of ['jpg', 'webp', 'png', 'gif', 'avif']) {
+    const filePath = path.join(THUMB_CACHE_DIR, `${cacheKey}.${ext}`);
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile() && stat.size > 0) {
+        return { filePath, contentType: THUMB_EXT_TO_MIME[ext] || 'image/jpeg' };
+      }
+    } catch {
+      // ignore missing
+    }
+  }
+  return null;
+}
+
+function unwrapProxyThumbnailUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/media/thumbnail-cache/')) return null;
+  if (trimmed.startsWith('/api/media/thumbnail')) {
+    const qIdx = trimmed.indexOf('?');
+    if (qIdx < 0) return null;
+    try {
+      const sp = new URLSearchParams(trimmed.slice(qIdx + 1));
+      const inner = sp.get('url')?.trim() || '';
+      if (!inner || /%[0-9a-f]?$/i.test(inner)) return null;
+      const parsed = new URL(inner);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function getUserHistory(userId: string): UserHistoryItem[] {
   const rows = db
     .prepare(`
-      SELECT id, job_id, url, title, author, quality, size_bytes, thumbnail, saved_at
+      SELECT id, job_id, url, title, author, quality, size_bytes, thumbnail, saved_at, mime_type, file_name
       FROM download_history
       WHERE user_id = ?
       ORDER BY created_at DESC
@@ -919,18 +1379,40 @@ function getUserHistory(userId: string): UserHistoryItem[] {
     const url = String(r.url);
     const quality = String(r.quality);
     const tg = findTelegramMetaForHistory(jobId, url, quality);
+    const dbMime = typeof r.mime_type === 'string' && r.mime_type.trim() ? r.mime_type.trim() : undefined;
+    const dbFileName = typeof r.file_name === 'string' && r.file_name.trim() ? r.file_name.trim() : undefined;
+    const resolvedMime = tg?.mimeType || dbMime;
+    const resolvedFileName = tg?.fileName || dbFileName;
+    const cacheKey = thumbCacheKey(url);
+    let thumb: string | null = null;
+    if (findCachedThumbnailFile(cacheKey)) {
+      thumb = `/api/media/thumbnail-cache/${cacheKey}`;
+    } else {
+      let rawRemote = unwrapProxyThumbnailUrl(r.thumbnail);
+      if (!rawRemote) {
+        const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,15})/i);
+        if (ytMatch?.[1]) {
+          rawRemote = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+        }
+      }
+      const params = new URLSearchParams();
+      if (rawRemote) params.set('url', rawRemote);
+      params.set('sourceUrl', url);
+      if (tg?.fileId) params.set('fileId', tg.fileId);
+      thumb = `/api/media/thumbnail?${params.toString()}`;
+    }
     return {
       id: String(r.id),
       ...(jobId ? { jobId } : {}),
       ...(tg?.fileId ? { fileId: tg.fileId } : {}),
-      ...(tg?.mimeType ? { mimeType: tg.mimeType } : {}),
-      ...(tg?.fileName ? { fileName: tg.fileName } : {}),
+      ...(resolvedMime ? { mimeType: resolvedMime } : {}),
+      ...(resolvedFileName ? { fileName: resolvedFileName } : {}),
       url,
       title: String(r.title),
       author: String(r.author),
       quality,
       sizeBytes: Number(r.size_bytes || 0),
-      thumbnail: typeof r.thumbnail === 'string' ? r.thumbnail : null,
+      thumbnail: thumb,
       savedAt: String(r.saved_at),
     };
   });
@@ -940,16 +1422,18 @@ function upsertUserHistoryItem(userId: string, item: UserHistoryItem): UserHisto
   const now = Date.now();
   db.prepare(`
     INSERT INTO download_history (
-      id, user_id, job_id, url, title, author, quality, size_bytes, thumbnail, saved_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, user_id, job_id, url, title, author, quality, size_bytes, thumbnail, saved_at, mime_type, file_name, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, url, quality) DO UPDATE SET
       id = excluded.id,
       job_id = excluded.job_id,
       title = excluded.title,
       author = excluded.author,
       size_bytes = excluded.size_bytes,
-      thumbnail = excluded.thumbnail,
+      thumbnail = COALESCE(excluded.thumbnail, download_history.thumbnail),
       saved_at = excluded.saved_at,
+      mime_type = COALESCE(excluded.mime_type, download_history.mime_type),
+      file_name = COALESCE(excluded.file_name, download_history.file_name),
       created_at = excluded.created_at
   `).run(
     item.id,
@@ -962,6 +1446,8 @@ function upsertUserHistoryItem(userId: string, item: UserHistoryItem): UserHisto
     Math.max(0, Math.floor(item.sizeBytes || 0)),
     item.thumbnail ?? null,
     item.savedAt,
+    item.mimeType ?? null,
+    item.fileName ?? null,
     now
   );
   // Keep latest 50 items per user
@@ -1200,7 +1686,7 @@ interface AdminXrayConfig {
   httpPort: number;
 }
 
-type PotJsRuntimeMode = 'auto' | 'deno' | 'node';
+type PotJsRuntimeMode = 'deno' | 'node';
 
 interface AdminPotProviderConfig {
   enabled: boolean;
@@ -1264,7 +1750,7 @@ function defaultAdminConfig(): AdminConfig {
       mode: 'managed',
       baseUrl: 'http://127.0.0.1:4416',
       port: 4416,
-      jsRuntime: 'auto',
+      jsRuntime: 'node',
       ejsRemoteComponents: true,
     },
     telegram: {
@@ -1498,9 +1984,9 @@ function loadAdminConfig(): AdminConfig {
               ? parsed.potProvider.port
               : 4416,
           jsRuntime:
-            parsed.potProvider?.jsRuntime === 'deno' || parsed.potProvider?.jsRuntime === 'node'
-              ? parsed.potProvider.jsRuntime
-              : 'auto',
+            parsed.potProvider?.jsRuntime === 'deno'
+              ? 'deno'
+              : 'node',
           ejsRemoteComponents:
             parsed.potProvider?.ejsRemoteComponents !== undefined
               ? Boolean(parsed.potProvider.ejsRemoteComponents)
@@ -2358,7 +2844,7 @@ async function uploadTmpFileToLockedTelegramChannel(
         if (
           isImage &&
           !job.cancelled &&
-          /CHAT_SEND_PHOTOS_FORBIDDEN|PHOTO_INVALID_DIMENSIONS|SEND_MEDIA_INVALID|MEDIA_EMPTY/i.test(msg)
+          /CHAT_SEND_PHOTOS_FORBIDDEN|PHOTO_INVALID_DIMENSIONS|SEND_MEDIA_INVALID|MEDIA_EMPTY|IMAGE_PROCESS_FAILED|FILE_PARTS_INVALID/i.test(msg)
         ) {
           sent = await sendWithMode(true);
         } else {
@@ -2547,24 +3033,18 @@ async function streamTelegramFile(
   const effectiveMimeType = (() => {
     const raw = (row.mime_type || '').trim();
     if (raw && raw !== 'application/octet-stream') return raw;
-    const lower = fileName.toLowerCase();
-    if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
-    if (lower.endsWith('.webm')) return 'video/webm';
-    if (lower.endsWith('.mov')) return 'video/quicktime';
-    if (lower.endsWith('.mp3')) return 'audio/mpeg';
-    if (lower.endsWith('.m4a')) return 'audio/mp4';
-    if (lower.endsWith('.ogg')) return 'audio/ogg';
-    if (lower.endsWith('.wav')) return 'audio/wav';
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-    return raw || 'application/octet-stream';
+    const ext = extractFilenameExtension(fileName);
+    return ext ? getMimeTypeForExt(ext) : raw || 'application/octet-stream';
   })();
   const disposition = (() => {
     const ascii = fileName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '_');
     const mode = inline ? 'inline' : 'attachment';
     return `${mode}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
   })();
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (inline && (effectiveMimeType.includes('svg') || effectiveMimeType.includes('html'))) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+  }
 
   if (telegramUsesBotHttpApi(cfg)) {
     if (!row.bot_file_id) {
@@ -5494,7 +5974,8 @@ async function openHttpRequestWithRedirects(
   reqHeaders: Record<string, string>,
   timeoutMs: number,
   signal?: AbortSignal,
-  redirectDepth = 0
+  redirectDepth = 0,
+  method: 'GET' | 'HEAD' = 'GET'
 ): Promise<{
   statusCode: number;
   headers: http.IncomingHttpHeaders;
@@ -5601,7 +6082,7 @@ async function openHttpRequestWithRedirects(
               hostname: valid.hostname,
               port: targetPort,
               path: valid.pathname + valid.search,
-              method: 'GET',
+              method,
               createConnection,
               headers: { ...reqHeaders, Host: valid.host },
               timeout: timeoutMs,
@@ -5624,7 +6105,7 @@ async function openHttpRequestWithRedirects(
           hostname: valid.hostname,
           port: targetPort,
           path: valid.pathname + valid.search,
-          method: 'GET',
+          method,
           headers: reqHeaders,
           timeout: timeoutMs,
         },
@@ -5648,7 +6129,7 @@ async function openHttpRequestWithRedirects(
     } catch {
       throw new Error('Invalid redirect location.');
     }
-    return openHttpRequestWithRedirects(nextAbs, reqHeaders, timeoutMs, signal, redirectDepth + 1);
+    return openHttpRequestWithRedirects(nextAbs, reqHeaders, timeoutMs, signal, redirectDepth + 1, method);
   }
   return resp;
 }
@@ -5700,7 +6181,7 @@ async function downloadUrlFastToFile(
     options?.signal
   );
 
-  if (initial.statusCode === 416) {
+  if ([400, 403, 405, 416, 501].includes(initial.statusCode)) {
     initial.stream.destroy();
     initial = await openHttpRequestWithRedirects(remoteUrl, baseHeaders, timeoutMs, options?.signal);
   }
@@ -6905,18 +7386,13 @@ function buildYtDlpArgs(
       ? options.isYouTube
       : baseArgs.some((a) => /(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/i.test(a));
 
-  const jsRuntimeMode: PotJsRuntimeMode = adminConfig.potProvider.jsRuntime || 'auto';
+  const jsRuntimeMode: PotJsRuntimeMode = adminConfig.potProvider.jsRuntime === 'deno' ? 'deno' : 'node';
   const denoBin = findDenoBinarySync();
   const nodeBin = process.execPath || 'node';
   const jsRuntimeArgs: string[] = ['--no-js-runtimes'];
   if (jsRuntimeMode === 'deno') {
     jsRuntimeArgs.push('--js-runtimes', denoBin ? `deno:${denoBin}` : 'deno');
-  } else if (jsRuntimeMode === 'node') {
-    jsRuntimeArgs.push('--js-runtimes', `node:${nodeBin}`);
   } else {
-    if (denoBin) {
-      jsRuntimeArgs.push('--js-runtimes', `deno:${denoBin}`);
-    }
     jsRuntimeArgs.push('--js-runtimes', `node:${nodeBin}`);
   }
 
@@ -9094,6 +9570,7 @@ const YOUTUBE_SUBTITLE_CACHE_TTL_MS = 30 * 60 * 1000;
 const youtubeInspectCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 const youtubeInspectInflight = new Map<string, Promise<Record<string, unknown>>>();
 const youtubeRawInfoCache = new Map<string, { info: Record<string, unknown>; expiresAt: number }>();
+const youtubeQualitiesInflight = new Map<string, Promise<string[]>>();
 const youtubeSubtitleCache = new Map<string, { vtt: string; expiresAt: number }>();
 const youtubeSubtitleInflight = new Map<string, Promise<string | null>>();
 const youtubeCooldownMap = new Map<string, { until: number; strikes: number }>();
@@ -9330,10 +9807,26 @@ function resolveYouTubeStreamFromRawInfo(
   const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   const str = (v: unknown): string => (typeof v === 'string' ? v.toLowerCase() : '');
   const effectiveRes = (f: Record<string, unknown>): number => {
+    const note = typeof f.format_note === 'string' ? f.format_note : '';
+    const noteMatch = note.match(/\b(4320|2160|1440|1080|720|480|360|240|144)p/i);
+    if (noteMatch) {
+      return Number(noteMatch[1]);
+    }
     const w = num(f.width);
     const h = num(f.height);
     if (w > 0 && h > 0) return Math.min(w, h);
-    return h || w || 0;
+    if (h > 0 || w > 0) return h || w;
+    const resStr = typeof f.resolution === 'string' ? f.resolution : '';
+    const resMatch = resStr.match(/^(\d{2,5})x(\d{2,5})$/);
+    if (resMatch) {
+      return Math.min(Number(resMatch[1]), Number(resMatch[2]));
+    }
+    return 0;
+  };
+
+  const isManifestFormat = (f: Record<string, unknown>): boolean => {
+    const spec = toSpec(f);
+    return !spec || isManifest(spec);
   };
 
   const muxed = validFormats
@@ -9344,6 +9837,8 @@ function resolveYouTubeStreamFromRawInfo(
       return vc !== 'none' && vc !== '' && ac !== 'none' && ac !== '' && r > 0 && r <= targetH;
     })
     .sort((a, b) => {
+      const directDiff = (isManifestFormat(b) ? 0 : 1) - (isManifestFormat(a) ? 0 : 1);
+      if (directDiff !== 0) return directDiff;
       const mp4Diff = (str(b.ext) === 'mp4' ? 1 : 0) - (str(a.ext) === 'mp4' ? 1 : 0);
       if (mp4Diff !== 0) return mp4Diff;
       const rDiff = effectiveRes(b) - effectiveRes(a);
@@ -9373,9 +9868,11 @@ function resolveYouTubeStreamFromRawInfo(
       return vc !== 'none' && vc !== '' && (ac === 'none' || ac === '') && r > 0 && r <= targetH;
     })
     .sort((a, b) => {
-      const avcDiff = (str(b.vcodec).startsWith('avc') ? 1 : 0) - (str(a.vcodec).startsWith('avc') ? 1 : 0);
       const rDiff = effectiveRes(b) - effectiveRes(a);
       if (rDiff !== 0) return rDiff;
+      const directDiff = (isManifestFormat(b) ? 0 : 1) - (isManifestFormat(a) ? 0 : 1);
+      if (directDiff !== 0) return directDiff;
+      const avcDiff = (str(b.vcodec).startsWith('avc') ? 1 : 0) - (str(a.vcodec).startsWith('avc') ? 1 : 0);
       if (avcDiff !== 0) return avcDiff;
       return num(b.tbr) - num(a.tbr);
     });
@@ -9490,17 +9987,36 @@ function sanitizeFilename(name: string): string {
   return cleaned || 'grove-save-media';
 }
 
-function buildContentDisposition(rawTitle: string, quality: string, ext: string): string {
-  const unicodeBase = sanitizeFilename(rawTitle);
-  const utf8Name = `${unicodeBase}_${quality}.${ext}`;
+function stripMatchingExt(baseName: string, ext: string): string {
+  const cleanExt = normalizeFileExt(ext, '');
+  if (!cleanExt) return baseName;
+  const escaped = cleanExt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = cleanExt === 'jpg' ? '\\.(?:jpg|jpeg)$' : `\\.${escaped}$`;
+  const stripped = baseName.replace(new RegExp(pattern, 'i'), '').trim();
+  return stripped || baseName;
+}
 
-  const asciiBase =
+function buildSavedFileName(rawTitle: string, quality: string, ext: string): string {
+  const cleanExt = normalizeFileExt(ext, 'bin');
+  const base = stripMatchingExt(sanitizeFilename(rawTitle), cleanExt);
+  const omitQuality = !quality || quality === 'best';
+  return omitQuality ? `${base}.${cleanExt}` : `${base}_${quality}.${cleanExt}`;
+}
+
+function buildContentDisposition(rawTitle: string, quality: string, ext: string): string {
+  const cleanExt = normalizeFileExt(ext, 'bin');
+  const unicodeBase = stripMatchingExt(sanitizeFilename(rawTitle), cleanExt);
+  const omitQuality = !quality || quality === 'best';
+  const utf8Name = omitQuality ? `${unicodeBase}.${cleanExt}` : `${unicodeBase}_${quality}.${cleanExt}`;
+
+  const asciiBaseRaw =
     unicodeBase
       .replace(/[^a-zA-Z0-9 _.-]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 64) || 'grove-save-media';
-  const asciiName = `${asciiBase}_${quality}.${ext}`;
+  const asciiBase = stripMatchingExt(asciiBaseRaw, cleanExt);
+  const asciiName = omitQuality ? `${asciiBase}.${cleanExt}` : `${asciiBase}_${quality}.${cleanExt}`;
 
   const encodedUtf8 = encodeURIComponent(utf8Name)
     .replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
@@ -9658,6 +10174,7 @@ async function startServer() {
     res.json({
       googleConfigured: Boolean(GOOGLE_CLIENT_ID),
       googleClientId: GOOGLE_CLIENT_ID || null,
+      googleRedirectUri: GOOGLE_REDIRECT_URI || null,
     });
   });
 
@@ -9927,9 +10444,11 @@ async function startServer() {
         ? Math.max(0, Math.floor(body.sizeBytes))
         : 0;
     const rawThumb = typeof body.thumbnail === 'string' ? body.thumbnail.trim() : '';
-    const thumbnail =
-      /^https?:\/\//i.test(rawThumb) || rawThumb.startsWith('/api/media/thumbnail?')
-        ? rawThumb.slice(0, 1000)
+    const unwrappedThumb = unwrapProxyThumbnailUrl(rawThumb);
+    const thumbnail = unwrappedThumb
+      ? unwrappedThumb.slice(0, 8192)
+      : rawThumb.startsWith('/api/media/thumbnail-cache/')
+        ? rawThumb.slice(0, 200)
         : null;
     const savedAt =
       typeof body.savedAt === 'string' && body.savedAt.trim()
@@ -9944,9 +10463,24 @@ async function startServer() {
         ? body.id.trim().slice(0, 80)
         : crypto.randomUUID();
 
+    const tgMeta = findTelegramMetaForHistory(jobId ?? null, parsedUrl.toString(), quality);
+    const activeJob = jobId ? downloadJobs.get(jobId) : undefined;
+    const rawMimeType =
+      typeof body.mimeType === 'string' && body.mimeType.trim()
+        ? body.mimeType.trim().toLowerCase().slice(0, 120)
+        : tgMeta?.mimeType || activeJob?.mimeType;
+    const rawFileName =
+      typeof body.fileName === 'string' && body.fileName.trim()
+        ? body.fileName.trim().slice(0, 260)
+        : tgMeta?.fileName || activeJob?.fileName;
+    const cachePromise = ensureHistoryThumbnailCached(parsedUrl.toString(), unwrappedThumb, tgMeta?.fileId ?? null);
+    await Promise.race([cachePromise, new Promise<void>((resolve) => setTimeout(resolve, 2500))]);
+
     const item: UserHistoryItem = {
       id: itemId,
       ...(jobId ? { jobId } : {}),
+      ...(rawMimeType ? { mimeType: rawMimeType } : {}),
+      ...(rawFileName ? { fileName: rawFileName } : {}),
       url: parsedUrl.toString(),
       title,
       author,
@@ -10843,6 +11377,7 @@ async function startServer() {
         `);
         ensureAdminSettingsTable(db);
         ensureYouTubeFollowedChannelsTable(db);
+        ensureDownloadHistoryColumns(db);
 
         // Restore Telegram Storage & DB auto-backup configs if stored in the backup
         const restoredTelegram = readTelegramConfigFromDb(db);
@@ -11970,9 +12505,11 @@ async function startServer() {
         ? Math.floor(body.port)
         : adminConfig.potProvider.port;
     const nextJsRuntime: PotJsRuntimeMode =
-      body.jsRuntime === 'auto' || body.jsRuntime === 'deno' || body.jsRuntime === 'node'
-        ? body.jsRuntime
-        : adminConfig.potProvider.jsRuntime;
+      body.jsRuntime === 'deno'
+        ? 'deno'
+        : body.jsRuntime === 'node' || body.jsRuntime === 'auto'
+          ? 'node'
+          : adminConfig.potProvider.jsRuntime;
     const nextEjsRemoteComponents =
       typeof body.ejsRemoteComponents === 'boolean'
         ? body.ejsRemoteComponents
@@ -12422,6 +12959,32 @@ async function startServer() {
     return { qualities, qualitySizes };
   }
 
+  function extractRealYouTubeQualitiesFromRawInfo(info: Record<string, unknown>): string[] {
+    const formats = Array.isArray(info.formats) ? (info.formats as Array<Record<string, unknown>>) : [];
+    const found = new Set<string>();
+    for (const f of formats) {
+      const vcodec = typeof f.vcodec === 'string' ? f.vcodec : 'none';
+      if (vcodec === 'none') continue;
+      const ext = typeof f.ext === 'string' ? f.ext.toLowerCase() : '';
+      const proto = typeof f.protocol === 'string' ? f.protocol.toLowerCase() : '';
+      const note = typeof f.format_note === 'string' ? f.format_note : '';
+      if (ext === 'mhtml' || proto === 'mhtml' || /storyboard/i.test(note)) continue;
+
+      const noteMatch = note.match(/\b(4320|2160|1440|1080|720|480|360|240|144)p/i);
+      if (noteMatch) {
+        found.add(`${noteMatch[1]}p`);
+        continue;
+      }
+      const w = typeof f.width === 'number' && Number.isFinite(f.width) ? f.width : 0;
+      const h = typeof f.height === 'number' && Number.isFinite(f.height) ? f.height : 0;
+      const res = w > 0 && h > 0 ? Math.min(w, h) : h || w;
+      if (res > 0) {
+        found.add(heightToQualityStr(res));
+      }
+    }
+    return Array.from(found).sort((a, b) => qualityTierToRank(b) - qualityTierToRank(a));
+  }
+
   function extractYtdlQualitiesAndSizes(info: Awaited<ReturnType<typeof ytdl.getInfo>>): {
     qualities: string[];
     qualitySizes: Record<string, number>;
@@ -12840,15 +13403,21 @@ async function startServer() {
     };
     if (/(?:instagram\.com|cdninstagram\.com|fbcdn\.net)$/i.test(parsed.hostname)) {
       headers.Referer = 'https://www.instagram.com/';
-    } else if (/(?:tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokv\.com)$/i.test(parsed.hostname)) {
+    } else if (
+      /(?:tiktok\.com|tiktokcdn(?:-[a-z0-9]+)?\.com|tiktokv\.com|byteoversea\.com|ibytedtos\.com|ibyteimg\.com|muscdn\.com|ttwstatic\.com)$/i.test(
+        parsed.hostname
+      )
+    ) {
       headers.Referer = 'https://www.tiktok.com/';
+    } else if (/tikwm\.com$/i.test(parsed.hostname)) {
+      headers.Referer = 'https://www.tikwm.com/';
     } else if (/(?:x\.com|twitter\.com|twimg\.com)$/i.test(parsed.hostname)) {
       headers.Referer = 'https://x.com/';
     } else if (/(?:pinterest\.[a-z.]+|pin\.it|pinimg\.com)$/i.test(parsed.hostname)) {
       headers.Referer = 'https://www.pinterest.com/';
     }
 
-    const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
     const readUpstream = (
       upstreamRes: http.IncomingMessage,
       resolve: (v: { status: number; contentType: string; data: Buffer }) => void,
@@ -12885,11 +13454,21 @@ async function startServer() {
         return;
       }
 
-      const ct = String(upstreamRes.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+      let ct = String(upstreamRes.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
       if (!ct.startsWith('image/')) {
-        upstreamRes.destroy();
-        reject(new Error('Upstream did not return an image.'));
-        return;
+        const isGeneric = !ct || ct === 'application/octet-stream' || ct === 'binary/octet-stream';
+        const imgExt = extractFilenameExtension(parsed.pathname);
+        if (
+          isGeneric &&
+          imgExt &&
+          ['jpg', 'png', 'webp', 'gif', 'avif', 'svg', 'bmp', 'ico'].includes(imgExt)
+        ) {
+          ct = getMimeTypeForExt(imgExt);
+        } else {
+          upstreamRes.destroy();
+          reject(new Error('Upstream did not return an image.'));
+          return;
+        }
       }
 
       const chunks: Buffer[] = [];
@@ -12970,21 +13549,408 @@ async function startServer() {
     });
   }
 
-  app.get('/api/media/thumbnail', async (req: Request, res: Response) => {
-    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-    const parsed = await validatePublicUrl(rawUrl);
-    if (!parsed) {
-      res.status(400).json({ error: 'Invalid thumbnail URL.' });
+  async function writeCachedThumbnail(
+    cacheKey: string,
+    contentType: string,
+    data: Buffer
+  ): Promise<void> {
+    if (!/^[a-f0-9]{32}$/i.test(cacheKey) || !data || data.byteLength === 0) return;
+    try {
+      ensureDataDir();
+      const ext = thumbExtFromMime(contentType);
+      const target = path.join(THUMB_CACHE_DIR, `${cacheKey}.${ext}`);
+      const tmp = `${target}.${crypto.randomUUID()}.tmp`;
+      await fs.promises.writeFile(tmp, data);
+      await fs.promises.rename(tmp, target);
+    } catch {
+      // Caching is best-effort
+    }
+  }
+
+  async function readCachedThumbnail(
+    cacheKey: string
+  ): Promise<{ contentType: string; data: Buffer } | null> {
+    const hit = findCachedThumbnailFile(cacheKey);
+    if (!hit) return null;
+    try {
+      const data = await fs.promises.readFile(hit.filePath);
+      if (!data || data.byteLength === 0) return null;
+      return { contentType: hit.contentType, data };
+    } catch {
+      return null;
+    }
+  }
+
+  function hasTelegramMessageThumb(msg: any): boolean {
+    if (!msg) return false;
+    let media = msg.media;
+    if (media instanceof Api.MessageMediaWebPage && media.webpage instanceof Api.WebPage) {
+      media = media.webpage.document || media.webpage.photo;
+    }
+    if (media instanceof Api.MessageMediaPhoto || media instanceof Api.Photo || msg.photo) {
+      return true;
+    }
+    const doc =
+      media instanceof Api.MessageMediaDocument
+        ? media.document
+        : media instanceof Api.Document
+          ? media
+          : msg.document;
+    if (doc instanceof Api.Document && Array.isArray(doc.thumbs)) {
+      return doc.thumbs.some(
+        (t) =>
+          t instanceof Api.PhotoSize ||
+          t instanceof Api.PhotoSizeProgressive ||
+          t instanceof Api.PhotoCachedSize
+      );
+    }
+    return false;
+  }
+
+  async function extractThumbnailFromTelegramMessage(
+    client: TelegramClient,
+    msg: any
+  ): Promise<{ contentType: string; data: Buffer } | null> {
+    if (!msg) return null;
+    try {
+      let media = msg.media;
+      if ((!media || media.className === 'MessageMediaEmpty') && msg.document) {
+        media = new Api.MessageMediaDocument({ document: msg.document });
+      } else if ((!media || media.className === 'MessageMediaEmpty') && msg.photo) {
+        media = new Api.MessageMediaPhoto({ photo: msg.photo });
+      } else if (media instanceof Api.MessageMediaWebPage && media.webpage instanceof Api.WebPage) {
+        if (media.webpage.document) {
+          media = new Api.MessageMediaDocument({ document: media.webpage.document });
+        } else if (media.webpage.photo) {
+          media = new Api.MessageMediaPhoto({ photo: media.webpage.photo });
+        }
+      }
+      if (!media || media.className === 'MessageMediaEmpty') return null;
+
+      let chosenThumb: Api.TypePhotoSize | undefined;
+      if (media instanceof Api.MessageMediaPhoto || media instanceof Api.Photo) {
+        const photoObj = media instanceof Api.MessageMediaPhoto ? media.photo : media;
+        if (!(photoObj instanceof Api.Photo) || !Array.isArray(photoObj.sizes)) return null;
+        const sizes = photoObj.sizes.filter(
+          (s) =>
+            s instanceof Api.PhotoSize ||
+            s instanceof Api.PhotoSizeProgressive ||
+            s instanceof Api.PhotoCachedSize
+        );
+        if (sizes.length === 0) return null;
+        chosenThumb = sizes.find((s) => s.type === 'm') || sizes.find((s) => s.type === 'x') || sizes[sizes.length - 1];
+      } else if (media instanceof Api.MessageMediaDocument || media instanceof Api.Document) {
+        const docObj = media instanceof Api.MessageMediaDocument ? media.document : media;
+        if (!(docObj instanceof Api.Document) || !Array.isArray(docObj.thumbs)) return null;
+        const thumbs = docObj.thumbs.filter(
+          (t) =>
+            t instanceof Api.PhotoSize ||
+            t instanceof Api.PhotoSizeProgressive ||
+            t instanceof Api.PhotoCachedSize
+        );
+        if (thumbs.length === 0) return null;
+        chosenThumb = thumbs[thumbs.length - 1];
+      } else {
+        return null;
+      }
+
+      if (!chosenThumb) return null;
+      const buf = await client.downloadMedia(msg, { thumb: chosenThumb });
+      if (!Buffer.isBuffer(buf) || buf.byteLength < 64) return null;
+      const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      const isWebp = buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+      const contentType = isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg';
+      return { contentType, data: buf };
+    } catch {
+      return null;
+    }
+  }
+
+  async function extractThumbnailFromTelegramFileId(
+    fileId: string
+  ): Promise<{ contentType: string; data: Buffer } | null> {
+    if (!fileId || !/^[a-f0-9-]{8,64}$/i.test(fileId)) return null;
+    const row = lookupTelegramFile(fileId);
+    if (!row) return null;
+    const client = await telegramClientIfReady();
+    if (!client) return null;
+    try {
+      const msgs = await client.getMessages(row.chat_id, { ids: row.message_id });
+      const msg = Array.isArray(msgs) ? msgs[0] : undefined;
+      return await extractThumbnailFromTelegramMessage(client, msg);
+    } catch {
+      return null;
+    }
+  }
+
+  const thumbnailResolveInflight = new Map<string, Promise<{ contentType: string; data: Buffer } | null>>();
+  const thumbnailResolveFailedUntil = new Map<string, number>();
+  let thumbnailResolveActive = 0;
+  const thumbnailResolveWaiters: Array<() => void> = [];
+
+  async function runWithThumbResolveSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (thumbnailResolveActive >= 3) {
+      await new Promise<void>((resolve) => thumbnailResolveWaiters.push(resolve));
+    }
+    thumbnailResolveActive += 1;
+    try {
+      return await fn();
+    } finally {
+      thumbnailResolveActive -= 1;
+      const next = thumbnailResolveWaiters.shift();
+      if (next) next();
+    }
+  }
+
+  async function resolveFreshThumbnailForSourceUrl(
+    sourceUrl: string,
+    fileId?: string | null
+  ): Promise<{ contentType: string; data: Buffer } | null> {
+    const cleanSource = sourceUrl.trim();
+    const cacheKey = cleanSource ? thumbCacheKey(cleanSource) : '';
+    if (cacheKey) {
+      const cached = await readCachedThumbnail(cacheKey);
+      if (cached) return cached;
+      const failedUntil = thumbnailResolveFailedUntil.get(cacheKey);
+      if (failedUntil && failedUntil > Date.now()) {
+        return null;
+      }
+      const existing = thumbnailResolveInflight.get(cacheKey);
+      if (existing) return existing;
+    }
+
+    const work = runWithThumbResolveSlot(async (): Promise<{ contentType: string; data: Buffer } | null> => {
+      let result: { contentType: string; data: Buffer } | null = null;
+      const parsed = cleanSource ? await validatePublicUrl(cleanSource) : null;
+
+      const tryFetchCandidate = async (candidate: string | null | undefined) => {
+        if (!candidate || result) return;
+        const valid = await validatePublicUrl(candidate);
+        if (!valid) return;
+        try {
+          const img = await fetchRemoteImageBuffer(valid.toString());
+          if (img.data.byteLength > 0) {
+            result = { contentType: img.contentType, data: img.data };
+          }
+        } catch {
+          // try next candidate
+        }
+      };
+
+      if (parsed) {
+        const ytId = extractYouTubeId(parsed);
+        if (ytId) {
+          await tryFetchCandidate(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`);
+          await tryFetchCandidate(`https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`);
+        }
+
+        if (!result) {
+          const tgPost = parseTelegramPostUrl(parsed);
+          if (tgPost) {
+            const client = await telegramClientIfReady();
+            if (client) {
+              try {
+                const msgs = await client.getMessages(tgPost.peer, { ids: tgPost.messageId });
+                const msg = Array.isArray(msgs) ? msgs[0] : undefined;
+                result = await extractThumbnailFromTelegramMessage(client, msg);
+              } catch {
+                // fall through
+              }
+            }
+          }
+        }
+
+        if (!result && isInstagramUrl(parsed)) {
+          try {
+            const info = await runParthDlInfo(normalizeInstagramUrl(parsed));
+            await tryFetchCandidate(pickInstagramThumbnail(info));
+          } catch {
+            // fall through to yt-dlp / telegram
+          }
+        }
+
+        if (!result && isTikTokUrl(parsed)) {
+          try {
+            const resolvedTt = await resolveTikTokShortUrl(parsed);
+            const cls = classifyTikTokUrl(resolvedTt.toString());
+            if (cls.kind === 'profile') {
+              const prof = await fetchTikTokProfile(resolvedTt, cls.username);
+              await tryFetchCandidate(prof.avatarUrl);
+            } else {
+              const ttInfo = await resolveTikTokMediaFallback(resolvedTt);
+              await tryFetchCandidate(ttInfo.thumbnail || ttInfo.photos[0]?.url || null);
+            }
+          } catch {
+            // fall through to yt-dlp / telegram
+          }
+        }
+
+        if (!result && isXUrl(parsed)) {
+          try {
+            const xInfo = await resolveXMediaFallback(parsed);
+            await tryFetchCandidate(xInfo.thumbnail || xInfo.photos[0]?.url || null);
+          } catch {
+            // fall through to yt-dlp / telegram
+          }
+        }
+
+        if (!result && isPinterestUrl(parsed)) {
+          try {
+            const pinInfo = await resolvePinterestMediaFallback(parsed);
+            await tryFetchCandidate(pinInfo.thumbnail || pinInfo.photos[0]?.url || null);
+          } catch {
+            // fall through to yt-dlp / telegram
+          }
+        }
+
+        if (!result && !ytId && !parseTelegramPostUrl(parsed)) {
+          const runner = await getYtDlpRunner();
+          if (runner) {
+            try {
+              const { extraArgs, env } = await getYtDlpAuthAndProxy();
+              const args = insertBeforeDoubleDash(
+                buildYtDlpArgs(['--dump-single-json', '--no-playlist', '--no-warnings', '--', parsed.toString()], {
+                  isYouTube: false,
+                }),
+                extraArgs
+              );
+              const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
+                timeout: 18000,
+                maxBuffer: 4 * 1024 * 1024,
+                env,
+              });
+              const info = JSON.parse(stdout) as { thumbnail?: string };
+              await tryFetchCandidate(typeof info.thumbnail === 'string' ? info.thumbnail : null);
+            } catch {
+              // ignore yt-dlp fallback failure
+            }
+          }
+        }
+
+        if (!result && !ytId && !parseTelegramPostUrl(parsed) && !isInstagramUrl(parsed) && !isTikTokUrl(parsed)) {
+          try {
+            const pageRes = await fetch(parsed.toString(), { signal: AbortSignal.timeout(5000) });
+            const ct = pageRes.headers.get('content-type') || '';
+            if (ct.includes('text/html')) {
+              const html = (await pageRes.text()).slice(0, 64000);
+              const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+              if (ogImg?.[1]) await tryFetchCandidate(ogImg[1]);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (!result && fileId) {
+        result = await extractThumbnailFromTelegramFileId(fileId);
+      }
+
+      if (result && cacheKey) {
+        await writeCachedThumbnail(cacheKey, result.contentType, result.data);
+        thumbnailResolveFailedUntil.delete(cacheKey);
+      } else if (cacheKey) {
+        thumbnailResolveFailedUntil.set(cacheKey, Date.now() + 5 * 60 * 1000);
+      }
+
+      return result;
+    });
+
+    if (cacheKey) {
+      thumbnailResolveInflight.set(cacheKey, work);
+      try {
+        return await work;
+      } finally {
+        thumbnailResolveInflight.delete(cacheKey);
+      }
+    }
+    return await work;
+  }
+
+  async function ensureHistoryThumbnailCached(
+    sourceUrl: string,
+    remoteThumbUrl: string | null,
+    fileId: string | null
+  ): Promise<void> {
+    const cacheKey = thumbCacheKey(sourceUrl);
+    if (findCachedThumbnailFile(cacheKey)) return;
+    if (remoteThumbUrl) {
+      const valid = await validatePublicUrl(remoteThumbUrl);
+      if (valid) {
+        try {
+          const img = await fetchRemoteImageBuffer(valid.toString());
+          if (img.data.byteLength > 0) {
+            await writeCachedThumbnail(cacheKey, img.contentType, img.data);
+            return;
+          }
+        } catch {
+          // Fall through to full resolver
+        }
+      }
+    }
+    await resolveFreshThumbnailForSourceUrl(sourceUrl, fileId);
+  }
+
+  app.get('/api/media/thumbnail-cache/:key', async (req: Request, res: Response) => {
+    const key = typeof req.params.key === 'string' ? req.params.key.trim() : '';
+    const cached = await readCachedThumbnail(key);
+    if (!cached) {
+      res.status(404).end();
       return;
     }
-    try {
-      const img = await fetchRemoteImageBuffer(parsed.toString());
-      res.setHeader('Content-Type', img.contentType);
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      res.send(img.data);
-    } catch {
-      res.status(404).end();
+    res.setHeader('Content-Type', cached.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(cached.data);
+  });
+
+  app.get('/api/media/thumbnail', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const rawSourceUrl = typeof req.query.sourceUrl === 'string' ? req.query.sourceUrl.trim() : '';
+    const rawFileId = typeof req.query.fileId === 'string' ? req.query.fileId.trim() : '';
+
+    if (rawSourceUrl) {
+      const cached = await readCachedThumbnail(thumbCacheKey(rawSourceUrl));
+      if (cached) {
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(cached.data);
+        return;
+      }
     }
+
+    const parsed = rawUrl ? await validatePublicUrl(rawUrl) : null;
+    if (parsed) {
+      try {
+        const img = await fetchRemoteImageBuffer(parsed.toString());
+        if (rawSourceUrl && img.data.byteLength > 0) {
+          void writeCachedThumbnail(thumbCacheKey(rawSourceUrl), img.contentType, img.data);
+        }
+        res.setHeader('Content-Type', img.contentType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (img.contentType.includes('svg')) {
+          res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+        }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.send(img.data);
+        return;
+      } catch {
+        // Fall through to sourceUrl / fileId recovery if available
+      }
+    }
+
+    if (rawSourceUrl || rawFileId) {
+      const recovered = await resolveFreshThumbnailForSourceUrl(rawSourceUrl, rawFileId || null);
+      if (recovered) {
+        res.setHeader('Content-Type', recovered.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(recovered.data);
+        return;
+      }
+      res.status(404).end();
+      return;
+    }
+
+    res.status(400).json({ error: 'Invalid thumbnail URL.' });
   });
 
   app.post('/api/media/inspect', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -13009,12 +13975,16 @@ async function startServer() {
       let mediaKind: 'video' | 'image' | 'file' = 'video';
       let hasVideo = true;
 
+      let tgThumbnail: string | null = null;
       const client = await telegramClientIfReady();
       if (client && adminConfig.telegram.mode === 'user') {
         try {
           const msgs = await client.getMessages(tgPost.peer, { ids: tgPost.messageId });
           const msg = Array.isArray(msgs) ? (msgs[0] as any) : undefined;
           if (msg) {
+            if (hasTelegramMessageThumb(msg)) {
+              tgThumbnail = `/api/media/thumbnail?sourceUrl=${encodeURIComponent(parsed.toString())}`;
+            }
             const rawCaption = typeof msg.message === 'string' ? msg.message.trim() : '';
             const firstLine = rawCaption.split(/\r?\n/)[0]?.trim();
             const doc = msg.media?.document;
@@ -13054,7 +14024,7 @@ async function startServer() {
         title,
         author,
         durationSeconds,
-        thumbnail: null,
+        thumbnail: tgThumbnail,
         providerGlow: 'default',
         mediaKind,
         hasVideo,
@@ -13347,6 +14317,7 @@ async function startServer() {
         let title = `Media Clip (${ytId})`;
         let author = 'Media Creator';
         let thumbnail = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+        let oembedOk = false;
 
         try {
           const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
@@ -13357,12 +14328,22 @@ async function startServer() {
               author_name?: string;
               thumbnail_url?: string;
             };
-            if (data.title) title = data.title;
+            if (data.title) {
+              title = data.title;
+              oembedOk = true;
+            }
             if (data.author_name) author = data.author_name;
             if (data.thumbnail_url) thumbnail = data.thumbnail_url;
           }
         } catch {
-          // Keep parsed fallback metadata
+          // Handled below
+        }
+
+        if (!oembedOk) {
+          res.status(422).json({
+            error: 'Could not find downloadable video details for this YouTube link.',
+          });
+          return;
         }
 
         res.json({
@@ -13602,6 +14583,191 @@ async function startServer() {
       }
     }
 
+    type DirectProbeResult = {
+      statusCode: number;
+      finalUrl: string;
+      contentType: string;
+      contentLength: number | null;
+      contentDisposition: string;
+      filename: string | null;
+      ext: DownloadFileExt;
+      mimeType: string;
+      isDirectDownload: boolean;
+      mediaKind: 'video' | 'audio' | 'image' | 'file';
+      htmlTitle: string | null;
+      htmlThumbnail: string | null;
+    };
+
+    const probeDirectHttpTarget = async (
+      targetUrl: string,
+      options?: { signal?: AbortSignal; readHtmlMeta?: boolean }
+    ): Promise<DirectProbeResult | null> => {
+      const probeHeaders: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: '*/*',
+      };
+      let resp: Awaited<ReturnType<typeof openHttpRequestWithRedirects>> | null = null;
+      let isGetResponse = false;
+
+      try {
+        resp = await openHttpRequestWithRedirects(targetUrl, probeHeaders, 7000, options?.signal, 0, 'HEAD');
+        const headCt = String(resp.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+        const headCd = String(resp.headers['content-disposition'] || '');
+        const needsGetFallback =
+          resp.statusCode >= 400 ||
+          (Boolean(options?.readHtmlMeta) && headCt.includes('text/html') && !/\battachment\b/i.test(headCd));
+        resp.stream.resume();
+        if (needsGetFallback) {
+          resp = null;
+        }
+      } catch {
+        resp = null;
+      }
+
+      if (!resp) {
+        try {
+          resp = await openHttpRequestWithRedirects(targetUrl, probeHeaders, 8000, options?.signal, 0, 'GET');
+          isGetResponse = true;
+        } catch {
+          return null;
+        }
+      }
+
+      const finalUrl = resp.finalUrl || targetUrl;
+      let finalPathname = '/';
+      try {
+        finalPathname = new URL(finalUrl).pathname;
+      } catch {}
+
+      const contentType = String(resp.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+      const contentDisposition = String(resp.headers['content-disposition'] || '');
+      const rawLen = Number(resp.headers['content-length'] || 0);
+      const contentLength = Number.isFinite(rawLen) && rawLen > 0 ? rawLen : null;
+      const cdName = parseContentDispositionFilename(contentDisposition);
+      const urlBaseName = path.basename(decodeUrlPartSafe(finalPathname));
+      const filename = cdName || (urlBaseName && urlBaseName !== '/' ? urlBaseName : null);
+
+      const isDirectDownload = isDirectDownloadableProbe(
+        resp.statusCode,
+        contentType,
+        finalPathname,
+        contentDisposition
+      );
+
+      let htmlTitle: string | null = null;
+      let htmlThumbnail: string | null = null;
+
+      if (isGetResponse && options?.readHtmlMeta && !isDirectDownload && contentType.includes('text/html')) {
+        try {
+          const html = await new Promise<string>((resolve) => {
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              try {
+                resp?.stream.destroy();
+              } catch {}
+              resolve(Buffer.concat(chunks).toString('utf8'));
+            };
+            resp!.stream.on('data', (chunk: Buffer) => {
+              chunks.push(chunk);
+              bytes += chunk.byteLength;
+              if (bytes >= 65536) finish();
+            });
+            resp!.stream.on('end', finish);
+            resp!.stream.on('error', finish);
+          });
+          const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+          const docTitle = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+          if (ogTitle?.[1]) htmlTitle = ogTitle[1].trim();
+          else if (docTitle?.[1]) htmlTitle = docTitle[1].trim();
+          if (ogImg?.[1] && /^https?:\/\//i.test(ogImg[1].trim())) {
+            htmlThumbnail = `/api/media/thumbnail?url=${encodeURIComponent(ogImg[1].trim())}`;
+          }
+        } catch {
+          try {
+            resp.stream.destroy();
+          } catch {}
+        }
+      } else if (isGetResponse) {
+        try {
+          resp.stream.destroy();
+        } catch {}
+      }
+
+      const ext = inferExtFromMimeAndPath(contentType, finalPathname, 'bin', contentDisposition);
+      const mediaKind = classifyDirectMediaKind(contentType, ext);
+      const effectiveMimeType =
+        contentType &&
+        contentType !== 'application/octet-stream' &&
+        contentType !== 'binary/octet-stream' &&
+        contentType !== 'application/force-download'
+          ? contentType
+          : getMimeTypeForExt(ext);
+
+      return {
+        statusCode: resp.statusCode,
+        finalUrl,
+        contentType,
+        contentLength,
+        contentDisposition,
+        filename,
+        ext,
+        mimeType: effectiveMimeType,
+        isDirectDownload,
+        mediaKind,
+        htmlTitle,
+        htmlThumbnail,
+      };
+    };
+
+    const isKnownSocialOrPlatform =
+      Boolean(extractYouTubeId(parsed)) ||
+      isInstagramUrl(parsed) ||
+      isTikTokUrl(parsed) ||
+      isXUrl(parsed) ||
+      isPinterestUrl(parsed) ||
+      Boolean(parseTelegramPostUrl(parsed));
+
+    let preProbed: DirectProbeResult | null = null;
+    if (!isKnownSocialOrPlatform) {
+      preProbed = await probeDirectHttpTarget(parsed.toString(), { readHtmlMeta: true });
+      if (preProbed?.isDirectDownload) {
+        const cleanTitle = (preProbed.filename || parsed.hostname).slice(0, 140);
+        const isAudioDirect = preProbed.mediaKind === 'audio';
+        const isImageDirect = preProbed.mediaKind === 'image';
+        const isVideoDirect = preProbed.mediaKind === 'video';
+        const directQualityKey = isAudioDirect ? 'audio' : 'best';
+        const directThumb = isImageDirect
+          ? `/api/media/thumbnail?url=${encodeURIComponent(preProbed.finalUrl)}`
+          : null;
+
+        res.json({
+          title: cleanTitle,
+          author: parsed.hostname,
+          durationSeconds: null,
+          thumbnail: directThumb,
+          ...(directThumb ? { previewImages: [directThumb] } : {}),
+          providerGlow: 'default',
+          mediaKind: preProbed.mediaKind,
+          hasVideo: isVideoDirect,
+          fileExt: preProbed.ext,
+          mimeType: preProbed.mimeType,
+          qualities: [directQualityKey],
+          ...(preProbed.contentLength ? { qualitySizes: { [directQualityKey]: preProbed.contentLength } } : {}),
+          engineMode: 'live',
+          audioTracks: [],
+          manualSubtitles: [],
+          autoSubtitles: [],
+        });
+        return;
+      }
+    }
+
     if (runner) {
       try {
         const { extraArgs, env } = await getYtDlpAuthAndProxy();
@@ -13656,39 +14822,21 @@ async function startServer() {
       }
     }
 
-    // Generic public media or web page metadata
-    let title = path.basename(parsed.pathname) || parsed.hostname;
-    let thumbnail: string | null = null;
-    try {
-      const headRes = await fetch(parsed.toString(), {
-        method: 'GET',
-        signal: AbortSignal.timeout(5000),
+    // Do not return fake downloadable cards for broken links or non-media web pages
+    if (!preProbed) {
+      res.status(422).json({
+        error: 'Could not reach this link or verify downloadable media.',
       });
-      const contentType = headRes.headers.get('content-type') || '';
-      if (contentType.includes('text/html')) {
-        const html = (await headRes.text()).slice(0, 64000);
-        const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-        const docTitle = html.match(/<title>([^<]+)<\/title>/i);
-        const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-        if (ogTitle?.[1]) title = ogTitle[1].trim();
-        else if (docTitle?.[1]) title = docTitle[1].trim();
-        if (ogImg?.[1] && /^https?:\/\//i.test(ogImg[1])) thumbnail = ogImg[1];
-      }
-    } catch {
-      // Keep hostname fallback
+      return;
     }
-
-    res.json({
-      title,
-      author: parsed.hostname,
-      durationSeconds: null,
-      thumbnail,
-      providerGlow: 'default',
-      qualities: ['1080p', '720p', '480p', '360p'],
-      engineMode: 'preview',
-      audioTracks: [],
-      manualSubtitles: [],
-      autoSubtitles: [],
+    if (preProbed.statusCode >= 400) {
+      res.status(422).json({
+        error: `Broken link (HTTP ${preProbed.statusCode}). No downloadable media found.`,
+      });
+      return;
+    }
+    res.status(422).json({
+      error: 'No downloadable video, audio, or file was found at this link.',
     });
   });
 
@@ -14239,16 +15387,7 @@ async function startServer() {
     return args;
   }
 
-  function inferExtFromMimeAndPath(contentType: string, urlPath: string, fallback: DownloadFileExt = 'mp4'): DownloadFileExt {
-    const ct = contentType.toLowerCase();
-    const cleanPath = urlPath.toLowerCase();
-    if (ct.includes('audio/mpeg') || cleanPath.endsWith('.mp3')) return 'mp3';
-    if (ct.includes('image/png') || cleanPath.endsWith('.png')) return 'png';
-    if (ct.includes('image/webp') || cleanPath.endsWith('.webp')) return 'webp';
-    if (ct.includes('image/jpeg') || ct.includes('image/jpg') || cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')) return 'jpg';
-    if (ct.includes('application/zip') || cleanPath.endsWith('.zip')) return 'zip';
-    return fallback;
-  }
+  // Helper `inferExtFromMimeAndPath` is defined at module scope above.
 
   async function runDirectTelegramDownload(job: DownloadJob, parsed: URL): Promise<void> {
     const isAudio = job.quality === 'audio';
@@ -14925,6 +16064,99 @@ async function startServer() {
             'pinterest',
             `Pinterest Telegram fallback to yt-dlp (${parsed.toString()}): ${pinErr instanceof Error ? pinErr.message : 'failed'}`
           );
+        }
+      }
+
+      // Fast-path direct HTTP/HTTPS files, images, audio, and direct video links (non-social URLs)
+      const tryDirectHttpToTelegram = async (): Promise<boolean> => {
+        const probeHeaders: Record<string, string> = {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        };
+        let directProbe: Awaited<ReturnType<typeof openHttpRequestWithRedirects>> | null = null;
+        try {
+          directProbe = await openHttpRequestWithRedirects(
+            parsed.toString(),
+            probeHeaders,
+            7000,
+            abortController.signal,
+            0,
+            'HEAD'
+          );
+          directProbe.stream.resume();
+          if (directProbe.statusCode >= 400) directProbe = null;
+        } catch {
+          directProbe = null;
+        }
+        if (!directProbe) {
+          directProbe = await openHttpRequestWithRedirects(
+            parsed.toString(),
+            probeHeaders,
+            8000,
+            abortController.signal,
+            0,
+            'GET'
+          );
+          directProbe.stream.destroy();
+        }
+        const ct = String(directProbe.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+        const cd = String(directProbe.headers['content-disposition'] || '');
+        const finalUrl = directProbe.finalUrl || parsed.toString();
+        let finalPathname = parsed.pathname;
+        try {
+          finalPathname = new URL(finalUrl).pathname;
+        } catch {}
+        if (!isDirectDownloadableProbe(directProbe.statusCode, ct, finalPathname, cd)) {
+          return false;
+        }
+        const ext = inferExtFromMimeAndPath(ct, finalPathname, isAudio ? 'mp3' : 'bin', cd);
+        const mediaKind = classifyDirectMediaKind(ct, ext);
+        // If user explicitly asked for MP3 audio from a direct video URL, let yt-dlp/transcode handle it if available
+        if (isAudio && mediaKind === 'video') {
+          return false;
+        }
+        const directPath = path.join(workDir, `direct.${ext}`);
+        const { sizeBytes } = await downloadUrlFastToFile(finalUrl, directPath, {
+          concurrency: 8,
+          signal: abortController.signal,
+          onProgress: (dl, tot) => updateDlProgress(dl, tot, 48),
+        });
+        if (sizeBytes > 0) {
+          const effectiveMime =
+            ct &&
+            ct !== 'application/octet-stream' &&
+            ct !== 'binary/octet-stream' &&
+            ct !== 'application/force-download'
+              ? ct
+              : getMimeTypeForExt(ext);
+          const resolvedName =
+            parseContentDispositionFilename(cd) ||
+            buildSavedFileName(job.title, job.quality, ext);
+          await uploadTmpFileToLockedTelegramChannel(job, directPath, {
+            ext,
+            mimeType: effectiveMime,
+            fileName: resolvedName,
+            progressStart: 50,
+            progressEnd: 99,
+          });
+          return true;
+        }
+        return false;
+      };
+
+      const isSocialOrYtDlpPlatform =
+        Boolean(ytId) ||
+        isInstagramUrl(parsed) ||
+        isTikTokUrl(parsed) ||
+        isXUrl(parsed) ||
+        isPinterestUrl(parsed);
+
+      if (!isSocialOrYtDlpPlatform) {
+        try {
+          if (await tryDirectHttpToTelegram()) return;
+        } catch (directErr) {
+          if (job.cancelled || isFatalTelegramUploadError(directErr)) throw directErr;
         }
       }
 
@@ -15677,41 +16909,9 @@ async function startServer() {
         }
       }
 
-      // 6. Direct HTTP/HTTPS media download -> /tmp (parallel range) -> CustomFile + sendFile(workers: 16)
+      // 6. Direct HTTP/HTTPS file/image/media download -> /tmp (parallel range) -> CustomFile + sendFile(workers: 16)
       try {
-        const directProbe = await openHttpRequestWithRedirects(parsed.toString(), {}, 6000, abortController.signal);
-        const ct = String(directProbe.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
-        directProbe.stream.destroy();
-        const isDirectMediaType =
-          ct.startsWith('video/') ||
-          ct.startsWith('audio/') ||
-          ct.startsWith('image/') ||
-          ct === 'application/octet-stream' ||
-          /\.(mp4|mkv|webm|mov|avi|mp3|m4a|ogg|wav|flac|zip|pdf|png|jpe?g|webp)$/i.test(parsed.pathname);
-        if (
-          directProbe.statusCode < 400 &&
-          isDirectMediaType &&
-          !ct.startsWith('text/html') &&
-          !ct.startsWith('application/json') &&
-          !ct.startsWith('text/plain')
-        ) {
-          const ext = inferExtFromMimeAndPath(ct, parsed.pathname, isAudio ? 'mp3' : 'mp4');
-          const directPath = path.join(workDir, `direct.${ext}`);
-          const { sizeBytes } = await downloadUrlFastToFile(parsed.toString(), directPath, {
-            concurrency: 8,
-            signal: abortController.signal,
-            onProgress: (dl, tot) => updateDlProgress(dl, tot, 48),
-          });
-          if (sizeBytes > 0) {
-            await uploadTmpFileToLockedTelegramChannel(job, directPath, {
-              ext,
-              mimeType: ct || getMimeTypeForExt(ext),
-              progressStart: 50,
-              progressEnd: 99,
-            });
-            return;
-          }
-        }
+        if (await tryDirectHttpToTelegram()) return;
       } catch (directErr) {
         if (job.cancelled || isFatalTelegramUploadError(directErr)) throw directErr;
         // Fall through to playable container
@@ -16314,6 +17514,116 @@ async function startServer() {
         }
       }
 
+      const tryDirectHttpToCache = async (): Promise<boolean> => {
+        const abortController = new AbortController();
+        const unregisterAbort = registerJobCancel(job, () => abortController.abort());
+        try {
+          const probeHeaders: Record<string, string> = {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: '*/*',
+          };
+          let directProbe: Awaited<ReturnType<typeof openHttpRequestWithRedirects>> | null = null;
+          try {
+            directProbe = await openHttpRequestWithRedirects(
+              parsed.toString(),
+              probeHeaders,
+              7000,
+              abortController.signal,
+              0,
+              'HEAD'
+            );
+            directProbe.stream.resume();
+            if (directProbe.statusCode >= 400) directProbe = null;
+          } catch {
+            directProbe = null;
+          }
+          if (!directProbe) {
+            directProbe = await openHttpRequestWithRedirects(
+              parsed.toString(),
+              probeHeaders,
+              8000,
+              abortController.signal,
+              0,
+              'GET'
+            );
+            directProbe.stream.destroy();
+          }
+          const ct = String(directProbe.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+          const cd = String(directProbe.headers['content-disposition'] || '');
+          const finalUrl = directProbe.finalUrl || parsed.toString();
+          let finalPathname = parsed.pathname;
+          try {
+            finalPathname = new URL(finalUrl).pathname;
+          } catch {}
+          if (!isDirectDownloadableProbe(directProbe.statusCode, ct, finalPathname, cd)) {
+            return false;
+          }
+          const ext = inferExtFromMimeAndPath(ct, finalPathname, isAudio ? 'mp3' : 'bin', cd);
+          const mediaKind = classifyDirectMediaKind(ct, ext);
+          if (isAudio && mediaKind === 'video') {
+            return false;
+          }
+
+          const finalPath = path.resolve(CACHE_DIR, `${job.id}.${ext}`);
+          if (!finalPath.startsWith(CACHE_DIR + path.sep)) {
+            throw new Error('Invalid cache path.');
+          }
+          const effectiveMime =
+            ct &&
+            ct !== 'application/octet-stream' &&
+            ct !== 'binary/octet-stream' &&
+            ct !== 'application/force-download'
+              ? ct
+              : getMimeTypeForExt(ext);
+          const resolvedName =
+            parseContentDispositionFilename(cd) ||
+            buildSavedFileName(job.title, job.quality, ext);
+
+          job.filePath = finalPath;
+          job.ext = ext;
+          job.mimeType = effectiveMime;
+          job.fileName = resolvedName;
+          job.contentDisposition = buildContentDisposition(job.title, job.quality, ext);
+
+          const { sizeBytes } = await downloadUrlFastToFile(finalUrl, finalPath, {
+            concurrency: 8,
+            signal: abortController.signal,
+            onProgress: (dl, tot) => {
+              job.downloadedBytes = dl;
+              if (tot > 0) {
+                job.totalBytes = tot;
+                job.progress = Math.min(96, Math.max(6, Math.round((dl / tot) * 96)));
+              } else {
+                job.progress = Math.min(92, 6 + Math.floor(Math.log2(1 + dl / (512 * 1024)) * 8));
+              }
+            },
+          });
+          if (sizeBytes > 0) {
+            await finalizeJobFile(job);
+            return true;
+          }
+          return false;
+        } finally {
+          unregisterAbort();
+        }
+      };
+
+      const isSocialOrYtDlpPlatform =
+        Boolean(ytId) ||
+        isInstagramUrl(parsed) ||
+        isTikTokUrl(parsed) ||
+        isXUrl(parsed) ||
+        isPinterestUrl(parsed);
+
+      if (!isSocialOrYtDlpPlatform) {
+        try {
+          if (await tryDirectHttpToCache()) return;
+        } catch (directErr) {
+          if (job.cancelled) throw directErr;
+        }
+      }
+
       const targetUrlForDl = resolvedXUrl
         ? normalizeXUrl(resolvedXUrl)
         : isXUrl(parsed)
@@ -16746,40 +18056,11 @@ async function startServer() {
         }
       }
 
-      // Check direct video/audio file URL
+      // Check direct file, image, video, or audio URL
       try {
-        const headRes = await fetch(parsed.toString(), {
-          method: 'HEAD',
-          signal: AbortSignal.timeout(4000),
-        });
-        const ct = headRes.headers.get('content-type') || '';
-        if (ct.startsWith('video/') || ct.startsWith('audio/')) {
-          const remote = await fetch(parsed.toString(), { signal: AbortSignal.timeout(120000) });
-          if (remote.ok && remote.body) {
-            const len = Number(remote.headers.get('content-length') || 0) || null;
-            job.totalBytes = len;
-            const out = fs.createWriteStream(job.filePath);
-            const reader = remote.body.getReader();
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              const buf = Buffer.from(value);
-              out.write(buf);
-              job.downloadedBytes += buf.byteLength;
-              if (len && len > 0) {
-                job.progress = Math.min(96, Math.round((job.downloadedBytes / len) * 96));
-              }
-            }
-            await new Promise<void>((resolve, reject) => {
-              out.on('finish', resolve);
-              out.on('error', reject);
-              out.end();
-            });
-            await finalizeJobFile(job);
-            return;
-          }
-        }
-      } catch {
+        if (await tryDirectHttpToCache()) return;
+      } catch (directErr) {
+        if (job.cancelled) throw directErr;
         // Fall through to playable container
       }
 
@@ -16920,18 +18201,7 @@ async function startServer() {
       const storedId = telegramFileIdForJob(jobId);
       const stored = storedId ? lookupTelegramFile(storedId) : null;
       if (stored) {
-        const storedName = (stored.file_name || '').toLowerCase();
-        const inferredExt: DownloadFileExt = storedName.endsWith('.mp3')
-          ? 'mp3'
-          : storedName.endsWith('.zip')
-            ? 'zip'
-            : storedName.endsWith('.png')
-              ? 'png'
-              : storedName.endsWith('.webp')
-                ? 'webp'
-                : storedName.endsWith('.jpg') || storedName.endsWith('.jpeg')
-                  ? 'jpg'
-                  : 'mp4';
+        const inferredExt = inferExtFromMimeAndPath(stored.mime_type || '', stored.file_name || '', 'mp4');
         res.json({
           id: jobId,
           status: 'ready',
@@ -16940,6 +18210,8 @@ async function startServer() {
           totalBytes: stored.size_bytes,
           quality: stored.quality || '',
           ext: inferredExt,
+          mimeType: stored.mime_type || getMimeTypeForExt(inferredExt),
+          fileName: stored.file_name || buildSavedFileName(stored.title, stored.quality || '', inferredExt),
           title: stored.title,
           error: null,
           storage: 'telegram',
@@ -16959,6 +18231,8 @@ async function startServer() {
       totalBytes: job.totalBytes,
       quality: job.quality,
       ext: job.ext,
+      mimeType: job.mimeType,
+      fileName: job.fileName || buildSavedFileName(job.title, job.quality, job.ext),
       title: job.title,
       error: job.error || null,
       storage: job.telegramFileId ? 'telegram' : 'local',
@@ -17026,8 +18300,16 @@ async function startServer() {
       return;
     }
 
+    const inline = req.query.inline === '1' || req.query.inline === 'true';
     res.setHeader('Content-Type', job.mimeType);
-    res.setHeader('Content-Disposition', job.contentDisposition);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (inline && (job.mimeType.includes('svg') || job.mimeType.includes('html'))) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+    }
+    res.setHeader(
+      'Content-Disposition',
+      inline ? job.contentDisposition.replace(/^attachment;/i, 'inline;') : job.contentDisposition
+    );
     res.sendFile(resolved);
   });
 
@@ -17263,7 +18545,7 @@ async function startServer() {
   app.get('/api/media/stream', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const rawUrl = extractCleanHttpUrl(typeof req.query.url === 'string' ? req.query.url : '');
     const rawQuality = typeof req.query.quality === 'string' ? req.query.quality.trim() : '720p';
-    const quality = rawQuality === 'audio' ? '360p' : normalizeQualityValue(rawQuality);
+    const quality = rawQuality === 'audio' ? '360p' : normalizeDownloadQuality(rawQuality);
     const audioFormatId = validateAudioFormatId(req.query.audioFormatId);
     const requestedJobId = typeof req.query.jobId === 'string' ? req.query.jobId.trim() : '';
     const rawStart = typeof req.query.start === 'string' ? Number(req.query.start) : 0;
@@ -17348,7 +18630,7 @@ async function startServer() {
       }
     }
 
-    const targetH = selectTargetHeight(quality);
+    const targetH = quality === 'best' ? 4320 : selectTargetHeight(quality);
 
     if (isInstagramUrl(parsed)) {
       const normalizedIgUrl = normalizeInstagramUrl(parsed);
@@ -17511,7 +18793,14 @@ async function startServer() {
         }
 
         if (!resolvedEntry && ytId) {
-          const cachedRaw = youtubeRawInfoCache.get(`${ytId}::${cfgFingerprint}`);
+          let cachedRaw = youtubeRawInfoCache.get(`${ytId}::${cfgFingerprint}`);
+          if (!cachedRaw || cachedRaw.expiresAt <= Date.now()) {
+            const qInflight = youtubeQualitiesInflight.get(`${ytId}::${cfgFingerprint}`);
+            if (qInflight) {
+              await qInflight.catch(() => null);
+              cachedRaw = youtubeRawInfoCache.get(`${ytId}::${cfgFingerprint}`);
+            }
+          }
           if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
             const fromRaw = resolveYouTubeStreamFromRawInfo(
               cachedRaw.info,
@@ -18452,19 +19741,200 @@ async function startServer() {
     return total > 0 ? total : null;
   }
 
-  const youtubeFeedCache = new Map<string, { items: YouTubeDiscoverItem[]; expiresAt: number }>();
+  const youtubeFeedCache = new Map<
+    string,
+    { items: YouTubeDiscoverItem[]; nextCursor: string | null; expiresAt: number }
+  >();
   const youtubeSearchCache = new Map<
     string,
-    { items: YouTubeDiscoverItem[]; channels: YouTubeChannelSummary[]; source: string; expiresAt: number }
+    {
+      items: YouTubeDiscoverItem[];
+      channels: YouTubeChannelSummary[];
+      source: string;
+      nextCursor: string | null;
+      expiresAt: number;
+    }
   >();
   const youtubeRelatedCache = new Map<
     string,
-    { items: YouTubeDiscoverItem[]; details: YouTubeWatchDetails | null; expiresAt: number }
+    {
+      items: YouTubeDiscoverItem[];
+      details: YouTubeWatchDetails | null;
+      nextCursor: string | null;
+      expiresAt: number;
+    }
   >();
   const youtubeChannelCache = new Map<
     string,
-    { channel: Omit<YouTubeChannelInfo, 'isFollowed'>; videos: YouTubeDiscoverItem[]; expiresAt: number }
+    {
+      channel: Omit<YouTubeChannelInfo, 'isFollowed'>;
+      videos: YouTubeDiscoverItem[];
+      nextCursor: string | null;
+      expiresAt: number;
+    }
   >();
+
+  type YouTubeChannelFallback = {
+    channelId: string;
+    channelName: string;
+    channelAvatar: string | null;
+    channelVerified: boolean;
+  };
+
+  type YouTubeContinuationSource = {
+    endpoint: 'browse' | 'search' | 'next';
+    token: string | null;
+    channelFallback?: YouTubeChannelFallback;
+  };
+
+  type YouTubePageCursorState = {
+    kind: 'feed' | 'search' | 'related' | 'channel';
+    hl: string;
+    sources: YouTubeContinuationSource[];
+    seenIds: Set<string>;
+    category?: string;
+    filter?: 'all' | 'videos' | 'shorts' | 'live';
+    videoId?: string;
+    fallbackBatchIdx?: number;
+    expiresAt: number;
+  };
+
+  const youtubePageCursorCache = new Map<string, YouTubePageCursorState>();
+  const YOUTUBE_CURSOR_TTL_MS = 15 * 60 * 1000;
+  const YOUTUBE_CURSOR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  function saveYouTubePageCursor(state: Omit<YouTubePageCursorState, 'expiresAt'>): string | null {
+    const hasActiveSource = state.sources.some((s) => Boolean(s.token));
+    const hasMoreFallback =
+      state.kind === 'feed' &&
+      (state.category === 'all' || state.category === 'trending') &&
+      (state.fallbackBatchIdx ?? 0) < 4;
+    if (!hasActiveSource && !hasMoreFallback) return null;
+
+    const now = Date.now();
+    for (const [k, v] of youtubePageCursorCache) {
+      if (v.expiresAt <= now) {
+        youtubePageCursorCache.delete(k);
+      }
+    }
+
+    const cursorId = crypto.randomUUID();
+    setBoundedCache(
+      youtubePageCursorCache,
+      cursorId,
+      {
+        ...state,
+        expiresAt: now + YOUTUBE_CURSOR_TTL_MS,
+      },
+      250
+    );
+    return cursorId;
+  }
+
+  function getValidYouTubePageCursor(
+    cursorRaw: unknown,
+    expectedKind: YouTubePageCursorState['kind']
+  ): { validFormat: boolean; state: YouTubePageCursorState | null } {
+    if (typeof cursorRaw !== 'string' || !cursorRaw.trim()) {
+      return { validFormat: true, state: null };
+    }
+    const cursor = cursorRaw.trim();
+    if (!YOUTUBE_CURSOR_UUID_RE.test(cursor)) {
+      return { validFormat: false, state: null };
+    }
+    const entry = youtubePageCursorCache.get(cursor);
+    if (!entry || entry.expiresAt <= Date.now() || entry.kind !== expectedKind) {
+      if (entry && entry.expiresAt <= Date.now()) {
+        youtubePageCursorCache.delete(cursor);
+      }
+      return { validFormat: true, state: null };
+    }
+    return { validFormat: true, state: entry };
+  }
+
+  const HORIZONTAL_SHELF_KEYS = new Set([
+    'reelShelfRenderer',
+    'horizontalCardListRenderer',
+    'chipCloudRenderer',
+    'feedFilterChipBarRenderer',
+    'shelfRenderer',
+  ]);
+
+  function findContinuationTokenInNode(node: unknown, depth = 0): string | null {
+    if (!node || typeof node !== 'object' || depth > 28) return null;
+    if (Array.isArray(node)) {
+      for (const el of node) {
+        const found = findContinuationTokenInNode(el, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    const obj = node as Record<string, unknown>;
+    const cir = obj.continuationItemRenderer as Record<string, unknown> | undefined;
+    if (cir && typeof cir === 'object') {
+      const cmdToken = (
+        cir.continuationEndpoint as { continuationCommand?: { token?: unknown } } | undefined
+      )?.continuationCommand?.token;
+      if (typeof cmdToken === 'string' && cmdToken.trim()) {
+        return cmdToken.trim();
+      }
+      const btnToken = (
+        cir.button as {
+          buttonRenderer?: { command?: { continuationCommand?: { token?: unknown } } };
+        } | undefined
+      )?.buttonRenderer?.command?.continuationCommand?.token;
+      if (typeof btnToken === 'string' && btnToken.trim()) {
+        return btnToken.trim();
+      }
+    }
+
+    const nextDataToken = (obj.nextContinuationData as { continuation?: unknown } | undefined)?.continuation;
+    if (typeof nextDataToken === 'string' && nextDataToken.trim()) {
+      return nextDataToken.trim();
+    }
+
+    for (const key of Object.keys(obj)) {
+      if (HORIZONTAL_SHELF_KEYS.has(key)) continue;
+      const found = findContinuationTokenInNode(obj[key], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function extractContinuationTokenFromInnerTube(root: unknown): string | null {
+    if (!root || typeof root !== 'object') return null;
+    const obj = root as Record<string, unknown>;
+
+    const prioritized: unknown[] = [
+      obj.onResponseReceivedActions,
+      obj.onResponseReceivedCommands,
+      obj.onResponseReceivedEndpoints,
+      (obj.continuationContents as { sectionListContinuation?: unknown } | undefined)?.sectionListContinuation,
+      (obj.continuationContents as { richGridContinuation?: unknown } | undefined)?.richGridContinuation,
+      (obj.continuationContents as { watchNextSecondaryResultsContinuation?: unknown } | undefined)
+        ?.watchNextSecondaryResultsContinuation,
+      (
+        obj.contents as {
+          twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+        } | undefined
+      )?.twoColumnSearchResultsRenderer?.primaryContents,
+      (
+        obj.contents as {
+          twoColumnWatchNextResults?: { secondaryResults?: unknown };
+        } | undefined
+      )?.twoColumnWatchNextResults?.secondaryResults,
+    ];
+
+    for (const candidate of prioritized) {
+      if (candidate) {
+        const token = findContinuationTokenInNode(candidate);
+        if (token) return token;
+      }
+    }
+
+    return findContinuationTokenInNode(root);
+  }
 
   function proxyYtImgUrl(raw: string | null | undefined): string | null {
     if (!raw || typeof raw !== 'string') return null;
@@ -19261,6 +20731,7 @@ async function startServer() {
     const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
     const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
     const bypassCache = req.query.refresh === '1';
+    const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
 
     const validCategories = new Set([
       'all',
@@ -19275,63 +20746,249 @@ async function startServer() {
       'persian',
     ]);
     const category = validCategories.has(categoryRaw) ? categoryRaw : 'all';
+
+    if (cursorRaw) {
+      const { validFormat, state } = getValidYouTubePageCursor(cursorRaw, 'feed');
+      if (!validFormat) {
+        res.status(400).json({ error: 'Invalid pagination cursor.', items: [], nextCursor: null, hasMore: false });
+        return;
+      }
+      if (!state) {
+        res.json({ items: [], category, nextCursor: null, hasMore: false });
+        return;
+      }
+
+      try {
+        const nextSources: YouTubeContinuationSource[] = state.sources.map((s) => ({ ...s }));
+        const collectedLists: YouTubeDiscoverItem[][] = [];
+
+        const activeIndices = nextSources
+          .map((s, idx) => (s.token ? idx : -1))
+          .filter((idx) => idx >= 0);
+
+        if (activeIndices.length > 0) {
+          const settled = await Promise.allSettled(
+            activeIndices.map(async (idx) => {
+              const src = nextSources[idx];
+              const data = await callInnerTubeJson(src.endpoint, { continuation: src.token }, state.hl);
+              const extracted = extractYouTubeItemsFromInnerTube(data, 28, src.channelFallback);
+              const nextTok = extractContinuationTokenFromInnerTube(data);
+              return { idx, extracted, nextTok };
+            })
+          );
+
+          for (const s of settled) {
+            if (s.status === 'fulfilled') {
+              nextSources[s.value.idx].token = s.value.nextTok;
+              collectedLists.push(s.value.extracted);
+            } else {
+              // Stop retrying a failing continuation token
+            }
+          }
+          for (const idx of activeIndices) {
+            const wasFulfilled = settled.some((s) => s.status === 'fulfilled' && s.value.idx === idx);
+            if (!wasFulfilled) {
+              nextSources[idx].token = null;
+            }
+          }
+        }
+
+        let items =
+          collectedLists.length > 1
+            ? interleaveYouTubeLists(collectedLists, 28)
+            : collectedLists[0] || [];
+        items = items.filter((it) => !state.seenIds.has(it.id));
+
+        let nextBatchIdx = state.fallbackBatchIdx ?? 0;
+        if (items.length < 8 && (state.category === 'all' || state.category === 'trending') && nextBatchIdx < 4) {
+          const extraBatches =
+            state.hl === 'fa'
+              ? [
+                  ['ولاگ و سفر فارسی یوتیوب', 'آموزش برنامه نویسی و هوش مصنوعی', 'آهنگ و اجرای زنده فارسی'],
+                  ['کمدی و سرگرمی فارسی', 'آشپزی و سبک زندگی فارسی', 'نقد فیلم و سریال فارسی'],
+                  ['گیمپلی و استریم فارسی', 'تکنولوژی و گجت جدید', 'مستند طبیعت و تاریخ'],
+                  ['پادکست گفتگو فارسی', 'ورزش و فوتبال خلاصه بازی', 'موسیقی بی کلام و آرامش بخش'],
+                ]
+              : [
+                  ['ai engineering coding tutorial', 'indie game gameplay 2026', 'lofi chill beats live'],
+                  ['nature documentary 4k uhd', 'acoustic live music session', 'street food travel vlog'],
+                  ['space astronomy explained', 'cinema behind the scenes', 'football basketball highlights'],
+                  ['minimalist architecture tour', 'electronic synth performance', 'science experiment deep dive'],
+                ];
+          const batch = extraBatches[nextBatchIdx] || extraBatches[0];
+          nextBatchIdx += 1;
+          const fbSettled = await Promise.allSettled(
+            batch.map(async (q) => {
+              const data = await callInnerTubeJson('search', { query: q, params: 'EgIQAQ%3D%3D' }, state.hl);
+              const searchRoot =
+                (
+                  data.contents as {
+                    twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+                  } | undefined
+                )?.twoColumnSearchResultsRenderer?.primaryContents || data;
+              const list = extractYouTubeItemsFromInnerTube(data, 12);
+              const tok = extractContinuationTokenFromInnerTube(searchRoot);
+              return { list, tok };
+            })
+          );
+          const fbLists: YouTubeDiscoverItem[][] = [];
+          for (const r of fbSettled) {
+            if (r.status === 'fulfilled') {
+              fbLists.push(r.value.list);
+              if (r.value.tok && nextSources.length < 6) {
+                nextSources.push({ endpoint: 'search', token: r.value.tok });
+              }
+            }
+          }
+          const extraItems = interleaveYouTubeLists(fbLists, 24).filter(
+            (it) => !state.seenIds.has(it.id) && !items.some((x) => x.id === it.id)
+          );
+          items = [...items, ...extraItems].slice(0, 28);
+        }
+
+        const nextSeen = new Set(state.seenIds);
+        for (const it of items) {
+          nextSeen.add(it.id);
+        }
+
+        const nextCursor = saveYouTubePageCursor({
+          kind: 'feed',
+          hl: state.hl,
+          sources: nextSources,
+          seenIds: nextSeen,
+          category: state.category,
+          fallbackBatchIdx: nextBatchIdx,
+        });
+
+        res.json({
+          items,
+          category: state.category || category,
+          nextCursor,
+          hasMore: Boolean(nextCursor),
+        });
+      } catch (err) {
+        appendAppLog('warn', 'youtube', `YouTube feed load-more failed: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ items: [], category, nextCursor: null, hasMore: false });
+      }
+      return;
+    }
+
     const cacheKey = `${category}::${hl}`;
 
     if (!bypassCache) {
       const cached = youtubeFeedCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        res.json({ items: cached.items, category });
+        const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'feed').state : null;
+        const nextCursor = cursorCheck ? cached.nextCursor : null;
+        res.json({ items: cached.items, category, nextCursor, hasMore: Boolean(nextCursor) });
         return;
       }
     }
 
     try {
       let items: YouTubeDiscoverItem[] = [];
+      const sources: YouTubeContinuationSource[] = [];
 
-      const fetchBrowse = async (browseId: string, limit = 24) => {
+      const fetchBrowseWithCont = async (browseId: string, limit = 24) => {
         const data = await callInnerTubeJson('browse', { browseId }, hl);
-        return extractYouTubeItemsFromInnerTube(data, limit);
+        return {
+          items: extractYouTubeItemsFromInnerTube(data, limit),
+          token: extractContinuationTokenFromInnerTube(data),
+        };
       };
-      const fetchSearch = async (query: string, limit = 16, lang = hl) => {
+      const fetchSearchWithCont = async (query: string, limit = 16, lang = hl) => {
         const data = await callInnerTubeJson('search', { query, params: 'EgIQAQ%3D%3D' }, lang);
-        return extractYouTubeItemsFromInnerTube(data, limit);
+        const searchRoot =
+          (
+            data.contents as {
+              twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+            } | undefined
+          )?.twoColumnSearchResultsRenderer?.primaryContents || data;
+        return {
+          items: extractYouTubeItemsFromInnerTube(data, limit),
+          token: extractContinuationTokenFromInnerTube(searchRoot),
+        };
       };
 
       if (category === 'music') {
-        items = await fetchBrowse('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 28).catch(() => []);
-        if (items.length < 6) items = await fetchSearch('official music video 2026', 24);
+        const r = await fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 28).catch(() => null);
+        if (r && r.items.length >= 6) {
+          items = r.items;
+          if (r.token) sources.push({ endpoint: 'browse', token: r.token });
+        } else {
+          const s = await fetchSearchWithCont('official music video 2026', 24);
+          items = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        }
       } else if (category === 'news') {
-        items = await fetchBrowse('UCYfdidRxbB8Qhf0Nx7ioOYw', 28).catch(() => []);
-        if (items.length < 6) items = await fetchSearch('world news today', 24);
+        const r = await fetchBrowseWithCont('UCYfdidRxbB8Qhf0Nx7ioOYw', 28).catch(() => null);
+        if (r && r.items.length >= 6) {
+          items = r.items;
+          if (r.token) sources.push({ endpoint: 'browse', token: r.token });
+        } else {
+          const s = await fetchSearchWithCont('world news today', 24);
+          items = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        }
       } else if (category === 'sports') {
-        items = await fetchBrowse('UCEgdi0XIXXZ-qJOFPf4JSKw', 28).catch(() => []);
-        if (items.length < 6) items = await fetchSearch('sports highlights football nba', 24);
+        const r = await fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 28).catch(() => null);
+        if (r && r.items.length >= 6) {
+          items = r.items;
+          if (r.token) sources.push({ endpoint: 'browse', token: r.token });
+        } else {
+          const s = await fetchSearchWithCont('sports highlights football nba', 24);
+          items = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        }
       } else if (category === 'learning') {
-        items = await fetchBrowse('UCtFRv9O2AHqOZjjynzrv-xg', 28).catch(() => []);
-        if (items.length < 6) items = await fetchSearch('science documentary explained', 24);
+        const r = await fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 28).catch(() => null);
+        if (r && r.items.length >= 6) {
+          items = r.items;
+          if (r.token) sources.push({ endpoint: 'browse', token: r.token });
+        } else {
+          const s = await fetchSearchWithCont('science documentary explained', 24);
+          items = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        }
       } else if (category === 'movies') {
-        items = await fetchBrowse('UClgRkhTL3_hImCAmdLfDE4g', 28).catch(() => []);
-        if (items.length < 6) items = await fetchSearch('official movie trailers 2026', 24);
+        const r = await fetchBrowseWithCont('UClgRkhTL3_hImCAmdLfDE4g', 28).catch(() => null);
+        if (r && r.items.length >= 6) {
+          items = r.items;
+          if (r.token) sources.push({ endpoint: 'browse', token: r.token });
+        } else {
+          const s = await fetchSearchWithCont('official movie trailers 2026', 24);
+          items = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        }
       } else if (category === 'gaming') {
-        items = await fetchSearch('gaming gameplay walkthrough highlights 2026', 24);
+        const s = await fetchSearchWithCont('gaming gameplay walkthrough highlights 2026', 24);
+        items = s.items;
+        if (s.token) sources.push({ endpoint: 'search', token: s.token });
       } else if (category === 'tech') {
-        items = await fetchSearch('technology smartphone ai review 2026', 24);
+        const s = await fetchSearchWithCont('technology smartphone ai review 2026', 24);
+        items = s.items;
+        if (s.token) sources.push({ endpoint: 'search', token: s.token });
       } else if (category === 'persian') {
-        items = await fetchSearch('یوتیوب فارسی ویدیو جدید سرگرمی پادکست', 24, 'fa');
+        const s = await fetchSearchWithCont('یوتیوب فارسی ویدیو جدید سرگرمی پادکست', 24, 'fa');
+        items = s.items;
+        if (s.token) sources.push({ endpoint: 'search', token: s.token });
       } else if (category === 'trending') {
         const [r1, r2, r3] = await Promise.allSettled([
-          fetchSearch(hl === 'fa' ? 'ویدیو ترند فارسی یوتیوب' : 'viral trending videos today 2026', 14),
-          fetchBrowse('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 12),
-          fetchBrowse('UCEgdi0XIXXZ-qJOFPf4JSKw', 12),
+          fetchSearchWithCont(hl === 'fa' ? 'ویدیو ترند فارسی یوتیوب' : 'viral trending videos today 2026', 14),
+          fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 12),
+          fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 12),
         ]);
         items = interleaveYouTubeLists(
           [
-            r1.status === 'fulfilled' ? r1.value : [],
-            r2.status === 'fulfilled' ? r2.value : [],
-            r3.status === 'fulfilled' ? r3.value : [],
+            r1.status === 'fulfilled' ? r1.value.items : [],
+            r2.status === 'fulfilled' ? r2.value.items : [],
+            r3.status === 'fulfilled' ? r3.value.items : [],
           ],
           28
         );
+        if (r1.status === 'fulfilled' && r1.value.token) sources.push({ endpoint: 'search', token: r1.value.token });
+        if (r2.status === 'fulfilled' && r2.value.token) sources.push({ endpoint: 'browse', token: r2.value.token });
+        if (r3.status === 'fulfilled' && r3.value.token) sources.push({ endpoint: 'browse', token: r3.value.token });
       } else {
         const seedBatches =
           hl === 'fa'
@@ -19345,15 +21002,20 @@ async function startServer() {
               ];
         const batch = bypassCache ? seedBatches[1] : seedBatches[0];
         const settled = await Promise.allSettled([
-          fetchSearch(batch[0], 12),
-          fetchSearch(batch[1], 12),
-          fetchSearch(batch[2], 12),
-          fetchBrowse('UCtFRv9O2AHqOZjjynzrv-xg', 10),
+          fetchSearchWithCont(batch[0], 12),
+          fetchSearchWithCont(batch[1], 12),
+          fetchSearchWithCont(batch[2], 12),
+          fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 10),
         ]);
         items = interleaveYouTubeLists(
-          settled.map((s) => (s.status === 'fulfilled' ? s.value : [])),
+          settled.map((s) => (s.status === 'fulfilled' ? s.value.items : [])),
           28
         );
+        settled.forEach((s, idx) => {
+          if (s.status === 'fulfilled' && s.value.token) {
+            sources.push({ endpoint: idx === 3 ? 'browse' : 'search', token: s.value.token });
+          }
+        });
       }
 
       if (items.length === 0) {
@@ -19366,34 +21028,123 @@ async function startServer() {
         items = await searchYouTubeViaYtDlp(fallbackQuery, 18).catch(() => []);
       }
 
+      const seenIds = new Set(items.map((it) => it.id));
+      const nextCursor =
+        items.length > 0
+          ? saveYouTubePageCursor({
+              kind: 'feed',
+              hl: category === 'persian' ? 'fa' : hl,
+              sources,
+              seenIds,
+              category,
+              fallbackBatchIdx: 0,
+            })
+          : null;
+
       if (items.length > 0) {
-        setBoundedCache(youtubeFeedCache, cacheKey, { items, expiresAt: Date.now() + 5 * 60 * 1000 }, 40);
+        setBoundedCache(
+          youtubeFeedCache,
+          cacheKey,
+          { items, nextCursor, expiresAt: Date.now() + 5 * 60 * 1000 },
+          40
+        );
       }
-      res.json({ items, category });
+      res.json({ items, category, nextCursor, hasMore: Boolean(nextCursor) });
     } catch (err) {
       appendAppLog('warn', 'youtube', `YouTube feed fetch failed: ${err instanceof Error ? err.message : String(err)}`);
       res.status(502).json({
         error: 'Could not load YouTube videos right now.',
         items: [],
+        nextCursor: null,
+        hasMore: false,
       });
     }
   });
 
   app.get('/api/youtube/search', requireAuth, async (req: Request, res: Response) => {
-    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (!query) {
-      res.status(400).json({ error: 'Search query is required.', items: [] });
-      return;
-    }
+    const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
     const filterRaw = typeof req.query.filter === 'string' ? req.query.filter.trim().toLowerCase() : 'all';
     const filter = filterRaw === 'videos' || filterRaw === 'shorts' || filterRaw === 'live' ? filterRaw : 'all';
     const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
     const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+    if (cursorRaw) {
+      const { validFormat, state } = getValidYouTubePageCursor(cursorRaw, 'search');
+      if (!validFormat) {
+        res.status(400).json({ error: 'Invalid pagination cursor.', items: [], channels: [], nextCursor: null, hasMore: false });
+        return;
+      }
+      if (!state) {
+        res.json({ items: [], channels: [], query, filter, source: 'innertube', nextCursor: null, hasMore: false });
+        return;
+      }
+
+      try {
+        let token = state.sources[0]?.token || null;
+        let items: YouTubeDiscoverItem[] = [];
+        for (let hop = 0; hop < 2 && token && items.length === 0; hop++) {
+          const data = await callInnerTubeJson('search', { continuation: token }, state.hl);
+          let extracted = extractYouTubeItemsFromInnerTube(data, 36);
+          if (state.filter === 'shorts') {
+            const onlyShorts = extracted.filter((v) => v.isShort);
+            if (onlyShorts.length > 0) extracted = onlyShorts;
+          } else if (state.filter === 'live') {
+            const onlyLive = extracted.filter((v) => v.isLive);
+            if (onlyLive.length > 0) extracted = onlyLive;
+          }
+          items = extracted.filter((it) => !state.seenIds.has(it.id));
+          token = extractContinuationTokenFromInnerTube(data);
+        }
+
+        const nextSeen = new Set(state.seenIds);
+        for (const it of items) {
+          nextSeen.add(it.id);
+        }
+
+        const nextCursor = saveYouTubePageCursor({
+          kind: 'search',
+          hl: state.hl,
+          sources: token ? [{ endpoint: 'search', token }] : [],
+          seenIds: nextSeen,
+          filter: state.filter,
+        });
+
+        res.json({
+          items,
+          channels: [],
+          query,
+          filter: state.filter || filter,
+          source: 'innertube',
+          nextCursor,
+          hasMore: Boolean(nextCursor),
+        });
+      } catch (err) {
+        appendAppLog('warn', 'youtube', `YouTube search load-more failed: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ items: [], channels: [], query, filter, source: 'innertube', nextCursor: null, hasMore: false });
+      }
+      return;
+    }
+
+    if (!query) {
+      res.status(400).json({ error: 'Search query is required.', items: [] });
+      return;
+    }
 
     const cacheKey = `${query.toLowerCase()}::${filter}::${hl}`;
     const cached = youtubeSearchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.json({ items: cached.items, channels: cached.channels, query, filter, source: cached.source });
+      const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'search').state : null;
+      const nextCursor = cursorCheck ? cached.nextCursor : null;
+      res.json({
+        items: cached.items,
+        channels: cached.channels,
+        query,
+        filter,
+        source: cached.source,
+        nextCursor,
+        hasMore: Boolean(nextCursor),
+      });
       return;
     }
 
@@ -19401,6 +21152,7 @@ async function startServer() {
       let items: YouTubeDiscoverItem[] = [];
       let channels: YouTubeChannelSummary[] = [];
       let source = 'innertube';
+      let continuationToken: string | null = null;
       try {
         const payload: Record<string, unknown> = {
           query: filter === 'shorts' ? `${query} #shorts` : query,
@@ -19409,7 +21161,14 @@ async function startServer() {
         else if (filter === 'live') payload.params = 'EgJAAQ%3D%3D';
 
         const data = await callInnerTubeJson('search', payload, hl);
+        const searchRoot =
+          (
+            data.contents as {
+              twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+            } | undefined
+          )?.twoColumnSearchResultsRenderer?.primaryContents || data;
         items = extractYouTubeItemsFromInnerTube(data, 36);
+        continuationToken = extractContinuationTokenFromInnerTube(searchRoot);
         if (filter === 'all') {
           channels = extractChannelSummariesFromSearch(data, 4);
         }
@@ -19428,21 +21187,35 @@ async function startServer() {
       if (items.length === 0) {
         source = 'yt-dlp';
         items = await searchYouTubeViaYtDlp(query, 20).catch(() => []);
+        continuationToken = null;
       }
+
+      const nextCursor =
+        continuationToken && items.length > 0
+          ? saveYouTubePageCursor({
+              kind: 'search',
+              hl,
+              sources: [{ endpoint: 'search', token: continuationToken }],
+              seenIds: new Set(items.map((it) => it.id)),
+              filter,
+            })
+          : null;
 
       setBoundedCache(
         youtubeSearchCache,
         cacheKey,
-        { items, channels, source, expiresAt: Date.now() + 3 * 60 * 1000 },
+        { items, channels, source, nextCursor, expiresAt: Date.now() + 3 * 60 * 1000 },
         60
       );
-      res.json({ items, channels, query, filter, source });
+      res.json({ items, channels, query, filter, source, nextCursor, hasMore: Boolean(nextCursor) });
     } catch (err) {
       appendAppLog('warn', 'youtube', `YouTube search failed: ${err instanceof Error ? err.message : String(err)}`);
       res.status(502).json({
         error: 'Could not complete search right now.',
         items: [],
         channels: [],
+        nextCursor: null,
+        hasMore: false,
       });
     }
   });
@@ -19474,17 +21247,66 @@ async function startServer() {
   });
 
   app.get('/api/youtube/related', requireAuth, async (req: Request, res: Response) => {
+    const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
     const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
+    const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
+
+    if (cursorRaw) {
+      const { validFormat, state } = getValidYouTubePageCursor(cursorRaw, 'related');
+      if (!validFormat) {
+        res.status(400).json({ error: 'Invalid pagination cursor.', items: [], details: null, nextCursor: null, hasMore: false });
+        return;
+      }
+      if (!state) {
+        res.json({ items: [], details: null, nextCursor: null, hasMore: false });
+        return;
+      }
+
+      try {
+        const endpoint = state.sources[0]?.endpoint || 'next';
+        let token = state.sources[0]?.token || null;
+        let items: YouTubeDiscoverItem[] = [];
+        for (let hop = 0; hop < 2 && token && items.length === 0; hop++) {
+          const data = await callInnerTubeJson(endpoint, { continuation: token }, state.hl);
+          const extracted = extractYouTubeItemsFromInnerTube(data, 24).filter(
+            (v) => v.id !== state.videoId && !state.seenIds.has(v.id)
+          );
+          items = extracted;
+          token = extractContinuationTokenFromInnerTube(data);
+        }
+
+        const nextSeen = new Set(state.seenIds);
+        for (const it of items) {
+          nextSeen.add(it.id);
+        }
+
+        const nextCursor = saveYouTubePageCursor({
+          kind: 'related',
+          hl: state.hl,
+          sources: token ? [{ endpoint, token }] : [],
+          seenIds: nextSeen,
+          videoId: state.videoId,
+        });
+
+        res.json({ items, details: null, nextCursor, hasMore: Boolean(nextCursor) });
+      } catch (err) {
+        appendAppLog('warn', 'youtube', `YouTube related load-more failed: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ items: [], details: null, nextCursor: null, hasMore: false });
+      }
+      return;
+    }
+
     if (!/^[a-zA-Z0-9_-]{6,15}$/.test(videoId)) {
       res.status(400).json({ error: 'Invalid YouTube videoId.', items: [] });
       return;
     }
-    const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
-    const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
     const cacheKey = `${videoId}::${hl}`;
     const cached = youtubeRelatedCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.json({ items: cached.items, details: cached.details });
+      const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'related').state : null;
+      const nextCursor = cursorCheck ? cached.nextCursor : null;
+      res.json({ items: cached.items, details: cached.details, nextCursor, hasMore: Boolean(nextCursor) });
       return;
     }
 
@@ -19493,7 +21315,17 @@ async function startServer() {
         callInnerTubeJson('next', { videoId }, hl).catch(() => null),
         callInnerTubeJson('player', { videoId }, hl).catch(() => null),
       ]);
-      let items = data ? extractYouTubeItemsFromInnerTube(data, 20).filter((v) => v.id !== videoId) : [];
+      const secondaryRoot =
+        (
+          data?.contents as {
+            twoColumnWatchNextResults?: { secondaryResults?: unknown };
+          } | undefined
+        )?.twoColumnWatchNextResults?.secondaryResults || data;
+      let items = secondaryRoot
+        ? extractYouTubeItemsFromInnerTube(secondaryRoot, 24).filter((v) => v.id !== videoId)
+        : [];
+      let continuationToken = secondaryRoot ? extractContinuationTokenFromInnerTube(secondaryRoot) : null;
+      let continuationEndpoint: 'next' | 'search' = 'next';
       let details = data ? extractWatchDetailsFromNext(data, videoId) : null;
       const vd = playerData?.videoDetails as
         | { lengthSeconds?: string | number; title?: string; author?: string; channelId?: string; viewCount?: string | number }
@@ -19506,44 +21338,43 @@ async function startServer() {
         typeof vd?.channelId === 'string' && /^UC[a-zA-Z0-9_-]{10,}$/.test(vd.channelId) ? vd.channelId : null;
 
       const extractAvailableQualities = (): string[] => {
-        const tiers = [2160, 1440, 1080, 720, 480, 360, 240, 144];
+        const fp = getYouTubeConfigFingerprint();
+        const cachedRaw = youtubeRawInfoCache.get(`${videoId}::${fp}`);
+        if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
+          const fromRaw = extractRealYouTubeQualitiesFromRawInfo(cachedRaw.info);
+          if (fromRaw.length > 0) return fromRaw;
+        }
+
+        const tiers = [4320, 2160, 1440, 1080, 720, 480, 360, 240, 144];
         const found = new Set<string>();
-        const addRes = (wRaw: unknown, hRaw: unknown) => {
-          const w = typeof wRaw === 'number' && Number.isFinite(wRaw) ? wRaw : 0;
-          const h = typeof hRaw === 'number' && Number.isFinite(hRaw) ? hRaw : 0;
+        const addFmt = (f: Record<string, unknown>) => {
+          const ql = typeof f.qualityLabel === 'string' ? f.qualityLabel : '';
+          const qlMatch = ql.match(/\b(4320|2160|1440|1080|720|480|360|240|144)p/i);
+          if (qlMatch) {
+            found.add(`${qlMatch[1]}p`);
+            return;
+          }
+          const w = typeof f.width === 'number' && Number.isFinite(f.width) ? f.width : 0;
+          const h = typeof f.height === 'number' && Number.isFinite(f.height) ? f.height : 0;
           const res = w > 0 && h > 0 ? Math.min(w, h) : h || w || 0;
           if (res <= 0) return;
-          for (const tier of tiers) {
-            if (Math.abs(res - tier) <= tier * 0.12) {
-              found.add(`${tier}p`);
-              break;
-            }
-          }
+          found.add(heightToQualityStr(res));
         };
 
         const sd = playerData?.streamingData as
           | { formats?: Array<Record<string, unknown>>; adaptiveFormats?: Array<Record<string, unknown>> }
           | undefined;
-        const playerFmts = [
-          ...(Array.isArray(sd?.formats) ? sd.formats : []),
-          ...(Array.isArray(sd?.adaptiveFormats) ? sd.adaptiveFormats : []),
-        ];
-        for (const f of playerFmts) {
-          const mime = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
-          if (mime && !mime.startsWith('video/')) continue;
-          addRes(f.width, f.height);
-        }
-
-        if (found.size === 0) {
-          const cachedRaw = youtubeRawInfoCache.get(`${videoId}::${getYouTubeConfigFingerprint()}`);
-          const rawFmts =
-            cachedRaw && cachedRaw.expiresAt > Date.now() && Array.isArray(cachedRaw.info.formats)
-              ? (cachedRaw.info.formats as Array<Record<string, unknown>>)
-              : [];
-          for (const f of rawFmts) {
-            const vc = typeof f.vcodec === 'string' ? f.vcodec.toLowerCase() : '';
-            if (!vc || vc === 'none') continue;
-            addRes(f.width, f.height);
+        // Only trust streamingData when adaptiveFormats are present; unauthenticated WEB player often omits HD adaptive streams
+        const adaptive = Array.isArray(sd?.adaptiveFormats) ? sd.adaptiveFormats : [];
+        if (adaptive.length > 0) {
+          const playerFmts = [
+            ...(Array.isArray(sd?.formats) ? sd.formats : []),
+            ...adaptive,
+          ];
+          for (const f of playerFmts) {
+            const mime = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
+            if (mime && !mime.startsWith('video/')) continue;
+            addFmt(f);
           }
         }
         return tiers.map((t) => `${t}p`).filter((q) => found.has(q));
@@ -19581,30 +21412,151 @@ async function startServer() {
             () => null
           );
           if (searchData) {
+            const searchRoot =
+              (
+                searchData.contents as {
+                  twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+                } | undefined
+              )?.twoColumnSearchResultsRenderer?.primaryContents || searchData;
             items = extractYouTubeItemsFromInnerTube(searchData, 16).filter((v) => v.id !== videoId);
+            continuationToken = extractContinuationTokenFromInnerTube(searchRoot);
+            continuationEndpoint = 'search';
           }
         }
       }
+
+      const nextCursor =
+        continuationToken && items.length > 0
+          ? saveYouTubePageCursor({
+              kind: 'related',
+              hl,
+              sources: [{ endpoint: continuationEndpoint, token: continuationToken }],
+              seenIds: new Set([videoId, ...items.map((it) => it.id)]),
+              videoId,
+            })
+          : null;
+
       if (items.length > 0 || details) {
         setBoundedCache(
           youtubeRelatedCache,
           cacheKey,
-          { items, details, expiresAt: Date.now() + 5 * 60 * 1000 },
+          { items, details, nextCursor, expiresAt: Date.now() + 5 * 60 * 1000 },
           60
         );
       }
-      res.json({ items, details });
+      res.json({ items, details, nextCursor, hasMore: Boolean(nextCursor) });
     } catch (err) {
       appendAppLog('warn', 'youtube', `YouTube related videos failed: ${err instanceof Error ? err.message : String(err)}`);
       res.status(502).json({
         error: 'Could not load related videos right now.',
         items: [],
         details: null,
+        nextCursor: null,
+        hasMore: false,
       });
     }
   });
 
+  app.get('/api/youtube/qualities', requireAuth, async (req: Request, res: Response) => {
+    const videoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{6,15}$/.test(videoId)) {
+      res.status(400).json({ error: 'Invalid YouTube videoId.', availableQualities: [] });
+      return;
+    }
+
+    const fp = getYouTubeConfigFingerprint();
+    const rawKey = `${videoId}::${fp}`;
+    const cachedRaw = youtubeRawInfoCache.get(rawKey);
+    if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
+      res.json({ availableQualities: extractRealYouTubeQualitiesFromRawInfo(cachedRaw.info) });
+      return;
+    }
+
+    const cooldownMs = getYouTubeCooldownRemainingMs(fp);
+    if (cooldownMs > 0) {
+      res.json({ availableQualities: [] });
+      return;
+    }
+
+    let inflight = youtubeQualitiesInflight.get(rawKey);
+    if (!inflight) {
+      inflight = (async () => {
+        const inspectRunning = youtubeInspectInflight.get(rawKey);
+        if (inspectRunning) {
+          await inspectRunning.catch(() => null);
+          const postInspectRaw = youtubeRawInfoCache.get(rawKey);
+          if (postInspectRaw && postInspectRaw.expiresAt > Date.now()) {
+            return extractRealYouTubeQualitiesFromRawInfo(postInspectRaw.info);
+          }
+        }
+
+        const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+        const runner = await getYtDlpRunner();
+        if (runner) {
+          try {
+            const info = await runPacedYouTubeTask(async () => {
+              const { extraArgs, env } = await getYtDlpAuthAndProxy();
+              const args = insertBeforeDoubleDash(
+                buildYtDlpArgs(['--dump-single-json', '--no-playlist', '--no-warnings', '--', watchUrl], {
+                  isYouTube: true,
+                }),
+                extraArgs
+              );
+              const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
+                timeout: 35000,
+                maxBuffer: 8 * 1024 * 1024,
+                env,
+              });
+              return JSON.parse(stdout) as Record<string, unknown>;
+            });
+            setBoundedCache(
+              youtubeRawInfoCache,
+              rawKey,
+              { info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+              80
+            );
+            return extractRealYouTubeQualitiesFromRawInfo(info);
+          } catch (err) {
+            if (isYouTubeBotOrRateLimitError(err)) {
+              recordYouTubeRateLimit(fp);
+              return [];
+            }
+            if (adminConfig.xray.enabled && xrayState.running) {
+              return [];
+            }
+          }
+        }
+
+        try {
+          const info = await ytdl.getInfo(watchUrl);
+          const found = new Set<string>();
+          for (const f of info.formats) {
+            if (!f.hasVideo) continue;
+            const h = getVideoFormatResolution(f);
+            if (h > 0) found.add(heightToQualityStr(h));
+          }
+          return Array.from(found).sort((a, b) => qualityTierToRank(b) - qualityTierToRank(a));
+        } catch {
+          return [];
+        }
+      })();
+      youtubeQualitiesInflight.set(rawKey, inflight);
+    }
+
+    try {
+      const availableQualities = await inflight;
+      res.json({ availableQualities });
+    } catch {
+      res.json({ availableQualities: [] });
+    } finally {
+      if (youtubeQualitiesInflight.get(rawKey) === inflight) {
+        youtubeQualitiesInflight.delete(rawKey);
+      }
+    }
+  });
+
   app.get('/api/youtube/channel', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
     const rawChannelId = typeof req.query.channelId === 'string' ? req.query.channelId.trim() : '';
     const rawVideoId = typeof req.query.videoId === 'string' ? req.query.videoId.trim() : '';
     const rawNameQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -19613,6 +21565,50 @@ async function startServer() {
       tabRaw === 'shorts' || tabRaw === 'live' ? tabRaw : 'videos';
     const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
     const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
+
+    if (cursorRaw) {
+      const { validFormat, state } = getValidYouTubePageCursor(cursorRaw, 'channel');
+      if (!validFormat) {
+        res.status(400).json({ error: 'Invalid pagination cursor.', channel: null, videos: [], tab, nextCursor: null, hasMore: false });
+        return;
+      }
+      if (!state) {
+        res.json({ channel: null, videos: [], tab, nextCursor: null, hasMore: false });
+        return;
+      }
+
+      try {
+        const src = state.sources[0];
+        let token = src?.token || null;
+        let videos: YouTubeDiscoverItem[] = [];
+        for (let hop = 0; hop < 2 && token && videos.length === 0; hop++) {
+          const data = await callInnerTubeJson('browse', { continuation: token }, state.hl);
+          const extracted = extractYouTubeItemsFromInnerTube(data, 36, src?.channelFallback);
+          videos = extracted.filter((v) => !state.seenIds.has(v.id));
+          token = extractContinuationTokenFromInnerTube(data);
+        }
+
+        const nextSeen = new Set(state.seenIds);
+        for (const v of videos) {
+          nextSeen.add(v.id);
+        }
+
+        const nextCursor = saveYouTubePageCursor({
+          kind: 'channel',
+          hl: state.hl,
+          sources: token
+            ? [{ endpoint: 'browse', token, channelFallback: src?.channelFallback }]
+            : [],
+          seenIds: nextSeen,
+        });
+
+        res.json({ channel: null, videos, tab, nextCursor, hasMore: Boolean(nextCursor) });
+      } catch (err) {
+        appendAppLog('warn', 'youtube', `YouTube channel load-more failed: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ channel: null, videos: [], tab, nextCursor: null, hasMore: false });
+      }
+      return;
+    }
 
     try {
       let resolvedChannelId = /^UC[a-zA-Z0-9_-]{10,40}$/.test(rawChannelId) ? rawChannelId : '';
@@ -19660,10 +21656,14 @@ async function startServer() {
       const cached = youtubeChannelCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         const isFollowed = isChannelFollowedByUser(req.authUser!.id, cached.channel.channelId);
+        const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'channel').state : null;
+        const nextCursor = cursorCheck ? cached.nextCursor : null;
         res.json({
           channel: { ...cached.channel, isFollowed },
           videos: cached.videos,
           tab,
+          nextCursor,
+          hasMore: Boolean(nextCursor),
         });
         return;
       }
@@ -19696,17 +21696,29 @@ async function startServer() {
         return (activeTab?.tabRenderer as { content?: unknown })?.content || browseData;
       })();
 
-      const videos = extractYouTubeItemsFromInnerTube(selectedTabRoot, 36, {
+      const channelFallback: YouTubeChannelFallback = {
         channelId: channelMeta.channelId,
         channelName: channelMeta.channelName,
         channelAvatar: channelMeta.channelAvatar,
         channelVerified: channelMeta.channelVerified,
-      });
+      };
+      const videos = extractYouTubeItemsFromInnerTube(selectedTabRoot, 36, channelFallback);
+      const continuationToken = extractContinuationTokenFromInnerTube(selectedTabRoot);
+
+      const nextCursor =
+        continuationToken && videos.length > 0
+          ? saveYouTubePageCursor({
+              kind: 'channel',
+              hl,
+              sources: [{ endpoint: 'browse', token: continuationToken, channelFallback }],
+              seenIds: new Set(videos.map((v) => v.id)),
+            })
+          : null;
 
       setBoundedCache(
         youtubeChannelCache,
         cacheKey,
-        { channel: channelMeta, videos, expiresAt: Date.now() + 5 * 60 * 1000 },
+        { channel: channelMeta, videos, nextCursor, expiresAt: Date.now() + 5 * 60 * 1000 },
         50
       );
 
@@ -19715,6 +21727,8 @@ async function startServer() {
         channel: { ...channelMeta, isFollowed },
         videos,
         tab,
+        nextCursor,
+        hasMore: Boolean(nextCursor),
       });
     } catch (err) {
       appendAppLog('warn', 'youtube', `YouTube channel fetch failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -19723,6 +21737,8 @@ async function startServer() {
         channel: null,
         videos: [],
         tab,
+        nextCursor: null,
+        hasMore: false,
       });
     }
   });

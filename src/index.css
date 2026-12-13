@@ -189,6 +189,30 @@
       0 0 26px rgba(183, 180, 237, 0.24);
   }
 
+  html[data-theme="olive"] {
+    --app-bg: #0c1209;
+    --app-bg-gradient: radial-gradient(circle at 18% 12%, rgba(163, 184, 108, 0.2), transparent 46%), radial-gradient(circle at 82% 22%, rgba(132, 169, 92, 0.16), transparent 44%), radial-gradient(circle at 50% 94%, rgba(212, 196, 133, 0.14), transparent 52%);
+    --app-header-bg: rgba(12, 18, 9, 0.54);
+    --app-header-border: rgba(163, 184, 108, 0.28);
+    --app-card-bg: rgba(24, 34, 18, 0.44);
+    --app-card-border: rgba(163, 184, 108, 0.26);
+    --app-card-ring: 0 0 0 1px rgba(212, 196, 133, 0.18), 0 12px 30px -12px rgba(163, 184, 108, 0.24), inset 0 1px 0 rgba(228, 236, 198, 0.14);
+    --app-glow-top: rgba(132, 169, 92, 0.32);
+    --app-glow-bottom: rgba(212, 196, 133, 0.22);
+    --app-dot-bg: rgba(182, 202, 126, 0.86);
+    --app-dot-glow: rgba(163, 184, 108, 0.75);
+    --app-box-shadow:
+      0 0 0 1.5px rgba(163, 184, 108, 0.56),
+      0 0 0 4px rgba(212, 196, 133, 0.15),
+      0 0 32px rgba(163, 184, 108, 0.22),
+      inset 0 0 18px rgba(163, 184, 108, 0.07);
+    --app-dock-shadow:
+      0 14px 36px -6px rgba(5, 9, 3, 0.92),
+      0 0 0 1.5px rgba(163, 184, 108, 0.58),
+      0 0 0 4px rgba(212, 196, 133, 0.17),
+      0 0 26px rgba(163, 184, 108, 0.24);
+  }
+
   html {
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;

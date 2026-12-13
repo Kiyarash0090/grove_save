@@ -139,7 +139,7 @@ interface YouTubeViewProps {
 
 const RECENT_SEARCHES_KEY = 'grove_yt_recent_searches';
 const STREAM_QUALITY_KEY = 'grove_yt_stream_quality';
-const ALLOWED_YT_QUALITIES = ['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'];
+const ALLOWED_YT_QUALITIES = ['4320p', '2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'];
 
 function loadSavedStreamQuality(fallbackDefault: string): string {
   try {
@@ -174,6 +174,19 @@ function saveRecentSearches(items: string[]): void {
   }
 }
 
+function mergeUniqueVideos(prev: YouTubeVideoItem[], incoming: YouTubeVideoItem[]): YouTubeVideoItem[] {
+  if (!Array.isArray(incoming) || incoming.length === 0) return prev;
+  const seen = new Set(prev.map((v) => v.id));
+  const next = [...prev];
+  for (const item of incoming) {
+    if (item && item.id && !seen.has(item.id)) {
+      seen.add(item.id);
+      next.push(item);
+    }
+  }
+  return next;
+}
+
 export const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
@@ -197,6 +210,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [feedItems, setFeedItems] = useState<YouTubeVideoItem[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedCursor, setFeedCursor] = useState<string | null>(null);
+  const [feedHasMore, setFeedHasMore] = useState(false);
+  const [feedLoadingMore, setFeedLoadingMore] = useState(false);
 
   const [searchInput, setSearchInput] = useState('');
   const [activeQuery, setActiveQuery] = useState<string | null>(null);
@@ -205,6 +221,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [searchChannels, setSearchChannels] = useState<YouTubeChannelSummary[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchCursor, setSearchCursor] = useState<string | null>(null);
+  const [searchHasMore, setSearchHasMore] = useState(false);
+  const [searchLoadingMore, setSearchLoadingMore] = useState(false);
 
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
@@ -215,14 +234,23 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [watchDetails, setWatchDetails] = useState<YouTubeWatchDetails | null>(null);
   const [relatedVideos, setRelatedVideos] = useState<YouTubeVideoItem[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
+  const [relatedCursor, setRelatedCursor] = useState<string | null>(null);
+  const [relatedHasMore, setRelatedHasMore] = useState(false);
+  const [relatedLoadingMore, setRelatedLoadingMore] = useState(false);
   const [useYoutubeEmbed, setUseYoutubeEmbed] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamRetryNonce, setStreamRetryNonce] = useState(0);
   const [selectedStreamQuality, setSelectedStreamQuality] = useState<string>(() =>
     loadSavedStreamQuality(defaultQuality)
   );
+  const [streamSrcQuality, setStreamSrcQuality] = useState<string>(() =>
+    loadSavedStreamQuality(defaultQuality)
+  );
+  const [resolvedQualities, setResolvedQualities] = useState<string[] | null>(null);
+  const [qualitiesLoading, setQualitiesLoading] = useState(false);
   const [qualitySwitchStartSec, setQualitySwitchStartSec] = useState<number>(0);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Channel detail view state
@@ -232,6 +260,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [channelVideos, setChannelVideos] = useState<YouTubeVideoItem[]>([]);
   const [channelLoading, setChannelLoading] = useState(false);
   const [channelError, setChannelError] = useState<string | null>(null);
+  const [channelCursor, setChannelCursor] = useState<string | null>(null);
+  const [channelHasMore, setChannelHasMore] = useState(false);
+  const [channelLoadingMore, setChannelLoadingMore] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
 
   // Followed channels state (persisted in SQLite per user)
@@ -248,6 +279,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const currentWatchPosRef = useRef<number>(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
+
+  const feedReqSeqRef = useRef(0);
+  const searchReqSeqRef = useRef(0);
+  const channelReqSeqRef = useRef(0);
+  const relatedReqSeqRef = useRef(0);
+
+  const feedLoadingMoreRef = useRef(false);
+  const searchLoadingMoreRef = useRef(false);
+  const channelLoadingMoreRef = useRef(false);
+  const relatedLoadingMoreRef = useRef(false);
+
+  const feedOrSearchSentinelRef = useRef<HTMLDivElement | null>(null);
+  const channelSentinelRef = useRef<HTMLDivElement | null>(null);
+  const relatedSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const followedChannelIds = useMemo(
     () => new Set(followedChannels.map((c) => c.channelId)),
@@ -321,8 +366,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     async (cat: CategoryId, refresh = false) => {
       if (!isAuthenticated || cat === 'followed') {
         setFeedLoading(false);
+        setFeedCursor(null);
+        setFeedHasMore(false);
         return;
       }
+      const seq = ++feedReqSeqRef.current;
+      feedLoadingMoreRef.current = false;
+      setFeedLoadingMore(false);
+      setFeedCursor(null);
+      setFeedHasMore(false);
       setFeedLoading(true);
       setFeedError(null);
       try {
@@ -335,30 +387,110 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             headers: buildAuthHeaders(),
           }
         );
-        const data = (await res.json()) as { items?: YouTubeVideoItem[]; error?: string };
+        const data = (await res.json()) as {
+          items?: YouTubeVideoItem[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+          error?: string;
+        };
+        if (seq !== feedReqSeqRef.current) return;
         if (!res.ok) {
           throw new Error(data.error || t.youtubeLoadError);
         }
         setFeedItems(Array.isArray(data.items) ? data.items : []);
+        const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+        setFeedCursor(nextCur);
+        setFeedHasMore(Boolean(data.hasMore && nextCur));
       } catch {
+        if (seq !== feedReqSeqRef.current) return;
         setFeedError(t.youtubeLoadError);
       } finally {
-        setFeedLoading(false);
+        if (seq === feedReqSeqRef.current) {
+          setFeedLoading(false);
+        }
       }
     },
     [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
   );
 
+  const loadMoreFeed = useCallback(async () => {
+    if (!isAuthenticated || category === 'followed' || !feedCursor || !feedHasMore || feedLoadingMoreRef.current) {
+      return;
+    }
+    const seq = feedReqSeqRef.current;
+    feedLoadingMoreRef.current = true;
+    setFeedLoadingMore(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/youtube/feed?category=${encodeURIComponent(category)}&hl=${encodeURIComponent(
+          language
+        )}&cursor=${encodeURIComponent(feedCursor)}`,
+        {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        }
+      );
+      if (!res.ok) {
+        if (seq === feedReqSeqRef.current) {
+          setFeedHasMore(false);
+          setFeedCursor(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        items?: YouTubeVideoItem[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (seq !== feedReqSeqRef.current) return;
+      const incoming = Array.isArray(data.items) ? data.items : [];
+      if (incoming.length > 0) {
+        setFeedItems((prev) => mergeUniqueVideos(prev, incoming));
+      }
+      const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+      setFeedCursor(nextCur);
+      setFeedHasMore(Boolean(data.hasMore && nextCur));
+    } catch {
+      // Allow retry via fallback button if transient network hiccup occurred
+    } finally {
+      feedLoadingMoreRef.current = false;
+      if (seq === feedReqSeqRef.current) {
+        setFeedLoadingMore(false);
+      }
+    }
+  }, [apiBase, buildAuthHeaders, category, feedCursor, feedHasMore, isAuthenticated, language]);
+
   useEffect(() => {
     if (!isAuthenticated) {
+      feedReqSeqRef.current += 1;
+      searchReqSeqRef.current += 1;
+      channelReqSeqRef.current += 1;
+      relatedReqSeqRef.current += 1;
+      feedLoadingMoreRef.current = false;
+      searchLoadingMoreRef.current = false;
+      channelLoadingMoreRef.current = false;
+      relatedLoadingMoreRef.current = false;
       setFeedItems([]);
+      setFeedCursor(null);
+      setFeedHasMore(false);
+      setFeedLoadingMore(false);
       setSearchItems([]);
       setSearchChannels([]);
+      setSearchCursor(null);
+      setSearchHasMore(false);
+      setSearchLoadingMore(false);
       setActiveQuery(null);
       setWatchingVideo(null);
+      setRelatedVideos([]);
+      setRelatedCursor(null);
+      setRelatedHasMore(false);
+      setRelatedLoadingMore(false);
       setActiveChannelSeed(null);
       setChannelInfo(null);
       setChannelVideos([]);
+      setChannelCursor(null);
+      setChannelHasMore(false);
+      setChannelLoadingMore(false);
       setFollowedChannels([]);
       setFeedError(null);
       setSearchError(null);
@@ -374,6 +506,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     if (category === 'followed') {
       setFeedLoading(false);
       setFeedError(null);
+      setFeedCursor(null);
+      setFeedHasMore(false);
       void fetchFollowedChannels();
       return;
     }
@@ -383,6 +517,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const fetchChannelPage = useCallback(
     async (seed: ChannelSeed, tab: ChannelTabId) => {
       if (!isAuthenticated) return;
+      const seq = ++channelReqSeqRef.current;
+      channelLoadingMoreRef.current = false;
+      setChannelLoadingMore(false);
+      setChannelCursor(null);
+      setChannelHasMore(false);
       setChannelLoading(true);
       setChannelError(null);
       setFailedBanner(false);
@@ -401,21 +540,77 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         const data = (await res.json()) as {
           channel?: YouTubeChannelInfo | null;
           videos?: YouTubeVideoItem[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
           error?: string;
         };
+        if (seq !== channelReqSeqRef.current) return;
         if (!res.ok || !data.channel) {
           throw new Error(data.error || t.youtubeChannelLoadError);
         }
         setChannelInfo(data.channel);
         setChannelVideos(Array.isArray(data.videos) ? data.videos : []);
+        const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+        setChannelCursor(nextCur);
+        setChannelHasMore(Boolean(data.hasMore && nextCur));
       } catch {
+        if (seq !== channelReqSeqRef.current) return;
         setChannelError(t.youtubeChannelLoadError);
       } finally {
-        setChannelLoading(false);
+        if (seq === channelReqSeqRef.current) {
+          setChannelLoading(false);
+        }
       }
     },
     [apiBase, buildAuthHeaders, isAuthenticated, language, t.youtubeChannelLoadError]
   );
+
+  const loadMoreChannel = useCallback(async () => {
+    if (!isAuthenticated || !channelCursor || !channelHasMore || channelLoadingMoreRef.current) {
+      return;
+    }
+    const seq = channelReqSeqRef.current;
+    channelLoadingMoreRef.current = true;
+    setChannelLoadingMore(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/youtube/channel?tab=${encodeURIComponent(channelTab)}&hl=${encodeURIComponent(
+          language
+        )}&cursor=${encodeURIComponent(channelCursor)}`,
+        {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        }
+      );
+      if (!res.ok) {
+        if (seq === channelReqSeqRef.current) {
+          setChannelHasMore(false);
+          setChannelCursor(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        videos?: YouTubeVideoItem[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (seq !== channelReqSeqRef.current) return;
+      const incoming = Array.isArray(data.videos) ? data.videos : [];
+      if (incoming.length > 0) {
+        setChannelVideos((prev) => mergeUniqueVideos(prev, incoming));
+      }
+      const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+      setChannelCursor(nextCur);
+      setChannelHasMore(Boolean(data.hasMore && nextCur));
+    } catch {
+      // Allow manual retry
+    } finally {
+      channelLoadingMoreRef.current = false;
+      if (seq === channelReqSeqRef.current) {
+        setChannelLoadingMore(false);
+      }
+    }
+  }, [apiBase, buildAuthHeaders, channelCursor, channelHasMore, channelTab, isAuthenticated, language]);
 
   const openChannelView = useCallback(
     (seed: ChannelSeed) => {
@@ -434,13 +629,21 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       setActiveChannelSeed(nextSeed);
       setChannelInfo(null);
       setChannelVideos([]);
+      setChannelCursor(null);
+      setChannelHasMore(false);
+      setChannelLoadingMore(false);
       setChannelTab('videos');
       setDescExpanded(false);
       if (!wasInChannel) {
         onPushBackOverlay?.(() => {
+          channelReqSeqRef.current += 1;
+          channelLoadingMoreRef.current = false;
           setActiveChannelSeed(null);
           setChannelInfo(null);
           setChannelVideos([]);
+          setChannelCursor(null);
+          setChannelHasMore(false);
+          setChannelLoadingMore(false);
           setChannelError(null);
         });
       }
@@ -451,9 +654,14 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   );
 
   const closeChannelView = useCallback(() => {
+    channelReqSeqRef.current += 1;
+    channelLoadingMoreRef.current = false;
     setActiveChannelSeed(null);
     setChannelInfo(null);
     setChannelVideos([]);
+    setChannelCursor(null);
+    setChannelHasMore(false);
+    setChannelLoadingMore(false);
     setChannelError(null);
     onPopBackOverlay?.();
   }, [onPopBackOverlay]);
@@ -532,10 +740,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       if (!isAuthenticated) return;
       const q = rawQuery.trim();
       if (!q) {
+        searchReqSeqRef.current += 1;
+        searchLoadingMoreRef.current = false;
         setActiveQuery(null);
         setSearchChannels([]);
+        setSearchCursor(null);
+        setSearchHasMore(false);
+        setSearchLoadingMore(false);
         return;
       }
+      const seq = ++searchReqSeqRef.current;
+      searchLoadingMoreRef.current = false;
+      setSearchLoadingMore(false);
+      setSearchCursor(null);
+      setSearchHasMore(false);
       setSearchInput(q);
       setActiveQuery(q);
       setSearchFilter(filter);
@@ -565,21 +783,77 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         const data = (await res.json()) as {
           items?: YouTubeVideoItem[];
           channels?: YouTubeChannelSummary[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
           error?: string;
         };
+        if (seq !== searchReqSeqRef.current) return;
         if (!res.ok) {
           throw new Error(data.error || t.youtubeLoadError);
         }
         setSearchItems(Array.isArray(data.items) ? data.items : []);
         setSearchChannels(Array.isArray(data.channels) ? data.channels : []);
+        const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+        setSearchCursor(nextCur);
+        setSearchHasMore(Boolean(data.hasMore && nextCur));
       } catch {
+        if (seq !== searchReqSeqRef.current) return;
         setSearchError(t.youtubeLoadError);
       } finally {
-        setSearchLoading(false);
+        if (seq === searchReqSeqRef.current) {
+          setSearchLoading(false);
+        }
       }
     },
     [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
   );
+
+  const loadMoreSearch = useCallback(async () => {
+    if (!isAuthenticated || !activeQuery || !searchCursor || !searchHasMore || searchLoadingMoreRef.current) {
+      return;
+    }
+    const seq = searchReqSeqRef.current;
+    searchLoadingMoreRef.current = true;
+    setSearchLoadingMore(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/youtube/search?q=${encodeURIComponent(activeQuery)}&filter=${encodeURIComponent(
+          searchFilter
+        )}&hl=${encodeURIComponent(language)}&cursor=${encodeURIComponent(searchCursor)}`,
+        {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        }
+      );
+      if (!res.ok) {
+        if (seq === searchReqSeqRef.current) {
+          setSearchHasMore(false);
+          setSearchCursor(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        items?: YouTubeVideoItem[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (seq !== searchReqSeqRef.current) return;
+      const incoming = Array.isArray(data.items) ? data.items : [];
+      if (incoming.length > 0) {
+        setSearchItems((prev) => mergeUniqueVideos(prev, incoming));
+      }
+      const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+      setSearchCursor(nextCur);
+      setSearchHasMore(Boolean(data.hasMore && nextCur));
+    } catch {
+      // Allow retry
+    } finally {
+      searchLoadingMoreRef.current = false;
+      if (seq === searchReqSeqRef.current) {
+        setSearchLoadingMore(false);
+      }
+    }
+  }, [activeQuery, apiBase, buildAuthHeaders, isAuthenticated, language, searchCursor, searchFilter, searchHasMore]);
 
   // Live autocomplete suggestions
   useEffect(() => {
@@ -631,22 +905,41 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  // Load related videos + rich watch details when watching a video
+  // Load related videos + rich watch details + real available qualities when watching a video
   useEffect(() => {
     if (!isAuthenticated || !watchingVideo) {
+      relatedReqSeqRef.current += 1;
+      relatedLoadingMoreRef.current = false;
       setWatchDetails(null);
+      setResolvedQualities(null);
+      setQualitiesLoading(false);
       setRelatedVideos([]);
+      setRelatedCursor(null);
+      setRelatedHasMore(false);
+      setRelatedLoadingMore(false);
+      setIsPlayerFullscreen(false);
       return;
     }
     let cancelled = false;
+    const seq = ++relatedReqSeqRef.current;
+    relatedLoadingMoreRef.current = false;
+    setRelatedLoadingMore(false);
+    setRelatedCursor(null);
+    setRelatedHasMore(false);
     setRelatedLoading(true);
     setWatchDetails(null);
+    setResolvedQualities(null);
+    setQualitiesLoading(true);
+    setStreamSrcQuality(loadSavedStreamQuality(defaultQuality));
     setStreamError(null);
     setUseYoutubeEmbed(false);
     setStreamRetryNonce(0);
     setQualitySwitchStartSec(0);
     setQualityMenuOpen(false);
+    setIsPlayerFullscreen(false);
     currentWatchPosRef.current = 0;
+
+    let hasQualitiesFromRelated = false;
 
     fetch(
       `${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(language)}`,
@@ -656,20 +949,113 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       }
     )
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { items?: YouTubeVideoItem[]; details?: YouTubeWatchDetails | null } | null) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.items)) setRelatedVideos(data.items);
-        if (data.details) setWatchDetails(data.details);
+      .then(
+        (
+          data: {
+            items?: YouTubeVideoItem[];
+            details?: YouTubeWatchDetails | null;
+            nextCursor?: string | null;
+            hasMore?: boolean;
+          } | null
+        ) => {
+          if (cancelled || seq !== relatedReqSeqRef.current || !data) return;
+          if (Array.isArray(data.items)) setRelatedVideos(data.items);
+          if (data.details) {
+            setWatchDetails(data.details);
+            const fromRelated = Array.isArray(data.details.availableQualities)
+              ? data.details.availableQualities.filter((q) => ALLOWED_YT_QUALITIES.includes(q))
+              : [];
+            if (fromRelated.length > 0) {
+              hasQualitiesFromRelated = true;
+              setResolvedQualities(fromRelated);
+              setQualitiesLoading(false);
+            }
+          }
+          const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+          setRelatedCursor(nextCur);
+          setRelatedHasMore(Boolean(data.hasMore && nextCur));
+        }
+      )
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled && seq === relatedReqSeqRef.current) setRelatedLoading(false);
+      });
+
+    fetch(
+      `${apiBase}/api/youtube/qualities?videoId=${encodeURIComponent(watchingVideo.id)}`,
+      {
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { availableQualities?: string[] } | null) => {
+        if (cancelled || seq !== relatedReqSeqRef.current) return;
+        const real = Array.isArray(data?.availableQualities)
+          ? data.availableQualities.filter((q) => ALLOWED_YT_QUALITIES.includes(q))
+          : [];
+        if (real.length > 0) {
+          setResolvedQualities(real);
+        } else if (!hasQualitiesFromRelated) {
+          setResolvedQualities([]);
+        }
       })
       .catch(() => {})
       .finally(() => {
-        if (!cancelled) setRelatedLoading(false);
+        if (!cancelled && seq === relatedReqSeqRef.current) setQualitiesLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [watchingVideo?.id, apiBase, language, isAuthenticated, buildAuthHeaders]);
+  }, [watchingVideo?.id, apiBase, language, isAuthenticated, buildAuthHeaders, defaultQuality]);
+
+  const loadMoreRelated = useCallback(async () => {
+    if (!isAuthenticated || !watchingVideo || !relatedCursor || !relatedHasMore || relatedLoadingMoreRef.current) {
+      return;
+    }
+    const seq = relatedReqSeqRef.current;
+    relatedLoadingMoreRef.current = true;
+    setRelatedLoadingMore(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/youtube/related?videoId=${encodeURIComponent(watchingVideo.id)}&hl=${encodeURIComponent(
+          language
+        )}&cursor=${encodeURIComponent(relatedCursor)}`,
+        {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        }
+      );
+      if (!res.ok) {
+        if (seq === relatedReqSeqRef.current) {
+          setRelatedHasMore(false);
+          setRelatedCursor(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        items?: YouTubeVideoItem[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (seq !== relatedReqSeqRef.current) return;
+      const incoming = Array.isArray(data.items) ? data.items : [];
+      if (incoming.length > 0) {
+        setRelatedVideos((prev) => mergeUniqueVideos(prev, incoming));
+      }
+      const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+      setRelatedCursor(nextCur);
+      setRelatedHasMore(Boolean(data.hasMore && nextCur));
+    } catch {
+      // Allow retry
+    } finally {
+      relatedLoadingMoreRef.current = false;
+      if (seq === relatedReqSeqRef.current) {
+        setRelatedLoadingMore(false);
+      }
+    }
+  }, [apiBase, buildAuthHeaders, isAuthenticated, language, relatedCursor, relatedHasMore, watchingVideo]);
 
   const openWatchVideo = (video: YouTubeVideoItem) => {
     const wasWatching = Boolean(watchingVideo);
@@ -686,8 +1072,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   };
 
   const handleBackToHome = () => {
+    searchReqSeqRef.current += 1;
+    searchLoadingMoreRef.current = false;
     setActiveQuery(null);
     setSearchChannels([]);
+    setSearchCursor(null);
+    setSearchHasMore(false);
+    setSearchLoadingMore(false);
     setSearchInput('');
     setSearchError(null);
     setDropdownOpen(false);
@@ -736,16 +1127,138 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const displayedItems = activeQuery ? searchItems : feedItems;
   const isLoading = activeQuery ? searchLoading : feedLoading;
   const currentError = activeQuery ? searchError : feedError;
+  const currentHasMore = activeQuery ? searchHasMore : feedHasMore;
+  const currentLoadingMore = activeQuery ? searchLoadingMore : feedLoadingMore;
+
+  // Automatic infinite scroll observer for Feed & Search grid
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      watchingVideo ||
+      activeChannelSeed ||
+      (!activeQuery && category === 'followed') ||
+      isLoading ||
+      currentLoadingMore ||
+      displayedItems.length === 0 ||
+      !currentHasMore
+    ) {
+      return;
+    }
+    const el = feedOrSearchSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          if (activeQuery) {
+            void loadMoreSearch();
+          } else {
+            void loadMoreFeed();
+          }
+        }
+      },
+      { rootMargin: '450px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [
+    isAuthenticated,
+    watchingVideo,
+    activeChannelSeed,
+    activeQuery,
+    category,
+    isLoading,
+    currentLoadingMore,
+    displayedItems.length,
+    currentHasMore,
+    loadMoreFeed,
+    loadMoreSearch,
+  ]);
+
+  // Automatic infinite scroll observer for Channel videos grid
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      watchingVideo ||
+      !activeChannelSeed ||
+      channelLoading ||
+      channelLoadingMore ||
+      channelVideos.length === 0 ||
+      !channelHasMore
+    ) {
+      return;
+    }
+    const el = channelSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMoreChannel();
+        }
+      },
+      { rootMargin: '450px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [
+    isAuthenticated,
+    watchingVideo,
+    activeChannelSeed,
+    channelLoading,
+    channelLoadingMore,
+    channelVideos.length,
+    channelHasMore,
+    loadMoreChannel,
+  ]);
+
+  // Automatic infinite scroll observer for Watch Next / Related videos list
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !watchingVideo ||
+      relatedLoading ||
+      relatedLoadingMore ||
+      relatedVideos.length === 0 ||
+      !relatedHasMore
+    ) {
+      return;
+    }
+    const el = relatedSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMoreRelated();
+        }
+      },
+      { rootMargin: '450px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [
+    isAuthenticated,
+    watchingVideo,
+    relatedLoading,
+    relatedLoadingMore,
+    relatedVideos.length,
+    relatedHasMore,
+    loadMoreRelated,
+  ]);
 
   const availableQualityOptions = useMemo(() => {
+    if (resolvedQualities && resolvedQualities.length > 0) {
+      return resolvedQualities.filter((q) => ALLOWED_YT_QUALITIES.includes(q));
+    }
     const fromDetails = watchDetails?.availableQualities?.filter((q) => ALLOWED_YT_QUALITIES.includes(q));
     if (fromDetails && fromDetails.length > 0) {
       return fromDetails;
     }
-    return ALLOWED_YT_QUALITIES;
-  }, [watchDetails?.availableQualities]);
+    return [];
+  }, [resolvedQualities, watchDetails?.availableQualities]);
 
   const effectiveStreamQuality = useMemo(() => {
+    if (availableQualityOptions.length === 0) {
+      return selectedStreamQuality;
+    }
     if (availableQualityOptions.includes(selectedStreamQuality)) {
       return selectedStreamQuality;
     }
@@ -769,6 +1282,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       setStreamError(null);
       setQualitySwitchStartSec(Math.max(0, Math.floor(currentWatchPosRef.current)));
       setSelectedStreamQuality(nextQuality);
+      setStreamSrcQuality(nextQuality);
       try {
         localStorage.setItem(STREAM_QUALITY_KEY, nextQuality);
       } catch {}
@@ -917,6 +1431,65 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           </div>
         </article>
       ))}
+    </div>
+  );
+
+  const renderLoadMoreFooter = (
+    loadingMore: boolean,
+    hasMore: boolean,
+    onLoadMore: () => void,
+    sentinelRef: React.RefObject<HTMLDivElement | null>,
+    compact = false
+  ) => (
+    <div className="pt-2">
+      <div ref={sentinelRef} className="h-1 w-full" aria-hidden="true" />
+      {loadingMore && (
+        <div className="space-y-4 pt-2">
+          {compact ? (
+            <div className="space-y-3">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div key={idx} className="flex gap-3 animate-pulse">
+                  <div className="w-40 aspect-video rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+                  <div className="flex-1 space-y-2 py-1">
+                    <div className="h-3.5 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
+                    <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div key={idx} className="space-y-3 animate-pulse">
+                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
+                    <div className="flex-1 space-y-2 py-0.5">
+                      <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                      <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800/80" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-2 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+            <span>{t.youtubeLoadingMore}</span>
+          </div>
+        </div>
+      )}
+      {!loadingMore && hasMore && (
+        <div className="flex justify-center pt-4">
+          <button
+            type="button"
+            onClick={onLoadMore}
+            className="min-h-[40px] px-5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-2 active:scale-95 transition cursor-pointer"
+          >
+            <span>{t.youtubeLoadMoreBtn}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 
@@ -1182,7 +1755,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Main Player + Info */}
             <div className="lg:col-span-8 space-y-4">
-              <div className="relative z-10 rounded-2xl overflow-hidden bg-black border border-black/15 dark:border-white/15 shadow-lg">
+              <div
+                className={
+                  isPlayerFullscreen
+                    ? 'relative z-[9999] bg-black'
+                    : 'relative z-10 rounded-2xl overflow-hidden bg-black border border-black/15 dark:border-white/15 shadow-lg'
+                }
+              >
                 {useYoutubeEmbed ? (
                   <iframe
                     key={`yt-embed-${watchingVideo.id}`}
@@ -1201,7 +1780,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     key={`yt-stream-${watchingVideo.id}-${streamRetryNonce}`}
                     src={`${apiBase}/api/media/stream?url=${encodeURIComponent(
                       watchingVideo.url
-                    )}&quality=${encodeURIComponent(effectiveStreamQuality)}${
+                    )}&quality=${encodeURIComponent(streamSrcQuality)}${
                       streamRetryNonce > 0 ? `&_r=${streamRetryNonce}` : ''
                     }`}
                     poster={watchingVideo.thumbnail}
@@ -1216,6 +1795,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     initialStartSeconds={qualitySwitchStartSec}
                     isVertical={watchingVideo.isShort}
                     qualityOptions={availableQualityOptions}
+                    qualitiesLoading={qualitiesLoading}
                     selectedQuality={effectiveStreamQuality}
                     onQualityChange={handleSelectStreamQuality}
                     qualityLabel={t.youtubeQualityLabel}
@@ -1228,6 +1808,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     onTimePositionChange={(sec) => {
                       currentWatchPosRef.current = sec;
                     }}
+                    onFullscreenChange={setIsPlayerFullscreen}
                   />
                 )}
               </div>
@@ -1356,21 +1937,33 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       </button>
                     )}
 
-                    {!useYoutubeEmbed && (
+                    {!useYoutubeEmbed && (availableQualityOptions.length > 0 || qualitiesLoading) && (
                       <div ref={qualityMenuRef} className="relative shrink-0">
                         <button
                           type="button"
-                          onClick={() => setQualityMenuOpen((v) => !v)}
+                          disabled={availableQualityOptions.length === 0}
+                          onClick={() => {
+                            if (availableQualityOptions.length === 0) return;
+                            setQualityMenuOpen((v) => !v);
+                          }}
                           aria-expanded={qualityMenuOpen}
                           aria-label={t.youtubeQualityLabel}
-                          className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+                          className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-65 disabled:cursor-wait"
                         >
-                          <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-                          <span className="tabular-nums">{effectiveStreamQuality}</span>
-                          <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${qualityMenuOpen ? 'rotate-180' : ''}`} />
+                          {availableQualityOptions.length === 0 && qualitiesLoading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500 dark:text-zinc-400" />
+                          ) : (
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+                          )}
+                          <span className="tabular-nums">
+                            {availableQualityOptions.length > 0 ? effectiveStreamQuality : '...'}
+                          </span>
+                          {availableQualityOptions.length > 0 && (
+                            <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${qualityMenuOpen ? 'rotate-180' : ''}`} />
+                          )}
                         </button>
 
-                        {qualityMenuOpen && (
+                        {qualityMenuOpen && availableQualityOptions.length > 0 && (
                           <div className="absolute start-0 sm:start-auto sm:end-0 top-full mt-2 w-48 max-h-56 overflow-y-auto py-1.5 rounded-2xl border border-black/12 dark:border-white/15 bg-white dark:bg-zinc-900 shadow-2xl z-50">
                             <div className="px-3.5 py-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-b border-black/10 dark:border-white/10">
                               {t.youtubeQualityLabel}
@@ -1521,6 +2114,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       </div>
                     </div>
                   ))}
+                  {renderLoadMoreFooter(
+                    relatedLoadingMore,
+                    relatedHasMore,
+                    () => void loadMoreRelated(),
+                    relatedSentinelRef,
+                    true
+                  )}
                 </div>
               )}
             </div>
@@ -1762,7 +2362,17 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           )}
 
           {/* Channel Videos Grid */}
-          {!channelLoading && channelVideos.length > 0 && renderVideoGrid(channelVideos, true)}
+          {!channelLoading && channelVideos.length > 0 && (
+            <>
+              {renderVideoGrid(channelVideos, true)}
+              {renderLoadMoreFooter(
+                channelLoadingMore,
+                channelHasMore,
+                () => void loadMoreChannel(),
+                channelSentinelRef
+              )}
+            </>
+          )}
         </motion.div>
       ) : (
         <>
@@ -2146,7 +2756,17 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               )}
 
               {/* YouTube Video Grid */}
-              {!isLoading && displayedItems.length > 0 && renderVideoGrid(displayedItems)}
+              {!isLoading && displayedItems.length > 0 && (
+                <>
+                  {renderVideoGrid(displayedItems)}
+                  {renderLoadMoreFooter(
+                    currentLoadingMore,
+                    currentHasMore,
+                    () => void (activeQuery ? loadMoreSearch() : loadMoreFeed()),
+                    feedOrSearchSentinelRef
+                  )}
+                </>
+              )}
             </>
           )}
         </>

@@ -334,6 +334,22 @@ function getGalacticPalette(theme: string, isDark: boolean, providerGlow: Provid
         [183, 180, 237],
       ],
     };
+  } else if (theme === 'olive') {
+    base = {
+      isDark: true,
+      nebulaCore: [228, 236, 198],
+      nebulaMid: [163, 184, 108],
+      nebulaOuter: [110, 140, 72],
+      nebulaAlphaScale: 0.23,
+      dustAlpha: 0.34,
+      dustColor: [12, 18, 9],
+      starColors: [
+        [244, 248, 230],
+        [212, 196, 133],
+        [163, 184, 108],
+        [132, 169, 92],
+      ],
+    };
   } else {
     // Classic deep space dark theme
     base = {

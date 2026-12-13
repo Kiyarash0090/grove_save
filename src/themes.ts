@@ -6,7 +6,8 @@ export type AppTheme =
   | 'autumn'
   | 'winter'
   | 'shiraz'
-  | 'pastelDark';
+  | 'pastelDark'
+  | 'olive';
 
 export interface ThemeMeta {
   id: AppTheme;
@@ -81,6 +82,14 @@ export const THEME_LIST: ThemeMeta[] = [
     ringPrimary: '#b7b4ed',
     ringSecondary: '#9bdac8',
     swatchBg: '#151821',
+  },
+  {
+    id: 'olive',
+    isDark: true,
+    metaColor: '#0c1209',
+    ringPrimary: '#a3b86c',
+    ringSecondary: '#d4c485',
+    swatchBg: '#162011',
   },
 ];
 

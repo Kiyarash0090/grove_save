@@ -12,6 +12,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileDown,
   Film,
   Image as ImageIcon,
   Link2,
@@ -58,6 +59,8 @@ export interface MediaMetadata {
   isVertical?: boolean;
   mediaKind?: string;
   hasVideo?: boolean;
+  fileExt?: string;
+  mimeType?: string;
   itemCount?: number;
   qualities: string[];
   qualitySizes?: Record<string, number>;
@@ -117,6 +120,12 @@ interface DownloaderViewProps {
   onPopBackOverlay?: () => void;
   externalUrlRequest?: { url: string; nonce: number } | null;
   onExternalUrlConsumed?: () => void;
+  isActiveTab?: boolean;
+  onDownloadStateChange?: (state: {
+    active: boolean;
+    progress: number;
+    stage: 'idle' | 'downloading' | 'processing' | 'ready';
+  }) => void;
 }
 
 export function extractClientYouTubeId(raw: string): string | null {
@@ -294,17 +303,118 @@ function sanitizePreviewImageUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith('/api/media/thumbnail?')) return trimmed;
+  if (trimmed.startsWith('/api/media/thumbnail')) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
+      return `/api/media/thumbnail?url=${encodeURIComponent(trimmed)}`;
     }
   } catch {
     return null;
   }
   return null;
 }
+
+function resolveHistoryThumbSrc(item: SavedItem, apiBase: string): string | null {
+  const ytMatch = item.url.match(
+    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,15})/i
+  );
+  const rawThumb =
+    item.thumbnail || (ytMatch?.[1] ? `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg` : null);
+  let sanitized = sanitizePreviewImageUrl(rawThumb);
+  if (!sanitized && item.url) {
+    const params = new URLSearchParams();
+    params.set('sourceUrl', item.url);
+    if (item.fileId) params.set('fileId', item.fileId);
+    sanitized = `/api/media/thumbnail?${params.toString()}`;
+  } else if (
+    sanitized &&
+    sanitized.startsWith('/api/media/thumbnail?') &&
+    !sanitized.includes('sourceUrl=') &&
+    item.url
+  ) {
+    const extra = new URLSearchParams({ sourceUrl: item.url });
+    if (item.fileId) extra.set('fileId', item.fileId);
+    sanitized = `${sanitized}&${extra.toString()}`;
+  }
+  if (!sanitized) return null;
+  return sanitized.startsWith('/') ? `${apiBase}${sanitized}` : sanitized;
+}
+
+const NON_PLAYABLE_FILE_EXT_RE =
+  /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|cab|pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|csv|tsv|txt|md|log|json|xml|ya?ml|ini|conf|sql|db|sqlite|epub|mobi|azw3|apk|xapk|aab|ipa|exe|msi|msix|appx|bat|cmd|sh|ps1|dmg|pkg|iso|img|vhd|vhdx|deb|rpm|appimage|snap|flatpak|jar|war|class|pyc|dll|so|dylib|torrent|bin|dat|raw|hex|elf|rom|nes|gba|psp|nsp|xci|psd|ai|eps|indd|sketch|fig|blend|obj|stl|fbx|glb|gltf|dwg|dxf|woff2?|ttf|otf|eot|ics|vcf|eml|msg)(\?|$|#)/i;
+
+function isHistoryItemNonPlayable(item: SavedItem): boolean {
+  if (item.quality === 'audio') return false;
+  const mime = (item.mimeType || '').toLowerCase();
+  if (
+    (mime.startsWith('application/') &&
+      !mime.includes('mp4') &&
+      !mime.includes('ogg') &&
+      !mime.includes('mpegurl')) ||
+    mime.startsWith('text/')
+  ) {
+    return true;
+  }
+  const candidates = [item.fileName, item.url];
+  for (const c of candidates) {
+    if (!c) continue;
+    if (NON_PLAYABLE_FILE_EXT_RE.test(c.trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const HistoryThumbnail: React.FC<{
+  item: SavedItem;
+  apiBase: string;
+  className?: string;
+  iconClassName?: string;
+}> = ({
+  item,
+  apiBase,
+  className = 'w-14 h-10 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0 flex items-center justify-center',
+  iconClassName = 'w-4 h-4 text-zinc-500',
+}) => {
+  const src = resolveHistoryThumbSrc(item, apiBase);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const mime = (item.mimeType || '').toLowerCase();
+  const nameOrUrl = (item.fileName || item.url || '').toLowerCase();
+  const isAudio = item.quality === 'audio' || mime.startsWith('audio/');
+  const isImage =
+    mime.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|avif|svg|bmp|ico)(\?|$)/i.test(nameOrUrl);
+  const isGenericFile = isHistoryItemNonPlayable(item);
+
+  return (
+    <div className={className}>
+      {src && !failed ? (
+        <img
+          src={src}
+          alt={item.title}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          className="w-full h-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : isAudio ? (
+        <Music className={iconClassName} />
+      ) : isGenericFile ? (
+        <FileDown className={iconClassName} />
+      ) : isImage ? (
+        <ImageIcon className={iconClassName} />
+      ) : (
+        <Film className={iconClassName} />
+      )}
+    </div>
+  );
+};
 
 export const DownloaderView: React.FC<DownloaderViewProps> = ({
   t,
@@ -321,6 +431,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   onPopBackOverlay,
   externalUrlRequest = null,
   onExternalUrlConsumed,
+  isActiveTab = true,
+  onDownloadStateChange,
 }) => {
   const [urlInput, setUrlInput] = useState(externalUrlRequest?.url || '');
   const [selectedQuality, setSelectedQuality] = useState(defaultQuality);
@@ -354,6 +466,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playbackPositionRef = useRef<number>(0);
   const [resumeStartSeconds, setResumeStartSeconds] = useState<number>(0);
+  const [isMainPlayerFullscreen, setIsMainPlayerFullscreen] = useState(false);
+  const [isHistoryPlayerFullscreen, setIsHistoryPlayerFullscreen] = useState(false);
 
   const lastInspectedRef = useRef<string>('');
   const pollTimerRef = useRef<number | null>(null);
@@ -432,7 +546,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       setAdminLogs([]);
       return;
     }
-    if (adminLogsHidden) return;
+    if (adminLogsHidden || !isActiveTab) return;
     void fetchAdminLogs(false);
     if (adminLogsPaused) return;
     const intervalId = window.setInterval(() => {
@@ -441,7 +555,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isAdmin, authToken, apiBase, adminLogsPaused, adminLogsHidden]);
+  }, [isAdmin, isActiveTab, authToken, apiBase, adminLogsPaused, adminLogsHidden]);
 
   const filteredAdminLogs =
     adminLogLevel === 'all'
@@ -524,6 +638,20 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   }, [imagePageIdx, showPlayer, previewTab]);
 
   useEffect(() => {
+    if (!isActiveTab && videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+  }, [isActiveTab]);
+
+  useEffect(() => {
+    onDownloadStateChange?.({
+      active: jobStage === 'downloading' || jobStage === 'processing',
+      progress: jobProgress,
+      stage: jobStage,
+    });
+  }, [jobStage, jobProgress, onDownloadStateChange]);
+
+  useEffect(() => {
     return () => {
       if (pollTimerRef.current !== null) {
         window.clearInterval(pollTimerRef.current);
@@ -572,6 +700,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     setSavedConfirmed(false);
     setImgFailed(false);
     setShowPlayer(false);
+    setIsMainPlayerFullscreen(false);
     setImagePageIdx(0);
     setFailedGalleryIndices({});
     setPreviewTab('video');
@@ -606,9 +735,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         const defaultTrack = audioTracks.find((tr) => tr.isDefault) || audioTracks[0];
         setSelectedAudioFormatId(defaultTrack ? defaultTrack.formatId : '');
         setShowAutoSubs(manualSubtitles.length === 0 && autoSubtitles.length > 0);
-        const filteredQualities = Array.isArray(data.qualities)
-          ? (data.qualities as string[]).filter((q) => q !== 'audio')
-          : ['2160p', '1080p', '720p', '480p', '360p'];
+        const rawQualities = Array.isArray(data.qualities) ? (data.qualities as string[]) : [];
+        const isDirectAudioOnly =
+          data.mediaKind === 'audio' ||
+          (rawQualities.length === 1 && rawQualities[0] === 'audio');
+        if (isDirectAudioOnly) {
+          setAudioOnlyMode(true);
+        }
+        const filteredQualities = isDirectAudioOnly
+          ? ['audio']
+          : rawQualities.length > 0
+            ? rawQualities.filter((q) => q !== 'audio')
+            : ['2160p', '1080p', '720p', '480p', '360p'];
         const normalizedQualities = filteredQualities.length
           ? filteredQualities
           : ['1080p', '720p', '480p', '360p'];
@@ -644,7 +782,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           }
         }
         const resolvedHasVideo = typeof data.hasVideo === 'boolean' ? data.hasVideo : true;
-        if (!resolvedHasVideo && previewImages.length === 0 && safeThumb) {
+        if (!resolvedHasVideo && data.mediaKind === 'image' && previewImages.length === 0 && safeThumb) {
           previewImages.push(safeThumb);
         }
         setSelectedQuality((prev) => (normalizedQualities.includes(prev) ? prev : normalizedQualities[0]));
@@ -659,6 +797,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           isVertical: Boolean(data.isVertical) || isYouTubeShortsUrlString(normalized),
           mediaKind: typeof data.mediaKind === 'string' ? data.mediaKind : undefined,
           hasVideo: resolvedHasVideo,
+          fileExt: typeof data.fileExt === 'string' ? data.fileExt : undefined,
+          mimeType: typeof data.mimeType === 'string' ? data.mimeType : undefined,
           itemCount: typeof data.itemCount === 'number' ? data.itemCount : undefined,
           qualities: normalizedQualities,
           qualitySizes,
@@ -825,6 +965,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             error?: string;
             fileId?: string | null;
             downloadPath?: string;
+            mimeType?: string;
+            fileName?: string;
           };
 
           setJobProgress(job.progress || 0);
@@ -854,10 +996,17 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             setJobStage('ready');
 
             // Prevent duplicate history entries - only add if not already in history
+            const fallbackMime =
+              job.mimeType ||
+              (media?.url === targetUrl
+                ? media.mimeType || (media.fileExt === 'zip' ? 'application/zip' : undefined)
+                : undefined);
             onAddHistory({
               id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               jobId,
               ...(job.fileId ? { fileId: job.fileId } : {}),
+              ...(fallbackMime ? { mimeType: fallbackMime } : {}),
+              ...(job.fileName ? { fileName: job.fileName } : {}),
               url: targetUrl,
               title,
               author,
@@ -1023,14 +1172,30 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       let resolvedFileId = item.fileId || null;
       let resolvedMime = (item.mimeType || '').toLowerCase();
       let resolvedName = (item.fileName || '').toLowerCase();
+      let localJobReadyPath: string | null = null;
 
-      if (!resolvedFileId && item.jobId) {
+      if (item.jobId) {
         try {
           const check = await fetch(`${apiBase}/api/media/jobs/${encodeURIComponent(item.jobId)}`);
           if (check.ok) {
-            const data = (await check.json()) as { fileId?: string | null };
-            if (typeof data.fileId === 'string' && data.fileId) {
+            const data = (await check.json()) as {
+              status?: string;
+              fileId?: string | null;
+              mimeType?: string;
+              fileName?: string;
+              downloadPath?: string;
+            };
+            if (!resolvedFileId && typeof data.fileId === 'string' && data.fileId) {
               resolvedFileId = data.fileId;
+            }
+            if (!resolvedMime && typeof data.mimeType === 'string') {
+              resolvedMime = data.mimeType.toLowerCase();
+            }
+            if (!resolvedName && typeof data.fileName === 'string') {
+              resolvedName = data.fileName.toLowerCase();
+            }
+            if (data.status === 'ready' && typeof data.downloadPath === 'string' && data.downloadPath.startsWith('/api/media/files/')) {
+              localJobReadyPath = `${apiBase}${data.downloadPath}?inline=1`;
             }
           }
         } catch {
@@ -1049,20 +1214,49 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         } catch {
           // Keep existing metadata
         }
+      }
 
-        if (resolvedMime === 'application/zip' || resolvedName.endsWith('.zip')) {
-          setHistoryPlayer({
-            item,
-            src: '',
-            kind: 'video',
-            fromTelegram: true,
-            loading: false,
-            error: t.historyZipUnsupported,
-          });
-          return;
+      const nameOrUrl = resolvedName || item.url.toLowerCase();
+      const isZipFile = resolvedMime === 'application/zip' || /\.zip(\?|$|#)/i.test(nameOrUrl);
+      const isNonStreamableFile = isHistoryItemNonPlayable({
+        ...item,
+        mimeType: resolvedMime || item.mimeType,
+        fileName: resolvedName || item.fileName,
+      });
+
+      if (isNonStreamableFile) {
+        setHistoryPlayer({
+          item,
+          src: '',
+          kind: 'video',
+          fromTelegram: Boolean(resolvedFileId),
+          loading: false,
+          error: isZipFile ? t.historyZipUnsupported : t.historyFileUnsupported,
+        });
+        return;
+      }
+
+      const classifyPlayableKind = (): 'video' | 'audio' | 'image' => {
+        if (
+          resolvedMime.startsWith('image/') ||
+          /\.(png|jpe?g|webp|gif|avif|svg|bmp|ico)(\?|$)/i.test(nameOrUrl)
+        ) {
+          return 'image';
         }
+        if (
+          resolvedMime.startsWith('audio/') ||
+          /\.(mp3|m4a|ogg|opus|wav|flac|aac)(\?|$)/i.test(nameOrUrl) ||
+          item.quality === 'audio'
+        ) {
+          return 'audio';
+        }
+        return 'video';
+      };
 
-        const streamUrl = `${apiBase}/api/download/${encodeURIComponent(resolvedFileId)}?inline=1`;
+      if (resolvedFileId || localJobReadyPath) {
+        const streamUrl = resolvedFileId
+          ? `${apiBase}/api/download/${encodeURIComponent(resolvedFileId)}?inline=1`
+          : (localJobReadyPath as string);
         const probe = await fetch(streamUrl, { method: 'HEAD' });
         if (!probe.ok) {
           let detail = '';
@@ -1077,27 +1271,31 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             item,
             src: '',
             kind: 'video',
-            fromTelegram: true,
+            fromTelegram: Boolean(resolvedFileId),
             loading: false,
             error: formatUserSafeError(detail, t.historyStreamError, isAdmin),
           });
           return;
         }
 
-        const kind: 'video' | 'audio' | 'image' =
-          resolvedMime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(resolvedName)
-            ? 'image'
-            : resolvedMime.startsWith('audio/') ||
-                /\.(mp3|m4a|ogg|wav)$/i.test(resolvedName) ||
-                item.quality === 'audio'
-              ? 'audio'
-              : 'video';
-
         setHistoryPlayer({
           item,
           src: streamUrl,
-          kind,
-          fromTelegram: true,
+          kind: classifyPlayableKind(),
+          fromTelegram: Boolean(resolvedFileId),
+          loading: false,
+          error: null,
+        });
+        return;
+      }
+
+      const detectedKind = classifyPlayableKind();
+      if (detectedKind === 'image') {
+        setHistoryPlayer({
+          item,
+          src: `${apiBase}/api/media/thumbnail?url=${encodeURIComponent(item.url)}`,
+          kind: 'image',
+          fromTelegram: false,
           loading: false,
           error: null,
         });
@@ -1114,7 +1312,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       setHistoryPlayer({
         item,
         src: fallbackUrl,
-        kind: item.quality === 'audio' ? 'audio' : 'video',
+        kind: detectedKind === 'audio' ? 'audio' : 'video',
         fromTelegram: false,
         loading: false,
         error: null,
@@ -1400,14 +1598,17 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           )}
 
           {media && (() => {
+            const isDirectFile = media.mediaKind === 'file';
+            const isDirectAudio = media.mediaKind === 'audio';
             const galleryImages =
               media.previewImages && media.previewImages.length > 0
                 ? media.previewImages
-                : media.hasVideo === false && media.thumbnail
+                : media.hasVideo === false && !isDirectFile && !isDirectAudio && media.thumbnail
                   ? [media.thumbnail]
                   : [];
             const hasMultiImages = galleryImages.length > 1;
             const isMixedCarousel = media.hasVideo !== false && galleryImages.length > 0;
+            const canTogglePreview = media.hasVideo !== false || galleryImages.length > 0;
             const showPhotoGallery =
               showPlayer &&
               galleryImages.length > 0 &&
@@ -1418,6 +1619,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               (!isMixedCarousel || previewTab === 'video');
             const safePageIdx = Math.min(imagePageIdx, Math.max(0, galleryImages.length - 1));
             const activeImageSrc = galleryImages[safePageIdx] || media.thumbnail || '';
+            const directSizeBytes =
+              media.qualitySizes?.best || media.qualitySizes?.audio || 0;
             const goPrevPage = () => {
               if (galleryImages.length <= 1) return;
               setImagePageIdx((prev) => (prev > 0 ? prev - 1 : galleryImages.length - 1));
@@ -1437,55 +1640,70 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               className="rounded-2xl p-4 sm:p-5 backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-5"
             >
               <div className="flex items-start gap-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlayerError(null);
-                    setShowPlayer((v) => !v);
-                  }}
-                  aria-label={
-                    media.hasVideo === false
-                      ? showPlayer
-                        ? hasMultiImages
-                          ? t.hidePhotos
-                          : t.hideImage
-                        : hasMultiImages
-                          ? t.viewPhotos
-                          : t.viewImage
-                      : showPlayer
-                        ? t.hidePlayer
-                        : t.watchOnline
-                  }
-                  className="group relative w-28 sm:w-32 aspect-video rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/10 shrink-0 flex items-center justify-center"
-                >
-                  {media.thumbnail && !imgFailed ? (
-                    <img
-                      src={media.thumbnail}
-                      alt={media.title}
-                      referrerPolicy="no-referrer"
-                      onError={() => setImgFailed(true)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-black text-white/70">
-                      {media.hasVideo === false ? <ImageIcon className="w-6 h-6" /> : <Film className="w-6 h-6" />}
-                    </div>
-                  )}
-                  <span className="absolute inset-0 bg-black/35 group-hover:bg-black/50 transition flex items-center justify-center">
-                    <span className="w-9 h-9 rounded-full bg-white/90 text-black flex items-center justify-center shadow">
-                      {media.hasVideo === false ? (
-                        <ImageIcon className="w-4 h-4" />
-                      ) : (
-                        <Play className="w-4 h-4 fill-current ms-0.5" />
-                      )}
+                {canTogglePreview ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlayerError(null);
+                      setShowPlayer((v) => !v);
+                    }}
+                    aria-label={
+                      media.hasVideo === false
+                        ? showPlayer
+                          ? hasMultiImages
+                            ? t.hidePhotos
+                            : t.hideImage
+                          : hasMultiImages
+                            ? t.viewPhotos
+                            : t.viewImage
+                        : showPlayer
+                          ? t.hidePlayer
+                          : t.watchOnline
+                    }
+                    className="group relative w-28 sm:w-32 aspect-video rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/10 shrink-0 flex items-center justify-center"
+                  >
+                    {media.thumbnail && !imgFailed ? (
+                      <img
+                        src={media.thumbnail}
+                        alt={media.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => setImgFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-black text-white/70">
+                        {media.hasVideo === false ? <ImageIcon className="w-6 h-6" /> : <Film className="w-6 h-6" />}
+                      </div>
+                    )}
+                    <span className="absolute inset-0 bg-black/35 group-hover:bg-black/50 transition flex items-center justify-center">
+                      <span className="w-9 h-9 rounded-full bg-white/90 text-black flex items-center justify-center shadow">
+                        {media.hasVideo === false ? (
+                          <ImageIcon className="w-4 h-4" />
+                        ) : (
+                          <Play className="w-4 h-4 fill-current ms-0.5" />
+                        )}
+                      </span>
                     </span>
-                  </span>
-                  {hasMultiImages && (
-                    <span className="absolute bottom-1 end-1 px-1.5 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono tabular-nums leading-none">
-                      {galleryImages.length}
-                    </span>
-                  )}
-                </button>
+                    {hasMultiImages && (
+                      <span className="absolute bottom-1 end-1 px-1.5 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-mono tabular-nums leading-none">
+                        {galleryImages.length}
+                      </span>
+                    )}
+                  </button>
+                ) : (
+                  <div className="w-24 sm:w-28 aspect-video rounded-xl overflow-hidden bg-gradient-to-br from-zinc-800 to-black text-white/85 border border-black/10 dark:border-white/10 shrink-0 flex flex-col items-center justify-center gap-1">
+                    {isDirectAudio ? (
+                      <Music className="w-6 h-6" />
+                    ) : (
+                      <FileDown className="w-6 h-6" />
+                    )}
+                    {media.fileExt && (
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-white/70">
+                        {media.fileExt}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div className="min-w-0 flex-1 space-y-2">
                   <div>
@@ -1502,7 +1720,23 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           </span>
                         </>
                       )}
-                      {media.hasVideo === false && (
+                      {isDirectFile ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t.filePostLabel}
+                            {media.fileExt ? ` (${media.fileExt.toUpperCase()})` : ''}
+                          </span>
+                        </>
+                      ) : isDirectAudio ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {t.qualityLabels.audio?.label || 'Audio'}
+                            {media.fileExt ? ` (${media.fileExt.toUpperCase()})` : ''}
+                          </span>
+                        </>
+                      ) : media.hasVideo === false && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span>{t.imagePostLabel}</span>
@@ -1516,12 +1750,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           </span>
                         </>
                       )}
+                      {directSizeBytes > 0 && !media.qualities.some((q) => q !== 'best' && q !== 'audio') && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{formatBytes(directSizeBytes)}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>{jobStage === 'ready' ? t.readyInApp : t.readyToSave}</span>
                     </div>
                   </div>
 
-                  {(media.hasVideo !== false || galleryImages.length > 0) && (
+                  {canTogglePreview && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1810,8 +2050,18 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
                 const isVerticalVideo = Boolean(media.isVertical) || isYouTubeShortsUrlString(media.url);
 
+                const playerQualityOptions = !isInstagramUrlString(media.url)
+                  ? media.qualities?.filter((q) => q !== 'audio' && q !== 'best')
+                  : undefined;
+
                 return (
-                  <div className="rounded-xl overflow-hidden bg-black border border-black/15 dark:border-white/20">
+                  <div
+                    className={
+                      isMainPlayerFullscreen
+                        ? 'relative z-[9999] bg-black'
+                        : 'rounded-xl overflow-hidden bg-black border border-black/15 dark:border-white/20'
+                    }
+                  >
                     {useYoutubeEmbed && ytFallbackId ? (
                       <iframe
                         key={`yt-embed-${ytFallbackId}`}
@@ -1827,7 +2077,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       />
                     ) : (
                       <CustomVideoPlayer
-                        key={`${media.url}|${effectiveStreamQuality}|${selectedAudioFormatId}|${playerRetryNonce}`}
+                        key={`${media.url}|${selectedAudioFormatId}|${playerRetryNonce}`}
                         src={streamSrc}
                         poster={media.thumbnail || undefined}
                         title={media.title}
@@ -1836,6 +2086,15 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         isVertical={isVerticalVideo}
                         crossOrigin={selectedSubtitle ? 'anonymous' : undefined}
                         selectedSubtitle={selectedSubtitle}
+                        qualityOptions={
+                          playerQualityOptions && playerQualityOptions.length > 0
+                            ? playerQualityOptions
+                            : undefined
+                        }
+                        selectedQuality={effectiveStreamQuality}
+                        onQualityChange={handleQualitySelect}
+                        qualityLabel={t.selectQuality}
+                        qualitySubLabels={t.qualityLabels}
                         apiBase={apiBase}
                         mediaUrl={media.url}
                         onLoadedData={() => setPlayerError(null)}
@@ -1847,6 +2106,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           videoRef.current = vid;
                           setPlayerError(null);
                         }}
+                        onFullscreenChange={setIsMainPlayerFullscreen}
                         onError={() => void handleVideoError()}
                       />
                     )}
@@ -1967,7 +2227,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 )}
 
                 {media.audioTracks && media.audioTracks.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto overscroll-contain pe-1">
                     {media.audioTracks.map((track) => {
                       const active = selectedAudioFormatId === track.formatId;
                       return (
@@ -2058,7 +2318,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         {filteredManual.length === 0 ? (
                           <p className="text-xs text-zinc-400">{t.noSubtitlesFound}</p>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto overscroll-contain pe-1">
                             {filteredManual.map((sub) => {
                               const active =
                                 selectedSubtitle?.lang === sub.lang && !selectedSubtitle.isAuto;
@@ -2134,7 +2394,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           filteredAuto.length === 0 ? (
                             <p className="text-xs text-zinc-400 px-2">{t.noSubtitlesFound}</p>
                           ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pe-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto overscroll-contain pe-1">
                               {filteredAuto.map((sub) => {
                                 const active =
                                   selectedSubtitle?.lang === sub.lang && selectedSubtitle.isAuto;
@@ -2223,7 +2483,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     </span>
                   </button>
                 ) : (
-                  <div className="flex items-stretch gap-2">
+                  <div className="flex flex-col sm:flex-row items-stretch gap-2">
                     <button
                       type="button"
                       disabled={isBusy}
@@ -2237,7 +2497,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           selectedAudioFormatId || undefined
                         )
                       }
-                      className={`flex-1 min-w-0 min-h-[54px] px-5 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition active:scale-[0.98] disabled:opacity-80 ${
+                      className={`flex-1 min-w-0 min-h-[54px] px-3.5 sm:px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-base flex items-center justify-center gap-2 sm:gap-2.5 text-center leading-snug transition active:scale-[0.98] disabled:opacity-80 ${
                         providerGlow === 'red'
                           ? 'bg-red-600 text-white shadow-[0_0_28px_rgba(220,38,38,0.45)] hover:bg-red-500'
                           : providerGlow === 'instagram'
@@ -2253,8 +2513,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     >
                       {isBusy ? (
                         <>
-                          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                          <span className="font-mono tabular-nums truncate">
+                          <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin shrink-0" />
+                          <span className="font-mono tabular-nums whitespace-normal break-words">
                             {jobStage === 'processing' ? t.processingMedia : t.downloadingToApp}{' '}
                             {jobProgress}%{jobBytes > 0 ? ` · ${formatBytes(jobBytes)}` : ''}
                           </span>
@@ -2262,7 +2522,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       ) : (
                         <>
                           <CloudDownload className="w-5 h-5 shrink-0" />
-                          <span>{t.prepareDownload}</span>
+                          <span className="whitespace-normal break-words">{t.prepareDownload}</span>
                         </>
                       )}
                     </button>
@@ -2273,7 +2533,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         disabled={cancellingJob}
                         onClick={() => void cancelActiveDownload()}
                         aria-label={t.cancelDownload}
-                        className="min-h-[54px] px-4 rounded-2xl border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] disabled:opacity-60"
+                        className="min-h-[46px] sm:min-h-[54px] px-4 rounded-2xl border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] disabled:opacity-60"
                       >
                         <X className="w-4 h-4 shrink-0" />
                         <span>{t.cancelDownload}</span>
@@ -2510,7 +2770,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.2 }}
-                className="rounded-xl overflow-hidden bg-black/95 border border-black/15 dark:border-white/20"
+                className={
+                  isHistoryPlayerFullscreen
+                    ? 'relative z-[9999] bg-black'
+                    : 'rounded-xl overflow-hidden bg-black/95 border border-black/15 dark:border-white/20'
+                }
               >
                 <div className="px-3 py-2 bg-zinc-900/90 border-b border-white/10 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex items-center gap-2">
@@ -2560,18 +2824,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   </div>
                 ) : historyPlayer.kind === 'audio' ? (
                   <div className="p-3 bg-zinc-950 flex items-center gap-3">
-                    {historyPlayer.item.thumbnail ? (
-                      <img
-                        src={historyPlayer.item.thumbnail}
-                        alt={historyPlayer.item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-12 h-12 rounded-lg object-cover shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center text-white shrink-0">
-                        <Music className="w-5 h-5" />
-                      </div>
-                    )}
+                    <HistoryThumbnail
+                      item={historyPlayer.item}
+                      apiBase={apiBase}
+                      className="w-12 h-12 rounded-lg overflow-hidden bg-white/10 flex items-center justify-center text-white shrink-0"
+                      iconClassName="w-5 h-5 text-white"
+                    />
                     <audio
                       key={historyPlayer.src}
                       controls
@@ -2589,10 +2847,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   <CustomVideoPlayer
                     key={historyPlayer.src}
                     src={historyPlayer.src}
-                    poster={historyPlayer.item.thumbnail || undefined}
+                    poster={resolveHistoryThumbSrc(historyPlayer.item, apiBase) || undefined}
                     title={historyPlayer.item.title}
                     apiBase={apiBase}
                     mediaUrl={historyPlayer.item.url}
+                    onFullscreenChange={setIsHistoryPlayerFullscreen}
                     onError={() =>
                       setHistoryPlayer((prev) =>
                         prev ? { ...prev, error: t.historyStreamError } : prev
@@ -2617,23 +2876,13 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-black/10 dark:divide-white/10">
+            <div className="divide-y divide-black/10 dark:divide-white/10 max-h-[312px] overflow-y-auto overscroll-contain pe-1">
               {history.map((item) => {
                 const isPlayingThis = historyPlayer?.item.id === item.id;
+                const isPlayable = !isHistoryItemNonPlayable(item);
                 return (
                   <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2.5 sm:gap-3">
-                    <div className="w-14 h-10 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0 flex items-center justify-center">
-                      {item.thumbnail ? (
-                        <img
-                          src={item.thumbnail}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Film className="w-4 h-4 text-zinc-500" />
-                      )}
-                    </div>
+                    <HistoryThumbnail item={item} apiBase={apiBase} />
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-black dark:text-white truncate">
                         {item.title}
@@ -2647,19 +2896,21 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleHistoryPlay(item)}
-                        aria-label={t.historyPlay}
-                        title={t.historyPlay}
-                        className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
-                          isPlayingThis
-                            ? 'bg-black text-white dark:bg-white dark:text-black'
-                            : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
-                        }`}
-                      >
-                        <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
-                      </button>
+                      {isPlayable && (
+                        <button
+                          type="button"
+                          onClick={() => void handleHistoryPlay(item)}
+                          aria-label={t.historyPlay}
+                          title={t.historyPlay}
+                          className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
+                            isPlayingThis
+                              ? 'bg-black text-white dark:bg-white dark:text-black'
+                              : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                          }`}
+                        >
+                          <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleHistoryDownload(item)}

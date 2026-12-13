@@ -40,6 +40,7 @@ export interface TranslationDict {
   photosTab: string;
   carouselZipLabel: string;
   imagePostLabel: string;
+  filePostLabel: string;
   audioTracksSection: string;
   audioOnlyLabel: string;
   audioOnlyDesc: string;
@@ -61,6 +62,7 @@ export interface TranslationDict {
   historyStreamLoading: string;
   historyStreamError: string;
   historyZipUnsupported: string;
+  historyFileUnsupported: string;
   invalidUrlError: string;
   inspectFailed: string;
   downloadFailed: string;
@@ -95,6 +97,7 @@ export interface TranslationDict {
   themeWinter: string;
   themeShiraz: string;
   themePastelDark: string;
+  themeOlive: string;
   languageLabel: string;
   sectionDownloads: string;
   defaultQualityLabel: string;
@@ -467,6 +470,8 @@ export interface TranslationDict {
   youtubeShowLess: string;
   youtubeOpenChannelLabel: string;
   youtubeQualityLabel: string;
+  youtubeLoadMoreBtn: string;
+  youtubeLoadingMore: string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -520,6 +525,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     photosTab: 'Photos',
     carouselZipLabel: 'items · ZIP',
     imagePostLabel: 'Photo',
+    filePostLabel: 'File',
     audioTracksSection: 'Audio Tracks',
     audioOnlyLabel: 'Audio Only (MP3)',
     audioOnlyDesc: 'Save MP3 audio from selected track',
@@ -542,6 +548,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyStreamLoading: 'Loading media...',
     historyStreamError: 'Could not play this file right now.',
     historyZipUnsupported: 'ZIP archives cannot be streamed. Use Download instead.',
+    historyFileUnsupported: 'This file format cannot be streamed here. Use Download instead.',
     invalidUrlError: 'Please enter a valid http or https media link.',
     inspectFailed: 'Could not read link details. Check the link and try again.',
     downloadFailed: 'Download failed. Please check the link and try again.',
@@ -576,6 +583,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     themeWinter: 'Winter',
     themeShiraz: 'Shiraz Wine',
     themePastelDark: 'Pastel Dark',
+    themeOlive: 'Olive',
     languageLabel: 'Language',
     sectionDownloads: 'Downloads & Storage',
     defaultQualityLabel: 'Default Quality',
@@ -1023,6 +1031,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowLess: 'Show less',
     youtubeOpenChannelLabel: 'Open channel',
     youtubeQualityLabel: 'Quality',
+    youtubeLoadMoreBtn: 'Load more videos',
+    youtubeLoadingMore: 'Loading more videos...',
   },
   fa: {
     dir: 'rtl',
@@ -1074,6 +1084,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     photosTab: 'تصاویر',
     carouselZipLabel: 'مورد · ZIP',
     imagePostLabel: 'تصویر',
+    filePostLabel: 'فایل',
     audioTracksSection: 'زبان‌های صدا',
     audioOnlyLabel: 'فقط صوت (MP3)',
     audioOnlyDesc: 'دانلود فایل صوتی MP3 از صدای انتخاب‌شده',
@@ -1096,6 +1107,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyStreamLoading: 'در حال بارگذاری رسانه...',
     historyStreamError: 'پخش این فایل در حال حاضر انجام نشد.',
     historyZipUnsupported: 'فایل ZIP قابل پخش نیست؛ از دکمه دانلود استفاده کنید.',
+    historyFileUnsupported: 'این نوع فایل قابل پخش آنلاین نیست؛ از دکمه دانلود استفاده کنید.',
     invalidUrlError: 'لطفاً یک لینک معتبر با http یا https وارد کنید.',
     inspectFailed: 'دریافت اطلاعات لینک انجام نشد. لینک را بررسی کنید.',
     downloadFailed: 'دانلود ناموفق بود. لطفاً لینک را بررسی کنید و دوباره تلاش کنید.',
@@ -1130,6 +1142,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     themeWinter: 'زمستون',
     themeShiraz: 'شراب شیراز',
     themePastelDark: 'دارک',
+    themeOlive: 'زیتونی',
     languageLabel: 'زبان',
     sectionDownloads: 'دانلودها و حافظه',
     defaultQualityLabel: 'کیفیت پیش‌فرض',
@@ -1578,6 +1591,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowLess: 'نمایش کمتر',
     youtubeOpenChannelLabel: 'مشاهده کانال',
     youtubeQualityLabel: 'کیفیت پخش',
+    youtubeLoadMoreBtn: 'بارگذاری ویدیوهای بیشتر',
+    youtubeLoadingMore: 'در حال بارگذاری ویدیوهای بیشتر...',
   },
   ru: {
     dir: 'ltr',
@@ -1629,6 +1644,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     photosTab: 'Фото',
     carouselZipLabel: 'шт. · ZIP',
     imagePostLabel: 'Фото',
+    filePostLabel: 'Файл',
     audioTracksSection: 'Аудиодорожки',
     audioOnlyLabel: 'Только аудио (MP3)',
     audioOnlyDesc: 'Сохранить MP3 с выбранной дорожкой',
@@ -1651,6 +1667,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyStreamLoading: 'Загрузка медиа...',
     historyStreamError: 'Не удалось воспроизвести этот файл.',
     historyZipUnsupported: 'ZIP-архив нельзя воспроизвести в плеере — нажмите «Скачать».',
+    historyFileUnsupported: 'Этот файл нельзя воспроизвести в плеере — нажмите «Скачать».',
     invalidUrlError: 'Введите корректную ссылку http или https.',
     inspectFailed: 'Не удалось получить данные по ссылке.',
     downloadFailed: 'Ошибка загрузки. Проверьте ссылку и попробуйте снова.',
@@ -1685,6 +1702,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     themeWinter: 'Зима',
     themeShiraz: 'Вино Шираз',
     themePastelDark: 'Тёмный пастель',
+    themeOlive: 'Оливковый',
     languageLabel: 'Язык',
     sectionDownloads: 'Загрузки и память',
     defaultQualityLabel: 'Качество по умолчанию',
@@ -2133,6 +2151,8 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowLess: 'Свернуть',
     youtubeOpenChannelLabel: 'Открыть канал',
     youtubeQualityLabel: 'Качество',
+    youtubeLoadMoreBtn: 'Загрузить ещё видео',
+    youtubeLoadingMore: 'Загрузка новых видео...',
   },
   zh: {
     dir: 'ltr',
@@ -2184,6 +2204,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     photosTab: '图片',
     carouselZipLabel: '项 · ZIP',
     imagePostLabel: '图片',
+    filePostLabel: '文件',
     audioTracksSection: '音轨语言',
     audioOnlyLabel: '仅音频 (MP3)',
     audioOnlyDesc: '保存所选音轨的 MP3 音频文件',
@@ -2205,6 +2226,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     historyStreamLoading: '正在加载媒体...',
     historyStreamError: '暂时无法播放此文件。',
     historyZipUnsupported: 'ZIP 压缩包无法在线播放，请使用下载按钮。',
+    historyFileUnsupported: '此文件格式无法在线播放，请使用下载按钮。',
     invalidUrlError: '请输入有效的 http 或 https 链接。',
     inspectFailed: '无法读取链接信息，请检查后重试。',
     downloadFailed: '下载失败，请检查链接并重试。',
@@ -2239,6 +2261,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     themeWinter: '初冬',
     themeShiraz: '设拉子红',
     themePastelDark: '柔暗夜',
+    themeOlive: '橄榄绿',
     languageLabel: '语言',
     sectionDownloads: '下载与存储',
     defaultQualityLabel: '默认画质',
@@ -2686,5 +2709,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeShowLess: '收起',
     youtubeOpenChannelLabel: '打开频道',
     youtubeQualityLabel: '画质',
+    youtubeLoadMoreBtn: '加载更多视频',
+    youtubeLoadingMore: '正在加载更多视频...',
   },
 };

@@ -279,6 +279,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
       winter: t.themeWinter,
       shiraz: t.themeShiraz,
       pastelDark: t.themePastelDark,
+      olive: t.themeOlive,
     }),
     [t]
   );

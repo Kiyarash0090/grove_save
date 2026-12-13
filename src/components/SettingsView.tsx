@@ -176,7 +176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [potPluginInstalled, setPotPluginInstalled] = useState(true);
   const [potRunning, setPotRunning] = useState(false);
   const [potVersion, setPotVersion] = useState<string | null>(null);
-  const [potJsRuntime, setPotJsRuntime] = useState<'auto' | 'deno' | 'node'>('auto');
+  const [potJsRuntime, setPotJsRuntime] = useState<'deno' | 'node'>('node');
   const [potEjsRemoteComponents, setPotEjsRemoteComponents] = useState(true);
   const [denoInstalled, setDenoInstalled] = useState(false);
   const [denoVersion, setDenoVersion] = useState<string | null>(null);
@@ -799,8 +799,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setPotMode(data.mode === 'external' ? 'external' : 'managed');
         if (data.baseUrl) setPotBaseUrl(data.baseUrl);
         if (typeof data.port === 'number') setPotPort(data.port);
-        if (data.jsRuntime === 'auto' || data.jsRuntime === 'deno' || data.jsRuntime === 'node') {
+        if (data.jsRuntime === 'deno' || data.jsRuntime === 'node') {
           setPotJsRuntime(data.jsRuntime);
+        } else if (data.jsRuntime === 'auto') {
+          setPotJsRuntime('node');
         }
         if (typeof data.ejsRemoteComponents === 'boolean') {
           setPotEjsRemoteComponents(data.ejsRemoteComponents);
@@ -821,7 +823,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const savePotProviderConfig = async (
     overrideEnabled?: boolean,
-    overrideJsRuntime?: 'auto' | 'deno' | 'node',
+    overrideJsRuntime?: 'deno' | 'node',
     overrideEjsRemoteComponents?: boolean
   ) => {
     if (!isAdmin) return;
@@ -870,8 +872,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setPotMode(data.mode === 'external' ? 'external' : 'managed');
         if (data.baseUrl) setPotBaseUrl(data.baseUrl);
         if (typeof data.port === 'number') setPotPort(data.port);
-        if (data.jsRuntime === 'auto' || data.jsRuntime === 'deno' || data.jsRuntime === 'node') {
+        if (data.jsRuntime === 'deno' || data.jsRuntime === 'node') {
           setPotJsRuntime(data.jsRuntime);
+        } else if (data.jsRuntime === 'auto') {
+          setPotJsRuntime('node');
         }
         if (typeof data.ejsRemoteComponents === 'boolean') {
           setPotEjsRemoteComponents(data.ejsRemoteComponents);
@@ -2194,12 +2198,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
                     {t.potJsRuntimeModeLabel}
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {(
                       [
-                        { id: 'auto', label: t.potJsRuntimeAuto },
-                        { id: 'deno', label: t.potJsRuntimeDeno },
                         { id: 'node', label: t.potJsRuntimeNode },
+                        { id: 'deno', label: t.potJsRuntimeDeno },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -3385,6 +3388,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       return t.themeShiraz;
                     case 'pastelDark':
                       return t.themePastelDark;
+                    case 'olive':
+                      return t.themeOlive;
                   }
                 })()}
               </span>
@@ -3408,7 +3413,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               ? t.themeWinter
                               : item.id === 'shiraz'
                                 ? t.themeShiraz
-                                : t.themePastelDark;
+                                : item.id === 'pastelDark'
+                                  ? t.themePastelDark
+                                  : t.themeOlive;
 
                 return (
                   <button
