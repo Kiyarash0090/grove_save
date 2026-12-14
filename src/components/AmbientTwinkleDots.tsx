@@ -387,6 +387,9 @@ function getGalacticPalette(theme: string, isDark: boolean, providerGlow: Provid
   } else if (providerGlow === 'pinterest') {
     base.starColors[3] = isDark ? [253, 164, 175] : [225, 29, 72];
     base.nebulaMid = isDark ? [230, 0, 35] : [225, 29, 72];
+  } else if (providerGlow === 'aparat') {
+    base.starColors[3] = isDark ? [255, 138, 178] : [237, 20, 91];
+    base.nebulaMid = isDark ? [237, 20, 91] : [237, 20, 91];
   }
 
   return base;

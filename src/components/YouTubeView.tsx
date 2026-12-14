@@ -129,6 +129,7 @@ interface YouTubeViewProps {
   apiBase: string;
   defaultQuality: string;
   isAuthenticated?: boolean;
+  isAdmin?: boolean;
   authLoading?: boolean;
   authToken?: string | null;
   onOpenAuth?: () => void;
@@ -199,6 +200,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   apiBase,
   defaultQuality,
   isAuthenticated = false,
+  isAdmin = false,
   authLoading = false,
   authToken = null,
   onOpenAuth,
@@ -1059,6 +1061,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
   const openWatchVideo = (video: YouTubeVideoItem) => {
     const wasWatching = Boolean(watchingVideo);
+    const savedQ = loadSavedStreamQuality(defaultQuality);
+    setSelectedStreamQuality(savedQ);
+    setStreamSrcQuality(savedQ);
+    setStreamError(null);
+    setUseYoutubeEmbed(false);
+    setStreamRetryNonce(0);
+    setQualitySwitchStartSec(0);
+    setQualityMenuOpen(false);
+    currentWatchPosRef.current = 0;
     setWatchingVideo(video);
     if (!wasWatching) {
       onPushBackOverlay?.(() => setWatchingVideo(null));
@@ -1806,7 +1817,33 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     mediaUrl={watchingVideo.url}
                     onLoadedData={() => setStreamError(null)}
                     onCanPlay={() => setStreamError(null)}
-                    onError={() => setStreamError(t.streamFailed)}
+                    onError={async () => {
+                      let detail = '';
+                      try {
+                        const probeUrl = `${apiBase}/api/media/stream?url=${encodeURIComponent(
+                          watchingVideo.url
+                        )}&quality=${encodeURIComponent(streamSrcQuality)}${
+                          streamRetryNonce > 0 ? `&_r=${streamRetryNonce}` : ''
+                        }`;
+                        const probe = await fetch(probeUrl, {
+                          credentials: 'include',
+                          headers: { ...buildAuthHeaders(), Range: 'bytes=0-0' },
+                        });
+                        const ct = (probe.headers.get('content-type') || '').toLowerCase();
+                        if (!probe.ok || ct.includes('application/json')) {
+                          const body = (await probe.json()) as { error?: string };
+                          if (typeof body?.error === 'string' && body.error.trim()) {
+                            detail = body.error.trim();
+                          }
+                        } else {
+                          void probe.body?.cancel().catch(() => {});
+                        }
+                      } catch {
+                        // Fall back to generic message
+                      }
+                      const safeDetail = isAdmin ? detail : '';
+                      setStreamError(safeDetail ? `${t.streamFailed} (${safeDetail})` : t.streamFailed);
+                    }}
                     onTimePositionChange={(sec) => {
                       currentWatchPosRef.current = sec;
                     }}

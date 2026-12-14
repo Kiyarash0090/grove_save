@@ -879,7 +879,9 @@ export default function App() {
                 ? 'bg-gradient-to-r from-[#f58529]/30 via-[#dd2a7b]/35 to-[#8134af]/30 dark:from-[#f58529]/30 dark:via-[#dd2a7b]/35 dark:to-[#8134af]/32'
                 : effectiveGlow === 'pinterest'
                   ? 'bg-gradient-to-r from-[#e60023]/28 via-[#bd081c]/30 to-[#ff4d5a]/25 dark:from-[#e60023]/30 dark:via-[#bd081c]/32 dark:to-[#ff4d5a]/25'
-                  : ''
+                  : effectiveGlow === 'aparat'
+                    ? 'bg-gradient-to-r from-[#ed145b]/28 via-[#ff2e73]/32 to-[#c80b49]/25 dark:from-[#ed145b]/30 dark:via-[#ff2e73]/34 dark:to-[#c80b49]/25'
+                    : ''
           }`}
         />
         <div
@@ -895,7 +897,9 @@ export default function App() {
                 ? 'bg-gradient-to-r from-[#8134af]/20 via-[#dd2a7b]/22 to-[#f58529]/18 dark:from-[#8134af]/22 dark:via-[#dd2a7b]/24 dark:to-[#f58529]/18'
                 : effectiveGlow === 'pinterest'
                   ? 'bg-gradient-to-r from-[#bd081c]/20 via-[#e60023]/22 to-[#ff4d5a]/16 dark:from-[#bd081c]/22 dark:via-[#e60023]/24 dark:to-[#ff4d5a]/18'
-                  : ''
+                  : effectiveGlow === 'aparat'
+                    ? 'bg-gradient-to-r from-[#c80b49]/20 via-[#ed145b]/22 to-[#ff3b7f]/16 dark:from-[#c80b49]/22 dark:via-[#ed145b]/24 dark:to-[#ff3b7f]/18'
+                    : ''
           }`}
         />
       </div>
@@ -929,7 +933,9 @@ export default function App() {
                     ? 'ring-1 ring-inset ring-sky-400/25 shadow-[0_10px_34px_rgba(56,189,248,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
                     : effectiveGlow === 'pinterest'
                       ? 'ring-1 ring-inset ring-[#e60023]/25 shadow-[0_10px_34px_rgba(230,0,35,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                      : ''
+                      : effectiveGlow === 'aparat'
+                        ? 'ring-1 ring-inset ring-[#ed145b]/25 shadow-[0_10px_34px_rgba(237,20,91,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                        : ''
           }`}
         >
           <button
@@ -1068,6 +1074,7 @@ export default function App() {
                 apiBase={apiBase}
                 defaultQuality={defaultQuality}
                 isAuthenticated={Boolean(user)}
+                isAdmin={user?.role === 'admin'}
                 authLoading={authChecking}
                 authToken={authToken}
                 onOpenAuth={openAuthModal}

@@ -353,6 +353,20 @@
     inset 0 0 18px rgba(230, 0, 35, 0.14);
 }
 
+.neon-aparat-box {
+  box-shadow:
+    0 0 0 1px rgba(237, 20, 91, 0.55),
+    0 0 38px rgba(237, 20, 91, 0.36),
+    0 12px 32px -10px rgba(200, 11, 73, 0.34);
+}
+
+.dark .neon-aparat-box {
+  box-shadow:
+    0 0 0 1px rgba(255, 77, 136, 0.75),
+    0 0 44px rgba(237, 20, 91, 0.46),
+    inset 0 0 18px rgba(237, 20, 91, 0.14);
+}
+
 .neon-dock {
   box-shadow: var(--app-dock-shadow);
 }

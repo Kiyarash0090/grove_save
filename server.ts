@@ -17,6 +17,13 @@ import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { Ytdl, chooseFormat, Quality } from '@distube/ytdl-core';
 import type { VideoFormat } from '@distube/ytdl-core';
+import {
+  Innertube,
+  UniversalCache,
+  Log as YoutubeiLog,
+  Constants as YoutubeiConstants,
+  type Types as YoutubeiTypes,
+} from 'youtubei.js';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import {
@@ -30,6 +37,7 @@ import {
 } from 'telegram';
 import bigInt from 'big-integer';
 
+YoutubeiLog.setLevel(YoutubeiLog.Level.NONE);
 const ytdl = new Ytdl();
 const execFileAsync = promisify(execFile);
 
@@ -889,7 +897,15 @@ function ensureYouTubeFollowedChannelsTable(targetDb: DatabaseSync): void {
   `);
 }
 
-type AnalyticsPlatform = 'youtube' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'telegram' | 'other';
+type AnalyticsPlatform =
+  | 'youtube'
+  | 'instagram'
+  | 'tiktok'
+  | 'x'
+  | 'pinterest'
+  | 'aparat'
+  | 'telegram'
+  | 'other';
 
 function detectMediaPlatformFromUrl(rawUrl: string | null | undefined): AnalyticsPlatform {
   if (!rawUrl || typeof rawUrl !== 'string') return 'other';
@@ -915,6 +931,9 @@ function detectMediaPlatformFromUrl(rawUrl: string | null | undefined): Analytic
   }
   if (lower.includes('pinterest.') || lower.includes('pin.it')) {
     return 'pinterest';
+  }
+  if (lower.includes('aparat.com')) {
+    return 'aparat';
   }
   if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.dog/')) {
     return 'telegram';
@@ -1720,9 +1739,29 @@ interface AdminDbBackupConfig {
   lastError: string | null;
 }
 
+type YouTubeDownloadEngineMode = 'auto' | 'youtubei' | 'yt-dlp' | 'ytdl-core';
+type YouTubeAutoPrimaryEngine = 'youtubei' | 'yt-dlp';
+type YoutubeiClientPreference =
+  | 'AUTO'
+  | 'TV'
+  | 'MWEB'
+  | 'WEB'
+  | 'ANDROID'
+  | 'IOS'
+  | 'ANDROID_VR'
+  | 'WEB_EMBEDDED';
+
+interface AdminYouTubeEngineConfig {
+  mode: YouTubeDownloadEngineMode;
+  primaryInAuto: YouTubeAutoPrimaryEngine;
+  youtubeiClient: YoutubeiClientPreference;
+  allowBotFallback: boolean;
+}
+
 interface AdminConfig {
   youtubeCookies: string;
   youtubePoToken: string;
+  youtubeEngine: AdminYouTubeEngineConfig;
   xray: AdminXrayConfig;
   potProvider: AdminPotProviderConfig;
   telegram: AdminTelegramConfig;
@@ -1731,10 +1770,42 @@ interface AdminConfig {
 
 const DEFAULT_XRAY_TEST_YOUTUBE_URL = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
 
+function normalizeYouTubeEngineConfig(
+  raw: Partial<AdminYouTubeEngineConfig> | null | undefined
+): AdminYouTubeEngineConfig {
+  const modeRaw = raw?.mode;
+  const mode: YouTubeDownloadEngineMode =
+    modeRaw === 'youtubei' || modeRaw === 'yt-dlp' || modeRaw === 'ytdl-core' || modeRaw === 'auto'
+      ? modeRaw
+      : 'auto';
+  const primaryInAuto: YouTubeAutoPrimaryEngine = raw?.primaryInAuto === 'yt-dlp' ? 'yt-dlp' : 'youtubei';
+  const clientRaw = raw?.youtubeiClient;
+  const validClients: YoutubeiClientPreference[] = [
+    'AUTO',
+    'TV',
+    'MWEB',
+    'WEB',
+    'ANDROID',
+    'IOS',
+    'ANDROID_VR',
+    'WEB_EMBEDDED',
+  ];
+  const youtubeiClient: YoutubeiClientPreference = validClients.includes(clientRaw as YoutubeiClientPreference)
+    ? (clientRaw as YoutubeiClientPreference)
+    : 'AUTO';
+  return {
+    mode,
+    primaryInAuto,
+    youtubeiClient,
+    allowBotFallback: raw?.allowBotFallback !== undefined ? Boolean(raw.allowBotFallback) : true,
+  };
+}
+
 function defaultAdminConfig(): AdminConfig {
   return {
     youtubeCookies: '',
     youtubePoToken: '',
+    youtubeEngine: normalizeYouTubeEngineConfig(null),
     xray: {
       enabled: false,
       configInput: '',
@@ -1907,6 +1978,41 @@ function hasAnyTelegramData(cfg: AdminTelegramConfig): boolean {
   );
 }
 
+function syncYouTubeEngineConfigToDb(cfg: AdminYouTubeEngineConfig, targetDb: DatabaseSync = db): void {
+  try {
+    ensureAdminSettingsTable(targetDb);
+    const normalized = normalizeYouTubeEngineConfig(cfg);
+    targetDb
+      .prepare(
+        `INSERT INTO admin_settings (key, value_json, updated_at)
+         VALUES ('youtubeEngine', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(normalized), Date.now());
+  } catch {
+    // Best-effort sync to SQLite
+  }
+}
+
+function readYouTubeEngineConfigFromDb(targetDb: DatabaseSync = db): AdminYouTubeEngineConfig | null {
+  try {
+    ensureAdminSettingsTable(targetDb);
+    const row = targetDb
+      .prepare('SELECT value_json FROM admin_settings WHERE key = ?')
+      .get('youtubeEngine') as { value_json?: string } | undefined;
+    if (!row || typeof row.value_json !== 'string' || !row.value_json.trim()) {
+      return null;
+    }
+    const parsed = JSON.parse(row.value_json) as Partial<AdminYouTubeEngineConfig>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return normalizeYouTubeEngineConfig(parsed);
+  } catch {
+    return null;
+  }
+}
+
 function loadAdminConfig(): AdminConfig {
   ensureDataDir();
   try {
@@ -1947,9 +2053,13 @@ function loadAdminConfig(): AdminConfig {
           // Keep raw legacy configInput even if unparsed
         }
       }
+      const dbEngineCfg = parsed.youtubeEngine ? null : readYouTubeEngineConfigFromDb();
       return {
         youtubeCookies: typeof parsed.youtubeCookies === 'string' ? parsed.youtubeCookies : '',
         youtubePoToken: typeof parsed.youtubePoToken === 'string' ? parsed.youtubePoToken : '',
+        youtubeEngine: parsed.youtubeEngine
+          ? normalizeYouTubeEngineConfig(parsed.youtubeEngine)
+          : dbEngineCfg || normalizeYouTubeEngineConfig(null),
         xray: {
           enabled: Boolean(parsed.xray?.enabled),
           configInput: legacyConfigInput,
@@ -2003,6 +2113,10 @@ function loadAdminConfig(): AdminConfig {
   const legacyAdminPrefs = getFirstAdminPreferences();
   if (legacyAdminPrefs.youtubeCookies) migrated.youtubeCookies = legacyAdminPrefs.youtubeCookies;
   if (legacyAdminPrefs.youtubePoToken) migrated.youtubePoToken = legacyAdminPrefs.youtubePoToken;
+  const dbEngine = readYouTubeEngineConfigFromDb();
+  if (dbEngine) {
+    migrated.youtubeEngine = dbEngine;
+  }
   const dbTelegram = readTelegramConfigFromDb();
   if (dbTelegram) {
     migrated.telegram = dbTelegram;
@@ -2020,9 +2134,11 @@ function saveAdminConfig(cfg: AdminConfig): void {
   fs.writeFileSync(ADMIN_CONFIG_FILE, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
   syncTelegramConfigToDb(cfg.telegram);
   syncDbBackupConfigToDb(cfg.dbBackup);
+  syncYouTubeEngineConfigToDb(cfg.youtubeEngine);
 }
 
 const adminConfig: AdminConfig = loadAdminConfig();
+syncYouTubeEngineConfigToDb(adminConfig.youtubeEngine);
 if (!hasAnyTelegramData(adminConfig.telegram)) {
   const dbTelegram = readTelegramConfigFromDb();
   if (dbTelegram && hasAnyTelegramData(dbTelegram)) {
@@ -3586,6 +3702,11 @@ function isKnownMediaHost(host: string): boolean {
     'twimg.com',
     'pbs.twimg.com',
     'video.twimg.com',
+    'aparat.com',
+    'www.aparat.com',
+    'm.aparat.com',
+    'asset.aparat.com',
+    'cdn.asset.aparat.com',
   ];
   return allowed.some((d) => host === d || host.endsWith(`.${d}`));
 }
@@ -3845,7 +3966,8 @@ function maybeProxySocialThumbnail(rawUrl: string | undefined | null, parsedPage
     isInstagramUrl(parsedPageUrl) ||
     isTikTokUrl(parsedPageUrl) ||
     isXUrl(parsedPageUrl) ||
-    isPinterestUrl(parsedPageUrl)
+    isPinterestUrl(parsedPageUrl) ||
+    isAparatUrl(parsedPageUrl)
   ) {
     return `/api/media/thumbnail?url=${encodeURIComponent(rawUrl)}`;
   }
@@ -5840,6 +5962,320 @@ async function downloadPinterestImageWithQualityCascade(
     }
   }
   return null;
+}
+
+function isAparatUrl(parsed: URL): boolean {
+  const host = parsed.hostname.toLowerCase();
+  return host === 'aparat.com' || host.endsWith('.aparat.com');
+}
+
+function extractAparatVideoHash(parsed: URL): string | null {
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  if (parts.length >= 2 && (parts[0].toLowerCase() === 'v' || parts[0].toLowerCase() === 'embed')) {
+    const candidate = parts[1].trim();
+    if (/^[a-zA-Z0-9_-]{4,32}$/.test(candidate)) return candidate;
+  }
+  const vhIdx = parts.findIndex((p) => p.toLowerCase() === 'videohash');
+  if (vhIdx >= 0 && parts[vhIdx + 1]) {
+    const candidate = parts[vhIdx + 1].trim();
+    if (/^[a-zA-Z0-9_-]{4,32}$/.test(candidate)) return candidate;
+  }
+  const qHash = parsed.searchParams.get('videohash') || parsed.searchParams.get('v');
+  if (qHash && /^[a-zA-Z0-9_-]{4,32}$/.test(qHash.trim())) {
+    return qHash.trim();
+  }
+  return null;
+}
+
+function parseAparatSizeBytes(raw: unknown): number | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const normalized = raw
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[,٬]/g, '')
+    .trim();
+  const m = normalized.match(
+    /(\d+(?:\.\d+)?)\s*(گیگابایت|گیگ|gb|مگابایت|مگا|mb|کیلوبایت|کیلو|kb|بایت|b)/i
+  );
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unit = m[2].toLowerCase();
+  if (unit === 'گیگابایت' || unit === 'گیگ' || unit === 'gb') return Math.round(num * 1024 * 1024 * 1024);
+  if (unit === 'مگابایت' || unit === 'مگا' || unit === 'mb') return Math.round(num * 1024 * 1024);
+  if (unit === 'کیلوبایت' || unit === 'کیلو' || unit === 'kb') return Math.round(num * 1024);
+  return Math.round(num);
+}
+
+interface AparatMediaVariant {
+  quality: string;
+  height: number;
+  url: string;
+  sizeBytes: number | null;
+  isHls: boolean;
+}
+
+interface AparatResolvedMedia {
+  videoHash: string;
+  title: string;
+  author: string;
+  durationSeconds: number | null;
+  thumbnail: string | null;
+  isVertical: boolean;
+  variants: AparatMediaVariant[];
+  qualities: string[];
+  qualitySizes: Record<string, number>;
+}
+
+const aparatResolveCache = new Map<string, { data: AparatResolvedMedia; expiresAt: number }>();
+
+async function fetchAparatTextOptionalXray(targetUrl: string, timeoutMs = 12000): Promise<string> {
+  if (adminConfig.xray.enabled && xrayState.running) {
+    const resp = await proxyHttpGetFullText(targetUrl, adminConfig.xray.httpPort, timeoutMs);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw new Error(`HTTP ${resp.statusCode}`);
+    }
+    return resp.body;
+  }
+  const res = await fetch(targetUrl, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Referer: 'https://www.aparat.com/',
+      Accept: '*/*',
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return await res.text();
+}
+
+async function resolveAparatMedia(rawParsed: URL, forceRefresh = false): Promise<AparatResolvedMedia> {
+  const videoHash = extractAparatVideoHash(rawParsed);
+  if (!videoHash) {
+    throw new Error('Please paste a specific Aparat video link (e.g. aparat.com/v/...).');
+  }
+
+  const xrayKey = `${adminConfig.xray.enabled}:${adminConfig.xray.activeProfileId || ''}:${xrayState.running}`;
+  const cacheKey = `${videoHash}::${xrayKey}`;
+  if (!forceRefresh) {
+    const cached = aparatResolveCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    if (cached) aparatResolveCache.delete(cacheKey);
+  } else {
+    aparatResolveCache.delete(cacheKey);
+  }
+
+  const apiUrl = `https://www.aparat.com/api/fa/v1/video/video/show/videohash/${encodeURIComponent(videoHash)}?pr=1&mf=1`;
+  let payload: {
+    data?: {
+      attributes?: {
+        title?: string;
+        duration?: string | number;
+        big_poster?: string;
+        medium_poster?: string;
+        small_poster?: string;
+        deleted?: string;
+        owner_username?: string;
+        max_width?: string | number;
+        max_height?: string | number;
+        file_link?: string;
+        hls_link?: string;
+        hls?: { enable?: boolean; link?: string };
+        file_link_all?: Array<{
+          text?: string;
+          size?: string;
+          profile?: string;
+          urls?: string[];
+        }>;
+      };
+    };
+    included?: Array<{
+      type?: string;
+      attributes?: {
+        name?: string;
+        displayName?: string;
+        username?: string;
+      };
+    }>;
+  };
+
+  try {
+    payload = await fetchJsonViaOptionalXray(apiUrl, 12000);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/\b404\b/.test(msg)) {
+      throw new Error('Aparat video not found or deleted.');
+    }
+    throw new Error('Could not fetch Aparat video details.');
+  }
+
+  const attrs = payload?.data?.attributes;
+  if (!attrs || attrs.deleted === 'yes') {
+    throw new Error('Aparat video not found or deleted.');
+  }
+
+  const channelAttrs = Array.isArray(payload.included)
+    ? payload.included.find((item) => item?.type === 'channel')?.attributes
+    : undefined;
+  const author =
+    channelAttrs?.name?.trim() ||
+    channelAttrs?.displayName?.trim() ||
+    attrs.owner_username?.trim() ||
+    channelAttrs?.username?.trim() ||
+    'Aparat';
+
+  const title = attrs.title?.trim() || `Aparat Video (${videoHash})`;
+  const durNum = Number(attrs.duration);
+  const durationSeconds = Number.isFinite(durNum) && durNum > 0 ? Math.round(durNum) : null;
+  const maxW = Number(attrs.max_width) || 0;
+  const maxH = Number(attrs.max_height) || 0;
+  const isVertical = maxW > 0 && maxH > 0 && maxH > maxW;
+
+  const rawThumb = attrs.big_poster || attrs.medium_poster || attrs.small_poster || null;
+  const validThumb = rawThumb && (await validatePublicUrl(rawThumb)) ? rawThumb : null;
+
+  const variantMap = new Map<string, AparatMediaVariant>();
+  const fileLinks = Array.isArray(attrs.file_link_all) ? attrs.file_link_all : [];
+  for (const entry of fileLinks) {
+    const rawProfile = typeof entry?.profile === 'string' ? entry.profile.trim().toLowerCase() : '';
+    const heightMatch = rawProfile.match(/(\d{3,4})/);
+    const height = heightMatch ? Number(heightMatch[1]) : 0;
+    if (!height || height < 144 || height > 4320) continue;
+    const quality = `${height}p`;
+    const candidateUrl = Array.isArray(entry.urls)
+      ? entry.urls.find((u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))
+      : undefined;
+    if (!candidateUrl) continue;
+    const validUrl = await validatePublicUrl(candidateUrl.trim());
+    if (!validUrl) continue;
+    const sizeBytes = parseAparatSizeBytes(entry.size);
+    if (!variantMap.has(quality)) {
+      variantMap.set(quality, {
+        quality,
+        height,
+        url: validUrl.toString(),
+        sizeBytes,
+        isHls: false,
+      });
+    }
+  }
+
+  if (variantMap.size === 0) {
+    const hlsRaw =
+      (typeof attrs.hls_link === 'string' && attrs.hls_link.trim()) ||
+      (typeof attrs.hls?.link === 'string' && attrs.hls.link.trim()) ||
+      '';
+    const validHls = hlsRaw ? await validatePublicUrl(hlsRaw) : null;
+    if (validHls) {
+      try {
+        const m3u8Text = await fetchAparatTextOptionalXray(validHls.toString(), 10000);
+        const lines = m3u8Text.split(/\r?\n/).map((l) => l.trim());
+        for (let i = 0; i < lines.length; i++) {
+          if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+          const resMatch = lines[i].match(/RESOLUTION=(\d+)x(\d+)/i);
+          const height = resMatch ? Number(resMatch[2]) : 0;
+          const nextLine = lines[i + 1];
+          if (!nextLine || nextLine.startsWith('#')) continue;
+          let resolvedLineUrl = '';
+          try {
+            resolvedLineUrl = new URL(nextLine, validHls).toString();
+          } catch {
+            continue;
+          }
+          const validLineUrl = await validatePublicUrl(resolvedLineUrl);
+          if (!validLineUrl) continue;
+          if (height >= 144 && height <= 4320) {
+            const quality = `${height}p`;
+            if (!variantMap.has(quality)) {
+              variantMap.set(quality, {
+                quality,
+                height,
+                url: validLineUrl.toString(),
+                sizeBytes: null,
+                isHls: true,
+              });
+            }
+          }
+        }
+      } catch {
+        // Fall back to master HLS playlist below
+      }
+      if (variantMap.size === 0) {
+        variantMap.set('best', {
+          quality: 'best',
+          height: maxH || 1080,
+          url: validHls.toString(),
+          sizeBytes: null,
+          isHls: true,
+        });
+      }
+    }
+  }
+
+  if (variantMap.size === 0 && typeof attrs.file_link === 'string' && attrs.file_link.trim()) {
+    const validFallback = await validatePublicUrl(attrs.file_link.trim());
+    if (validFallback) {
+      variantMap.set('best', {
+        quality: 'best',
+        height: maxH || 1080,
+        url: validFallback.toString(),
+        sizeBytes: null,
+        isHls: false,
+      });
+    }
+  }
+
+  const variants = Array.from(variantMap.values()).sort((a, b) => b.height - a.height);
+  if (variants.length === 0) {
+    throw new Error('No downloadable video streams were found for this Aparat link.');
+  }
+
+  const qualities = variants.map((v) => v.quality);
+  const qualitySizes: Record<string, number> = {};
+  for (const v of variants) {
+    if (v.sizeBytes && v.sizeBytes > 0) {
+      qualitySizes[v.quality] = v.sizeBytes;
+    }
+  }
+
+  const resolved: AparatResolvedMedia = {
+    videoHash,
+    title,
+    author,
+    durationSeconds,
+    thumbnail: validThumb,
+    isVertical,
+    variants,
+    qualities,
+    qualitySizes,
+  };
+
+  setBoundedCache(aparatResolveCache, cacheKey, { data: resolved, expiresAt: Date.now() + 3 * 60 * 1000 }, 100);
+  return resolved;
+}
+
+function selectAparatVariant(resolved: AparatResolvedMedia, requestedQuality: string): AparatMediaVariant {
+  const { variants } = resolved;
+  if (requestedQuality === 'best') return variants[0];
+  if (requestedQuality === 'audio') {
+    const preferred =
+      variants.find((v) => v.quality === '720p') ||
+      variants.find((v) => v.quality === '480p') ||
+      variants.find((v) => v.height <= 720 && v.height >= 360) ||
+      variants[variants.length - 1];
+    return preferred || variants[0];
+  }
+  const exact = variants.find((v) => v.quality === requestedQuality);
+  if (exact) return exact;
+  const targetH = selectTargetHeight(requestedQuality);
+  const atOrBelow = variants.find((v) => v.height <= targetH);
+  if (atOrBelow) return atOrBelow;
+  return variants[variants.length - 1];
 }
 
 async function downloadRemoteUrlToFile(
@@ -9570,6 +10006,7 @@ const YOUTUBE_SUBTITLE_CACHE_TTL_MS = 30 * 60 * 1000;
 const youtubeInspectCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 const youtubeInspectInflight = new Map<string, Promise<Record<string, unknown>>>();
 const youtubeRawInfoCache = new Map<string, { info: Record<string, unknown>; expiresAt: number }>();
+const youtubeRawInfoInflight = new Map<string, Promise<Record<string, unknown>>>();
 const youtubeQualitiesInflight = new Map<string, Promise<string[]>>();
 const youtubeSubtitleCache = new Map<string, { vtt: string; expiresAt: number }>();
 const youtubeSubtitleInflight = new Map<string, Promise<string | null>>();
@@ -9582,7 +10019,14 @@ function getYouTubeConfigFingerprint(): string {
   const potSig = adminConfig.youtubePoToken.trim()
     ? crypto.createHash('sha256').update(adminConfig.youtubePoToken.trim()).digest('hex').slice(0, 8)
     : 'none';
-  return `${adminConfig.xray.enabled}:${adminConfig.xray.activeProfileId || ''}:${xrayState.running}:${adminConfig.potProvider.enabled}:${adminConfig.potProvider.mode}:${adminConfig.potProvider.jsRuntime}:${adminConfig.potProvider.ejsRemoteComponents}:${Boolean(findDenoBinarySync())}:${cookieSig}:${potSig}`;
+  const eng = adminConfig.youtubeEngine;
+  return `${eng.mode}:${eng.primaryInAuto}:${eng.youtubeiClient}:${eng.allowBotFallback}:${adminConfig.xray.enabled}:${adminConfig.xray.activeProfileId || ''}:${xrayState.running}:${adminConfig.potProvider.enabled}:${adminConfig.potProvider.mode}:${adminConfig.potProvider.jsRuntime}:${adminConfig.potProvider.ejsRemoteComponents}:${Boolean(findDenoBinarySync())}:${cookieSig}:${potSig}`;
+}
+
+function isYouTubeRateLimitError(err: unknown): boolean {
+  const obj = err as { stderr?: string; message?: string } | undefined;
+  const text = `${obj?.stderr || ''} ${obj?.message || String(err || '')}`;
+  return /\bhttp\s*(?:error\s*)?429\b|too many requests|rate limit cooldown/i.test(text);
 }
 
 function isYouTubeBotOrRateLimitError(err: unknown): boolean {
@@ -9596,13 +10040,13 @@ function isYouTubeBotOrRateLimitError(err: unknown): boolean {
 function recordYouTubeRateLimit(fingerprint: string): void {
   const now = Date.now();
   const prev = youtubeCooldownMap.get(fingerprint);
-  const strikes = prev && now - prev.until < 5 * 60 * 1000 ? prev.strikes + 1 : 1;
-  const cooldownMs = Math.min(60000, 12000 * Math.pow(2, strikes - 1));
+  const strikes = prev && now - prev.until < 2 * 60 * 1000 ? prev.strikes + 1 : 1;
+  const cooldownMs = Math.min(15000, 4000 * Math.pow(2, strikes - 1));
   youtubeCooldownMap.set(fingerprint, { until: now + cooldownMs, strikes });
   appendAppLog(
     'warn',
     'youtube',
-    `Bot/rate-limit detected (strike ${strikes}); cooling down for ${Math.ceil(cooldownMs / 1000)}s`
+    `HTTP 429 rate-limit detected (strike ${strikes}); cooling down for ${Math.ceil(cooldownMs / 1000)}s`
   );
 }
 
@@ -9610,16 +10054,22 @@ function getYouTubeCooldownRemainingMs(fingerprint: string): number {
   const entry = youtubeCooldownMap.get(fingerprint);
   if (!entry) return 0;
   const rem = entry.until - Date.now();
-  if (rem <= 0) return 0;
+  if (rem <= 0) {
+    youtubeCooldownMap.delete(fingerprint);
+    return 0;
+  }
   return rem;
 }
 
 function resetYouTubeCachesAndCooldown(): void {
   youtubeInspectCache.clear();
   youtubeRawInfoCache.clear();
+  youtubeRawInfoInflight.clear();
   youtubeSubtitleCache.clear();
   streamResolveCache.clear();
   youtubeCooldownMap.clear();
+  cachedYoutubeiInstance = null;
+  cachedYoutubeiInflight = null;
 }
 
 function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
@@ -9737,6 +10187,678 @@ async function proxyHttpGetFullText(
     });
     connectReq.end();
   });
+}
+
+/* ------------------------------------------------------------------ *
+ * youtubei.js InnerTube Engine & Configurable YouTube Engine Router
+ * ------------------------------------------------------------------ */
+
+const YOUTUBEI_CACHE_DIR = path.join(DATA_DIR, 'youtubei-cache');
+
+function parseNetscapeCookiesToHeader(rawCookies: string): string {
+  const trimmed = rawCookies.trim();
+  if (!trimmed) return '';
+  if (!trimmed.includes('\t') && !trimmed.startsWith('# Netscape')) {
+    return trimmed
+      .replace(/^Cookie:\s*/i, '')
+      .replace(/\r?\n+/g, '; ')
+      .trim();
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const pairs: string[] = [];
+  const seen = new Set<string>();
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const cols = rawLine.split('\t');
+    if (cols.length < 7) continue;
+    const domain = cols[0].trim().toLowerCase();
+    if (!domain.endsWith('youtube.com') && !domain.endsWith('google.com')) continue;
+    const expiry = Number(cols[4].trim());
+    if (Number.isFinite(expiry) && expiry > 0 && expiry < nowSec) continue;
+    const name = cols[5].trim();
+    const val = cols.slice(6).join('\t').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    pairs.push(`${name}=${val}`);
+  }
+  return pairs.join('; ');
+}
+
+function createProxiedFetchForPort(httpPort: number, timeoutMs = 20000): typeof globalThis.fetch {
+  const doRequest = async (
+    targetUrl: string,
+    method: string,
+    headersObj: Record<string, string>,
+    bodyBuf: Buffer | null,
+    redirectDepth: number
+  ): Promise<globalThis.Response> => {
+    const parsed = new URL(targetUrl);
+    const targetPort = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+
+    return new Promise<globalThis.Response>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Xray proxy fetch timed out'));
+        }
+      }, timeoutMs);
+
+      const connectReq = http.request({
+        host: '127.0.0.1',
+        port: httpPort,
+        method: 'CONNECT',
+        path: `${parsed.hostname}:${targetPort}`,
+      });
+
+      connectReq.on('connect', (connectRes, socket) => {
+        if (connectRes.statusCode !== 200) {
+          clearTimeout(timer);
+          socket.destroy();
+          if (!settled) {
+            settled = true;
+            reject(new Error(`Proxy CONNECT failed (${connectRes.statusCode})`));
+          }
+          return;
+        }
+
+        const mod = parsed.protocol === 'https:' ? https : http;
+        const createConnection = () =>
+          parsed.protocol === 'https:'
+            ? tls.connect({ socket, servername: parsed.hostname })
+            : socket;
+
+        const outHeaders: Record<string, string> = { ...headersObj, Host: parsed.host };
+        if (bodyBuf && bodyBuf.byteLength > 0 && !outHeaders['content-length'] && !outHeaders['Content-Length']) {
+          outHeaders['Content-Length'] = String(bodyBuf.byteLength);
+        }
+
+        const req = mod.request(
+          {
+            hostname: parsed.hostname,
+            port: targetPort,
+            path: parsed.pathname + parsed.search,
+            method,
+            createConnection,
+            headers: outHeaders,
+          },
+          (resp) => {
+            const status = resp.statusCode || 200;
+            const loc = typeof resp.headers.location === 'string' ? resp.headers.location : '';
+            if (loc && status >= 300 && status < 400 && redirectDepth < 5) {
+              resp.resume();
+              clearTimeout(timer);
+              if (!settled) {
+                settled = true;
+                const nextUrl = new URL(loc, parsed).toString();
+                const nextMethod = status === 303 ? 'GET' : method;
+                const nextBody = status === 303 ? null : bodyBuf;
+                void doRequest(nextUrl, nextMethod, headersObj, nextBody, redirectDepth + 1).then(resolve, reject);
+              }
+              return;
+            }
+
+            const chunks: Buffer[] = [];
+            resp.on('data', (d: Buffer) => chunks.push(d));
+            resp.on('end', () => {
+              clearTimeout(timer);
+              if (settled) return;
+              settled = true;
+              const respHeaders = new Headers();
+              for (const [k, v] of Object.entries(resp.headers)) {
+                if (typeof v === 'string') respHeaders.set(k, v);
+                else if (Array.isArray(v)) {
+                  for (const item of v) respHeaders.append(k, item);
+                }
+              }
+              const buf = Buffer.concat(chunks);
+              const nullBodyStatus = status === 204 || status === 205 || status === 304;
+              resolve(
+                new Response(nullBodyStatus ? null : buf, {
+                  status,
+                  statusText: resp.statusMessage || '',
+                  headers: respHeaders,
+                })
+              );
+            });
+            resp.on('error', (err) => {
+              clearTimeout(timer);
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
+          }
+        );
+
+        req.on('error', (err) => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+        if (bodyBuf && bodyBuf.byteLength > 0) {
+          req.write(bodyBuf);
+        }
+        req.end();
+      });
+
+      connectReq.on('error', (err) => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+      connectReq.end();
+    });
+  };
+
+  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<globalThis.Response> => {
+    const reqObj = new Request(input, init);
+    const headersObj: Record<string, string> = {};
+    reqObj.headers.forEach((value, key) => {
+      headersObj[key] = value;
+    });
+    let bodyBuf: Buffer | null = null;
+    if (reqObj.method !== 'GET' && reqObj.method !== 'HEAD') {
+      const ab = await reqObj.arrayBuffer();
+      if (ab.byteLength > 0) bodyBuf = Buffer.from(ab);
+    }
+    return doRequest(reqObj.url, reqObj.method, headersObj, bodyBuf, 0);
+  }) as typeof globalThis.fetch;
+}
+
+async function fetchBgutilPoTokenForVideo(contentBinding: string): Promise<string | undefined> {
+  if (adminConfig.potProvider.enabled) {
+    if (adminConfig.potProvider.mode === 'managed' && !bgutilState.running && findBgutilPotEntry()) {
+      await startBgutilPotServer().catch(() => {});
+    }
+    const effectiveUrl = getEffectivePotBaseUrl();
+    try {
+      const potRes = await fetch(`${effectiveUrl}/get_pot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content_binding: contentBinding }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (potRes.ok) {
+        const potData = (await potRes.json()) as { poToken?: string; po_token?: string };
+        const token = (potData.poToken || potData.po_token || '').trim();
+        if (token) return token;
+      }
+    } catch {
+      // Fall through to manual PO token if configured
+    }
+  }
+  const manual = adminConfig.youtubePoToken.trim();
+  return manual || undefined;
+}
+
+let cachedYoutubeiInstance: {
+  key: string;
+  yt: Innertube;
+  cookieHeader: string;
+  expiresAt: number;
+} | null = null;
+let cachedYoutubeiInflight: Promise<{ yt: Innertube; cookieHeader: string }> | null = null;
+
+async function getSharedYoutubeiSession(): Promise<{ yt: Innertube; cookieHeader: string }> {
+  const cookieHeader = parseNetscapeCookiesToHeader(adminConfig.youtubeCookies);
+  const cookieHash = cookieHeader
+    ? crypto.createHash('sha256').update(cookieHeader).digest('hex').slice(0, 10)
+    : 'none';
+  const proxyKey =
+    adminConfig.xray.enabled && xrayState.running
+      ? `xray:${adminConfig.xray.activeProfileId || ''}:${adminConfig.xray.httpPort}`
+      : 'direct';
+  const sessionKey = `${proxyKey}:${cookieHash}`;
+
+  if (cachedYoutubeiInstance && cachedYoutubeiInstance.key === sessionKey && cachedYoutubeiInstance.expiresAt > Date.now()) {
+    return { yt: cachedYoutubeiInstance.yt, cookieHeader: cachedYoutubeiInstance.cookieHeader };
+  }
+
+  if (cachedYoutubeiInflight) {
+    const res = await cachedYoutubeiInflight;
+    if (cachedYoutubeiInstance?.key === sessionKey) return res;
+  }
+
+  cachedYoutubeiInflight = (async () => {
+    try {
+      await fs.promises.mkdir(YOUTUBEI_CACHE_DIR, { recursive: true });
+    } catch {}
+    const customFetch =
+      adminConfig.xray.enabled && xrayState.running
+        ? createProxiedFetchForPort(adminConfig.xray.httpPort, 22000)
+        : globalThis.fetch;
+
+    const yt = await Innertube.create({
+      cache: new UniversalCache(true, YOUTUBEI_CACHE_DIR),
+      fetch: customFetch as unknown as Parameters<typeof Innertube.create>[0] extends infer O
+        ? O extends { fetch?: infer F }
+          ? F
+          : never
+        : never,
+      retrieve_player: true,
+      generate_session_locally: false,
+      ...(cookieHeader ? { cookie: cookieHeader } : {}),
+    });
+
+    cachedYoutubeiInstance = {
+      key: sessionKey,
+      yt,
+      cookieHeader,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    };
+    return { yt, cookieHeader };
+  })();
+
+  try {
+    return await cachedYoutubeiInflight;
+  } catch (err) {
+    cachedYoutubeiInstance = null;
+    throw err;
+  } finally {
+    cachedYoutubeiInflight = null;
+  }
+}
+
+function getYoutubeiClientUserAgent(client: YoutubeiTypes.InnerTubeClient): string {
+  const clientsMap = YoutubeiConstants.CLIENTS as Record<string, { USER_AGENT?: string } | undefined>;
+  const ua = clientsMap[client]?.USER_AGENT;
+  if (typeof ua === 'string' && ua.trim()) return ua.trim();
+  if (client === 'MWEB') {
+    return 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  }
+  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+}
+
+function parseMimeExtAndCodecs(
+  mimeType: string | undefined,
+  hasVideo: boolean,
+  hasAudio: boolean
+): { ext: string; vcodec: string; acodec: string } {
+  const raw = (mimeType || '').toLowerCase();
+  const baseType = raw.split(';')[0].trim();
+  const codecsMatch = raw.match(/codecs="([^"]+)"/);
+  const codecsList = codecsMatch
+    ? codecsMatch[1]
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean)
+    : [];
+
+  let ext = 'mp4';
+  if (baseType === 'audio/mp4') ext = 'm4a';
+  else if (baseType === 'video/webm' || baseType === 'audio/webm') ext = 'webm';
+  else if (baseType === 'video/3gpp') ext = '3gp';
+
+  let vcodec = 'none';
+  let acodec = 'none';
+  if (hasVideo && hasAudio) {
+    vcodec = codecsList[0] || (ext === 'webm' ? 'vp9' : 'avc1');
+    acodec = codecsList[1] || (ext === 'webm' ? 'opus' : 'mp4a.40.2');
+  } else if (hasVideo) {
+    vcodec = codecsList[0] || (ext === 'webm' ? 'vp9' : 'avc1');
+  } else if (hasAudio) {
+    acodec = codecsList[0] || (ext === 'webm' ? 'opus' : 'mp4a.40.2');
+  }
+  return { ext, vcodec, acodec };
+}
+
+async function fetchYouTubeRawInfoViaYoutubei(
+  videoId: string,
+  clientPref: YoutubeiClientPreference = adminConfig.youtubeEngine.youtubeiClient
+): Promise<{ rawInfo: Record<string, unknown>; clientUsed: YoutubeiTypes.InnerTubeClient }> {
+  const { yt, cookieHeader } = await getSharedYoutubeiSession();
+  const poToken = await fetchBgutilPoTokenForVideo(videoId);
+
+  const clientChain: YoutubeiTypes.InnerTubeClient[] =
+    clientPref !== 'AUTO'
+      ? [clientPref as YoutubeiTypes.InnerTubeClient]
+      : cookieHeader
+        ? ['TV', 'MWEB', 'WEB', 'ANDROID_VR', 'ANDROID', 'WEB_EMBEDDED']
+        : ['TV', 'MWEB', 'ANDROID_VR', 'ANDROID', 'WEB', 'WEB_EMBEDDED'];
+
+  let lastError: Error | null = null;
+  let lastBotError: Error | null = null;
+
+  for (const client of clientChain) {
+    try {
+      const info = await yt.getBasicInfo(videoId, {
+        client,
+        ...(poToken ? { po_token: poToken } : {}),
+      });
+
+      const playability = info.playability_status;
+      if (playability?.status && playability.status !== 'OK') {
+        const reason =
+          (typeof playability.reason === 'string' && playability.reason.trim()) ||
+          `Video unplayable (${playability.status})`;
+        const err = new Error(reason);
+        if (isYouTubeBotOrRateLimitError(err)) lastBotError = err;
+        lastError = err;
+        continue;
+      }
+
+      const rawFormats = [
+        ...(info.streaming_data?.formats || []),
+        ...(info.streaming_data?.adaptive_formats || []),
+      ];
+
+      const ua = getYoutubeiClientUserAgent(client);
+      const canAttachCookie =
+        Boolean(cookieHeader) && (client === 'WEB' || client === 'MWEB' || client === 'TV' || client === 'WEB_EMBEDDED');
+      const httpHeaders: Record<string, string> = {
+        'User-Agent': ua,
+        ...(canAttachCookie ? { Cookie: cookieHeader } : {}),
+        ...(client === 'WEB' || client === 'MWEB' || client === 'WEB_EMBEDDED'
+          ? { Origin: 'https://www.youtube.com', Referer: 'https://www.youtube.com/' }
+          : {}),
+      };
+
+      const decipheredFormats = (
+        await Promise.all(
+          rawFormats.map(async (fmt): Promise<Record<string, unknown> | null> => {
+            let finalUrl = '';
+            try {
+              finalUrl = await fmt.decipher(yt.session.player);
+            } catch {
+              finalUrl = typeof fmt.url === 'string' ? fmt.url : '';
+            }
+            if (!finalUrl || !/^https?:\/\//i.test(finalUrl)) return null;
+
+            const { ext, vcodec, acodec } = parseMimeExtAndCodecs(fmt.mime_type, fmt.has_video, fmt.has_audio);
+            const tbrKbps = typeof fmt.bitrate === 'number' && fmt.bitrate > 0 ? Math.round(fmt.bitrate / 1000) : null;
+            const audioTrack = fmt.audio_track;
+            const langCode =
+              (typeof fmt.language === 'string' && fmt.language.trim()) ||
+              (audioTrack?.id ? audioTrack.id.split('.')[0] : '') ||
+              undefined;
+
+            const noteParts: string[] = [];
+            if (fmt.quality_label) noteParts.push(fmt.quality_label);
+            if (audioTrack?.display_name) noteParts.push(audioTrack.display_name);
+
+            return {
+              format_id: String(fmt.itag),
+              url: finalUrl,
+              ext,
+              protocol: 'https',
+              vcodec,
+              acodec,
+              width: typeof fmt.width === 'number' ? fmt.width : null,
+              height: typeof fmt.height === 'number' ? fmt.height : null,
+              fps: typeof fmt.fps === 'number' ? fmt.fps : null,
+              format_note: noteParts.join(' · ') || fmt.audio_quality || '',
+              filesize: typeof fmt.content_length === 'number' && fmt.content_length > 0 ? fmt.content_length : null,
+              tbr: tbrKbps,
+              abr: !fmt.has_video && fmt.has_audio ? tbrKbps : null,
+              language: langCode,
+              language_preference: audioTrack?.audio_is_default ? 10 : 0,
+              http_headers: httpHeaders,
+            };
+          })
+        )
+      ).filter((x): x is Record<string, unknown> => x !== null);
+
+      const hlsUrl =
+        typeof info.streaming_data?.hls_manifest_url === 'string'
+          ? info.streaming_data.hls_manifest_url.trim()
+          : '';
+      if (decipheredFormats.length === 0 && hlsUrl && /^https?:\/\//i.test(hlsUrl)) {
+        decipheredFormats.push({
+          format_id: 'hls',
+          url: hlsUrl,
+          ext: 'mp4',
+          protocol: 'm3u8_native',
+          vcodec: 'avc1',
+          acodec: 'mp4a.40.2',
+          width: 1920,
+          height: 1080,
+          format_note: '1080p',
+          http_headers: httpHeaders,
+        });
+      }
+
+      if (decipheredFormats.length === 0) {
+        lastError = new Error(`youtubei.js (${client}) returned no playable stream formats`);
+        continue;
+      }
+
+      const subtitles: Record<string, Array<{ ext: string; url: string; name?: string }>> = {};
+      const automaticCaptions: Record<string, Array<{ ext: string; url: string; name?: string }>> = {};
+      const captionTracks = info.captions?.caption_tracks || [];
+      for (const track of captionTracks) {
+        const lang = typeof track.language_code === 'string' ? track.language_code.trim() : '';
+        const base = typeof track.base_url === 'string' ? track.base_url.trim() : '';
+        if (!lang || !/^https?:\/\//i.test(base)) continue;
+        let vttUrl = base;
+        try {
+          const u = new URL(base);
+          if (!u.searchParams.has('fmt')) u.searchParams.set('fmt', 'vtt');
+          vttUrl = u.toString();
+        } catch {}
+        const entry = {
+          ext: 'vtt',
+          url: vttUrl,
+          name: track.name?.toString() || lang,
+        };
+        if (track.kind === 'asr') {
+          (automaticCaptions[lang] ||= []).push(entry);
+        } else {
+          (subtitles[lang] ||= []).push(entry);
+        }
+      }
+
+      const thumbs = info.basic_info.thumbnail || [];
+      const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+      let maxW = 0;
+      let maxH = 0;
+      for (const f of decipheredFormats) {
+        const w = typeof f.width === 'number' ? f.width : 0;
+        const h = typeof f.height === 'number' ? f.height : 0;
+        if (h > maxH) {
+          maxH = h;
+          maxW = w;
+        }
+      }
+
+      return {
+        clientUsed: client,
+        rawInfo: {
+          id: videoId,
+          title: info.basic_info.title || `Media Clip (${videoId})`,
+          uploader: info.basic_info.author || info.basic_info.channel?.name || 'YouTube',
+          channel: info.basic_info.channel?.name || info.basic_info.author || 'YouTube',
+          duration: typeof info.basic_info.duration === 'number' ? info.basic_info.duration : null,
+          thumbnail: bestThumb,
+          width: maxW || null,
+          height: maxH || null,
+          formats: decipheredFormats,
+          subtitles,
+          automatic_captions: automaticCaptions,
+          _engineUsed: 'youtubei',
+          _clientUsed: client,
+        },
+      };
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err || 'youtubei.js failed'));
+      if (isYouTubeBotOrRateLimitError(e)) lastBotError = e;
+      lastError = e;
+    }
+  }
+
+  throw lastBotError || lastError || new Error('youtubei.js failed to resolve video info');
+}
+
+function convertYtdlCoreInfoToRawInfo(
+  videoId: string,
+  info: Awaited<ReturnType<typeof ytdl.getInfo>>
+): Record<string, unknown> {
+  const details = info.videoDetails;
+  const thumbs = details.thumbnails || [];
+  const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const formats: Array<Record<string, unknown>> = [];
+  let maxW = 0;
+  let maxH = 0;
+
+  for (const f of info.formats) {
+    if (!f.url || !/^https?:\/\//i.test(f.url)) continue;
+    const w = typeof f.width === 'number' ? f.width : null;
+    const h = typeof f.height === 'number' ? f.height : null;
+    if (h && h > maxH) {
+      maxH = h;
+      maxW = w || 0;
+    }
+    const codecsStr = typeof f.codecs === 'string' ? f.codecs : '';
+    const codecParts = codecsStr.split(',').map((s) => s.trim()).filter(Boolean);
+    const vcodec = f.hasVideo ? codecParts[0] || 'avc1' : 'none';
+    const acodec = f.hasAudio ? (f.hasVideo ? codecParts[1] || 'mp4a.40.2' : codecParts[0] || 'mp4a.40.2') : 'none';
+    const ext = f.container || (f.hasVideo ? 'mp4' : 'm4a');
+    formats.push({
+      format_id: String(f.itag),
+      url: f.url,
+      ext,
+      protocol: 'https',
+      vcodec,
+      acodec,
+      width: w,
+      height: h,
+      fps: typeof f.fps === 'number' ? f.fps : null,
+      format_note: f.qualityLabel || '',
+      filesize: Number(f.contentLength || 0) || null,
+      tbr: typeof f.bitrate === 'number' && f.bitrate > 0 ? Math.round(f.bitrate / 1000) : null,
+      abr: !f.hasVideo && f.hasAudio && typeof f.audioBitrate === 'number' ? f.audioBitrate : null,
+      http_headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+    });
+  }
+
+  const subtitles: Record<string, Array<{ ext: string; url: string; name?: string }>> = {};
+  const automaticCaptions: Record<string, Array<{ ext: string; url: string; name?: string }>> = {};
+  const captionTracks = Array.isArray(info.captionTracks) ? info.captionTracks : [];
+  for (const track of captionTracks) {
+    const lang = track.languageCode;
+    const base = track.url;
+    if (!lang || !base || !/^https?:\/\//i.test(base)) continue;
+    let vttUrl = base;
+    try {
+      const u = new URL(base);
+      if (!u.searchParams.has('fmt')) u.searchParams.set('fmt', 'vtt');
+      vttUrl = u.toString();
+    } catch {}
+    const label = track.name || lang;
+    const entry = { ext: 'vtt', url: vttUrl, name: label };
+    if (track.isAutoGenerated) (automaticCaptions[lang] ||= []).push(entry);
+    else (subtitles[lang] ||= []).push(entry);
+  }
+
+  return {
+    id: videoId,
+    title: details.title || `Media Clip (${videoId})`,
+    uploader: details.author?.name || 'YouTube',
+    channel: details.author?.name || 'YouTube',
+    duration: Number(details.lengthSeconds) || null,
+    thumbnail: bestThumb,
+    width: maxW || null,
+    height: maxH || null,
+    formats,
+    subtitles,
+    automatic_captions: automaticCaptions,
+    _engineUsed: 'ytdl-core',
+  };
+}
+
+async function fetchYouTubeRawInfoViaYtDlp(videoId: string): Promise<Record<string, unknown>> {
+  const runner = await getYtDlpRunner();
+  if (!runner) {
+    throw new Error('yt-dlp is not installed on this server.');
+  }
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const { extraArgs, env } = await getYtDlpAuthAndProxy();
+  const args = insertBeforeDoubleDash(
+    buildYtDlpArgs(['--dump-single-json', '--no-playlist', '--playlist-items', '1', '--no-warnings', '--', watchUrl], {
+      isYouTube: true,
+    }),
+    extraArgs
+  );
+  const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
+    timeout: 40000,
+    maxBuffer: 8 * 1024 * 1024,
+    env,
+  });
+  const parsedJson = JSON.parse(stdout) as Record<string, unknown> & {
+    entries?: Array<Record<string, unknown>>;
+  };
+  const entry = Array.isArray(parsedJson.entries) && parsedJson.entries.length > 0 ? parsedJson.entries[0] : parsedJson;
+  return { ...entry, _engineUsed: 'yt-dlp' };
+}
+
+async function resolveYouTubeRawInfoWithEngine(
+  videoId: string,
+  overrideEngine?: Partial<AdminYouTubeEngineConfig>
+): Promise<{
+  info: Record<string, unknown>;
+  engineUsed: 'youtubei' | 'yt-dlp' | 'ytdl-core';
+  clientUsed?: string;
+  fallbackReason?: string;
+}> {
+  const cfg = overrideEngine
+    ? normalizeYouTubeEngineConfig({ ...adminConfig.youtubeEngine, ...overrideEngine })
+    : adminConfig.youtubeEngine;
+  const xrayActive = Boolean(adminConfig.xray.enabled && xrayState.running);
+
+  const engineOrder: Array<'youtubei' | 'yt-dlp' | 'ytdl-core'> =
+    cfg.mode === 'youtubei'
+      ? ['youtubei']
+      : cfg.mode === 'yt-dlp'
+        ? ['yt-dlp']
+        : cfg.mode === 'ytdl-core'
+          ? ['ytdl-core']
+          : cfg.primaryInAuto === 'yt-dlp'
+            ? ['yt-dlp', 'youtubei', ...(xrayActive ? [] : (['ytdl-core'] as const))]
+            : ['youtubei', 'yt-dlp', ...(xrayActive ? [] : (['ytdl-core'] as const))];
+
+  let firstError: unknown = null;
+  let fallbackReason: string | undefined;
+
+  for (let i = 0; i < engineOrder.length; i++) {
+    const engine = engineOrder[i];
+    try {
+      if (engine === 'youtubei') {
+        const { rawInfo, clientUsed } = await fetchYouTubeRawInfoViaYoutubei(videoId, cfg.youtubeiClient);
+        return { info: rawInfo, engineUsed: 'youtubei', clientUsed, ...(fallbackReason ? { fallbackReason } : {}) };
+      }
+      if (engine === 'yt-dlp') {
+        const rawInfo = await fetchYouTubeRawInfoViaYtDlp(videoId);
+        return { info: rawInfo, engineUsed: 'yt-dlp', ...(fallbackReason ? { fallbackReason } : {}) };
+      }
+      const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      const ytdlInfo = await ytdl.getInfo(watchUrl);
+      const rawInfo = convertYtdlCoreInfoToRawInfo(videoId, ytdlInfo);
+      return { info: rawInfo, engineUsed: 'ytdl-core', ...(fallbackReason ? { fallbackReason } : {}) };
+    } catch (err) {
+      if (!firstError) firstError = err;
+      const msg = err instanceof Error ? err.message : String(err || `${engine} failed`);
+      if (i === 0 && engineOrder.length > 1) {
+        fallbackReason = `${engine}: ${msg}`;
+      }
+      const isBot = isYouTubeBotOrRateLimitError(err);
+      if (isBot && !cfg.allowBotFallback) {
+        throw err;
+      }
+      if (i < engineOrder.length - 1) {
+        appendAppLog('info', 'youtube', `${engine} failed for ${videoId}, trying next engine (${engineOrder[i + 1]}): ${msg}`);
+      }
+    }
+  }
+
+  throw firstError instanceof Error ? firstError : new Error(String(firstError || 'YouTube extraction failed'));
 }
 
 function findSubtitleUrlFromRawInfo(
@@ -11820,6 +12942,7 @@ async function startServer() {
       'tiktok',
       'x',
       'pinterest',
+      'aparat',
       'telegram',
       'other',
     ];
@@ -12117,6 +13240,7 @@ async function startServer() {
           streamResolve: streamResolveCache.size,
           instagramInfo: instagramInfoCache.size,
           pinterestResolve: pinterestResolveCache.size,
+          aparatResolve: aparatResolveCache.size,
           telegramResolved: telegramResolvedFileCache.size,
         },
       },
@@ -12149,6 +13273,12 @@ async function startServer() {
           };
         })(),
         youtubeCookiesConfigured: Boolean(adminConfig.youtubeCookies && adminConfig.youtubeCookies.trim()),
+        youtubeEngine: {
+          mode: adminConfig.youtubeEngine.mode,
+          primaryInAuto: adminConfig.youtubeEngine.primaryInAuto,
+          youtubeiClient: adminConfig.youtubeEngine.youtubeiClient,
+          allowBotFallback: adminConfig.youtubeEngine.allowBotFallback,
+        },
         logs: {
           total: appLogBuffer.length,
           info: logInfo,
@@ -12672,6 +13802,105 @@ async function startServer() {
       res.json({
         success: false,
         error: err instanceof Error ? err.message : 'Failed to mint PO Token',
+      });
+    }
+  });
+
+  // YouTube Download Engine settings (admin only)
+  app.get('/api/admin/youtube-engine', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const runner = await getYtDlpRunner();
+    res.json({
+      ...adminConfig.youtubeEngine,
+      ytDlpAvailable: Boolean(runner),
+      xrayRunning: Boolean(adminConfig.xray.enabled && xrayState.running),
+      potRunning: Boolean(adminConfig.potProvider.enabled && (adminConfig.potProvider.mode === 'external' || bgutilState.running)),
+      cookiesConfigured: Boolean(adminConfig.youtubeCookies && adminConfig.youtubeCookies.trim()),
+    });
+  });
+
+  app.put('/api/admin/youtube-engine', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<AdminYouTubeEngineConfig>;
+    adminConfig.youtubeEngine = normalizeYouTubeEngineConfig({
+      mode: body.mode ?? adminConfig.youtubeEngine.mode,
+      primaryInAuto: body.primaryInAuto ?? adminConfig.youtubeEngine.primaryInAuto,
+      youtubeiClient: body.youtubeiClient ?? adminConfig.youtubeEngine.youtubeiClient,
+      allowBotFallback:
+        typeof body.allowBotFallback === 'boolean'
+          ? body.allowBotFallback
+          : adminConfig.youtubeEngine.allowBotFallback,
+    });
+    saveAdminConfig(adminConfig);
+    resetYouTubeCachesAndCooldown();
+    appendAppLog(
+      'info',
+      'youtube',
+      `YouTube engine updated: mode=${adminConfig.youtubeEngine.mode}, primary=${adminConfig.youtubeEngine.primaryInAuto}, client=${adminConfig.youtubeEngine.youtubeiClient}`
+    );
+    const runner = await getYtDlpRunner();
+    res.json({
+      success: true,
+      ...adminConfig.youtubeEngine,
+      ytDlpAvailable: Boolean(runner),
+      xrayRunning: Boolean(adminConfig.xray.enabled && xrayState.running),
+      potRunning: Boolean(adminConfig.potProvider.enabled && (adminConfig.potProvider.mode === 'external' || bgutilState.running)),
+      cookiesConfigured: Boolean(adminConfig.youtubeCookies && adminConfig.youtubeCookies.trim()),
+    });
+  });
+
+  app.post('/api/admin/youtube-engine/test', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.authUser!;
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<AdminYouTubeEngineConfig> & { url?: string };
+    const testUrl =
+      typeof body.url === 'string' && body.url.trim()
+        ? body.url.trim()
+        : adminConfig.xray.testYoutubeUrl || DEFAULT_XRAY_TEST_YOUTUBE_URL;
+    let videoId: string | null = null;
+    try {
+      const parsed = new URL(testUrl);
+      videoId = extractYouTubeId(parsed);
+    } catch {}
+    if (!videoId) {
+      res.status(400).json({ success: false, error: 'Invalid YouTube test URL.' });
+      return;
+    }
+    const started = Date.now();
+    try {
+      const override: Partial<AdminYouTubeEngineConfig> = {};
+      if (body.mode) override.mode = body.mode;
+      if (body.primaryInAuto) override.primaryInAuto = body.primaryInAuto;
+      if (body.youtubeiClient) override.youtubeiClient = body.youtubeiClient;
+      if (typeof body.allowBotFallback === 'boolean') override.allowBotFallback = body.allowBotFallback;
+
+      const resolved = await resolveYouTubeRawInfoWithEngine(videoId, override);
+      const qualities = extractRealYouTubeQualitiesFromRawInfo(resolved.info);
+      res.json({
+        success: true,
+        engineUsed: resolved.engineUsed,
+        clientUsed: resolved.clientUsed || null,
+        fallbackReason: resolved.fallbackReason || null,
+        title: typeof resolved.info.title === 'string' ? resolved.info.title : videoId,
+        qualities,
+        latencyMs: Date.now() - started,
+      });
+    } catch (err) {
+      res.json({
+        success: false,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : 'Engine test failed',
       });
     }
   });
@@ -13415,6 +14644,8 @@ async function startServer() {
       headers.Referer = 'https://x.com/';
     } else if (/(?:pinterest\.[a-z.]+|pin\.it|pinimg\.com)$/i.test(parsed.hostname)) {
       headers.Referer = 'https://www.pinterest.com/';
+    } else if (/aparat\.com$/i.test(parsed.hostname)) {
+      headers.Referer = 'https://www.aparat.com/';
     }
 
     const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -14149,218 +15380,151 @@ async function startServer() {
         return;
       }
 
-      if (runner) {
-        let inflight = youtubeInspectInflight.get(inspectCacheKey);
-        if (!inflight) {
-          inflight = runPacedYouTubeTask(async () => {
-            const { extraArgs, env } = await getYtDlpAuthAndProxy();
-            const args = insertBeforeDoubleDash(
-              buildYtDlpArgs(['--dump-single-json', '--no-playlist', '--no-warnings', '--', targetUrlForInspect], {
-                isYouTube: true,
-              }),
-              extraArgs
-            );
-            const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
-              timeout: 45000,
-              maxBuffer: 8 * 1024 * 1024,
-              env,
-            });
-            const info = JSON.parse(stdout) as Record<string, unknown> & {
-              title?: string;
-              uploader?: string;
-              channel?: string;
-              creator?: string;
-              duration?: number;
-              thumbnail?: string;
-            };
+      let inflight = youtubeInspectInflight.get(inspectCacheKey);
+      if (!inflight) {
+        inflight = runPacedYouTubeTask(async () => {
+          const cachedRaw = youtubeRawInfoCache.get(inspectCacheKey);
+          let info: Record<string, unknown> & {
+            title?: string;
+            uploader?: string;
+            channel?: string;
+            creator?: string;
+            duration?: number;
+            thumbnail?: string;
+          };
+          let engineUsed: string | undefined;
+
+          if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
+            info = cachedRaw.info as typeof info;
+            engineUsed = typeof cachedRaw.info._engineUsed === 'string' ? cachedRaw.info._engineUsed : undefined;
+          } else {
+            const resolved = await resolveYouTubeRawInfoWithEngine(ytId);
+            info = resolved.info as typeof info;
+            engineUsed = resolved.engineUsed;
             setBoundedCache(
               youtubeRawInfoCache,
               inspectCacheKey,
               { info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
               80
             );
-            const tracks = extractYtDlpTracks(info);
-            const qs = extractYtDlpQualitiesAndSizes(info);
-            const rawThumb =
-              typeof info.thumbnail === 'string' && info.thumbnail
-                ? info.thumbnail
-                : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-            const infoWidth = typeof info.width === 'number' ? info.width : 0;
-            const infoHeight = typeof info.height === 'number' ? info.height : 0;
-            const isVertical =
-              isYouTubeShortsUrl(parsed) || (infoWidth > 0 && infoHeight > 0 && infoHeight > infoWidth);
-            const payload: Record<string, unknown> = {
-              title: info.title || 'Media Stream',
-              author: info.uploader || info.channel || info.creator || parsed.hostname,
-              durationSeconds: typeof info.duration === 'number' ? info.duration : null,
-              thumbnail: maybeProxySocialThumbnail(rawThumb, parsed),
-              providerGlow: 'red',
-              isVertical,
-              qualities: qs.qualities,
-              qualitySizes: qs.qualitySizes,
-              engineMode: 'live',
-              audioTracks: tracks.audioTracks,
-              manualSubtitles: tracks.manualSubtitles,
-              autoSubtitles: tracks.autoSubtitles,
-            };
-            setBoundedCache(
-              youtubeInspectCache,
-              inspectCacheKey,
-              { payload, expiresAt: Date.now() + YOUTUBE_INSPECT_CACHE_TTL_MS },
-              100
-            );
-            return payload;
-          });
-          youtubeInspectInflight.set(inspectCacheKey, inflight);
-        }
-
-        let ytInspectErrorMessage = '';
-        try {
-          const payload = await inflight;
-          res.json(payload);
-          return;
-        } catch (ytErr) {
-          ytInspectErrorMessage = ytErr instanceof Error ? ytErr.message : String(ytErr || 'yt-dlp inspection failed');
-          appendAppLog('warn', 'youtube', `yt-dlp inspect failed for ${ytId}: ${ytInspectErrorMessage}`);
-          if (isYouTubeBotOrRateLimitError(ytErr)) {
-            recordYouTubeRateLimit(fp);
-            res.status(429).json({
-              error: 'This video is temporarily unavailable. Please try again in a moment.',
-              code: 'YOUTUBE_AUTH_REQUIRED',
-            });
-            return;
           }
-          // When Xray is active, never fall back to unproxied ytdl-core/fetch which leaks the raw server IP
-          if (adminConfig.xray.enabled && xrayState.running) {
-            res.status(422).json({
-              error: sanitizePublicMediaError(ytInspectErrorMessage, 'Could not inspect this video. Please try again.'),
-            });
-            return;
-          }
-        } finally {
-          youtubeInspectInflight.delete(inspectCacheKey);
-        }
 
-        // Fallback to @distube/ytdl-core only when yt-dlp had a non-bot failure without Xray
-        const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
-        try {
-          const info = await ytdl.getInfo(watchUrl);
-          const details = info.videoDetails;
-          const qs = extractYtdlQualitiesAndSizes(info);
-
-          const thumbs = details.thumbnails || [];
-          const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-          const tracks = extractYtdlTracks(info);
+          const tracks = extractYtDlpTracks(info);
+          const qs = extractYtDlpQualitiesAndSizes(info);
+          const rawThumb =
+            typeof info.thumbnail === 'string' && info.thumbnail
+              ? info.thumbnail
+              : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+          const infoWidth = typeof info.width === 'number' ? info.width : 0;
+          const infoHeight = typeof info.height === 'number' ? info.height : 0;
           const isVertical =
-            isYouTubeShortsUrl(parsed) ||
-            info.formats.some((f: VideoFormat) => (f.width || 0) > 0 && (f.height || 0) > (f.width || 0));
-
-          res.json({
-            title: details.title || `Media Clip (${ytId})`,
-            author: details.author?.name || 'Media Creator',
-            durationSeconds: Number(details.lengthSeconds) || null,
-            thumbnail: bestThumb,
+            isYouTubeShortsUrl(parsed) || (infoWidth > 0 && infoHeight > 0 && infoHeight > infoWidth);
+          const payload: Record<string, unknown> = {
+            title: info.title || 'Media Stream',
+            author: info.uploader || info.channel || info.creator || parsed.hostname,
+            durationSeconds: typeof info.duration === 'number' ? info.duration : null,
+            thumbnail: maybeProxySocialThumbnail(rawThumb, parsed),
             providerGlow: 'red',
             isVertical,
             qualities: qs.qualities,
             qualitySizes: qs.qualitySizes,
             engineMode: 'live',
+            ...(engineUsed ? { engineUsed } : {}),
             audioTracks: tracks.audioTracks,
             manualSubtitles: tracks.manualSubtitles,
             autoSubtitles: tracks.autoSubtitles,
-          });
-          return;
-        } catch (ytdlErr) {
-          const ytdlMsg = ytdlErr instanceof Error ? ytdlErr.message : String(ytdlErr || '');
-          appendAppLog('warn', 'youtube', `ytdl-core inspect fallback failed for ${ytId}: ${ytdlMsg}`);
-          res.status(422).json({
-            error: sanitizePublicMediaError(
-              ytInspectErrorMessage || ytdlMsg,
-              'Could not read video details. Check the link and try again.'
-            ),
-          });
-          return;
-        }
+          };
+          setBoundedCache(
+            youtubeInspectCache,
+            inspectCacheKey,
+            { payload, expiresAt: Date.now() + YOUTUBE_INSPECT_CACHE_TTL_MS },
+            100
+          );
+          return payload;
+        });
+        youtubeInspectInflight.set(inspectCacheKey, inflight);
       }
 
-      // When yt-dlp is not installed on the host, try @distube/ytdl-core then oEmbed preview
-      const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
+      let ytInspectErrorMessage = '';
       try {
-        const info = await ytdl.getInfo(watchUrl);
-        const details = info.videoDetails;
-        const qs = extractYtdlQualitiesAndSizes(info);
-
-        const thumbs = details.thumbnails || [];
-        const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-        const tracks = extractYtdlTracks(info);
-        const isVertical =
-          isYouTubeShortsUrl(parsed) ||
-          info.formats.some((f: VideoFormat) => (f.width || 0) > 0 && (f.height || 0) > (f.width || 0));
-
-        res.json({
-          title: details.title || `Media Clip (${ytId})`,
-          author: details.author?.name || 'Media Creator',
-          durationSeconds: Number(details.lengthSeconds) || null,
-          thumbnail: bestThumb,
-          providerGlow: 'red',
-          isVertical,
-          qualities: qs.qualities,
-          qualitySizes: qs.qualitySizes,
-          engineMode: 'live',
-          audioTracks: tracks.audioTracks,
-          manualSubtitles: tracks.manualSubtitles,
-          autoSubtitles: tracks.autoSubtitles,
-        });
+        const payload = await inflight;
+        res.json(payload);
         return;
-      } catch {
-        // Fall back to oEmbed metadata (single lightweight endpoint)
-        let title = `Media Clip (${ytId})`;
-        let author = 'Media Creator';
-        let thumbnail = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-        let oembedOk = false;
-
-        try {
-          const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
-          const oembedRes = await fetch(oembedUrl, { signal: AbortSignal.timeout(5000) });
-          if (oembedRes.ok) {
-            const data = (await oembedRes.json()) as {
-              title?: string;
-              author_name?: string;
-              thumbnail_url?: string;
-            };
-            if (data.title) {
-              title = data.title;
-              oembedOk = true;
-            }
-            if (data.author_name) author = data.author_name;
-            if (data.thumbnail_url) thumbnail = data.thumbnail_url;
+      } catch (ytErr) {
+        ytInspectErrorMessage = ytErr instanceof Error ? ytErr.message : String(ytErr || 'YouTube inspection failed');
+        appendAppLog('warn', 'youtube', `YouTube inspect failed for ${ytId} (engine=${adminConfig.youtubeEngine.mode}): ${ytInspectErrorMessage}`);
+        if (isYouTubeBotOrRateLimitError(ytErr)) {
+          if (isYouTubeRateLimitError(ytErr)) {
+            recordYouTubeRateLimit(fp);
           }
-        } catch {
-          // Handled below
-        }
-
-        if (!oembedOk) {
-          res.status(422).json({
-            error: 'Could not find downloadable video details for this YouTube link.',
+          res.status(429).json({
+            error: 'This video is temporarily unavailable. Please try again in a moment.',
+            code: 'YOUTUBE_AUTH_REQUIRED',
           });
           return;
         }
+        // When Xray is active or an explicit engine is forced, surface the real error cleanly without unproxied fallback
+        if ((adminConfig.xray.enabled && xrayState.running) || adminConfig.youtubeEngine.mode !== 'auto') {
+          res.status(422).json({
+            error: sanitizePublicMediaError(ytInspectErrorMessage, 'Could not inspect this video. Please try again.'),
+          });
+          return;
+        }
+      } finally {
+        youtubeInspectInflight.delete(inspectCacheKey);
+      }
 
-        res.json({
-          title,
-          author,
-          durationSeconds: null,
-          thumbnail,
-          providerGlow: 'red',
-          isVertical: isYouTubeShortsUrl(parsed),
-          qualities: ['2160p', '1080p', '720p', '480p', '360p'],
-          engineMode: 'preview',
-          audioTracks: [],
-          manualSubtitles: [],
-          autoSubtitles: [],
+      // Lightweight oEmbed preview fallback only when mode === 'auto', Xray is off, and failure was non-bot
+      const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
+      let title = `Media Clip (${ytId})`;
+      let author = 'Media Creator';
+      let thumbnail = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+      let oembedOk = false;
+
+      try {
+        const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
+        const oembedRes = await fetch(oembedUrl, { signal: AbortSignal.timeout(5000) });
+        if (oembedRes.ok) {
+          const data = (await oembedRes.json()) as {
+            title?: string;
+            author_name?: string;
+            thumbnail_url?: string;
+          };
+          if (data.title) {
+            title = data.title;
+            oembedOk = true;
+          }
+          if (data.author_name) author = data.author_name;
+          if (data.thumbnail_url) thumbnail = data.thumbnail_url;
+        }
+      } catch {
+        // Handled below
+      }
+
+      if (!oembedOk) {
+        res.status(422).json({
+          error: sanitizePublicMediaError(
+            ytInspectErrorMessage,
+            'Could not find downloadable video details for this YouTube link.'
+          ),
         });
         return;
       }
+
+      res.json({
+        title,
+        author,
+        durationSeconds: null,
+        thumbnail,
+        providerGlow: 'red',
+        isVertical: isYouTubeShortsUrl(parsed),
+        qualities: ['2160p', '1080p', '720p', '480p', '360p'],
+        engineMode: 'preview',
+        audioTracks: [],
+        manualSubtitles: [],
+        autoSubtitles: [],
+      });
+      return;
     }
 
     if (isTikTokUrl(parsed)) {
@@ -14583,6 +15747,35 @@ async function startServer() {
       }
     }
 
+    if (isAparatUrl(parsed)) {
+      try {
+        const aparatInfo = await resolveAparatMedia(parsed);
+        const proxiedThumb = maybeProxySocialThumbnail(aparatInfo.thumbnail, parsed);
+        res.json({
+          title: aparatInfo.title,
+          author: aparatInfo.author,
+          durationSeconds: aparatInfo.durationSeconds,
+          thumbnail: proxiedThumb,
+          providerGlow: 'aparat',
+          isVertical: aparatInfo.isVertical,
+          mediaKind: 'video',
+          hasVideo: true,
+          qualities: aparatInfo.qualities,
+          qualitySizes: aparatInfo.qualitySizes,
+          engineMode: 'live',
+          audioTracks: [],
+          manualSubtitles: [],
+          autoSubtitles: [],
+        });
+        return;
+      } catch (aparatErr) {
+        res.status(422).json({
+          error: aparatErr instanceof Error ? aparatErr.message : 'Could not fetch Aparat video details.',
+        });
+        return;
+      }
+    }
+
     type DirectProbeResult = {
       statusCode: number;
       finalUrl: string;
@@ -14731,6 +15924,7 @@ async function startServer() {
       isTikTokUrl(parsed) ||
       isXUrl(parsed) ||
       isPinterestUrl(parsed) ||
+      isAparatUrl(parsed) ||
       Boolean(parseTelegramPostUrl(parsed));
 
     let preProbed: DirectProbeResult | null = null;
@@ -16067,6 +17261,94 @@ async function startServer() {
         }
       }
 
+      // 2e. Aparat pipeline (official API MP4 profiles -> HLS fallback -> MP3 extraction)
+      if (isAparatUrl(parsed)) {
+        let aparatResolved = await resolveAparatMedia(parsed);
+        let variant = selectAparatVariant(aparatResolved, job.quality);
+
+        const downloadAparatSourceToPath = async (destPath: string, maxPct: number) => {
+          try {
+            await downloadUrlFastToFile(variant.url, destPath, {
+              referer: 'https://www.aparat.com/',
+              concurrency: 6,
+              signal: abortController.signal,
+              onProgress: (dl, tot) => updateDlProgress(dl, tot, maxPct),
+            });
+          } catch (dlErr) {
+            const msg = dlErr instanceof Error ? dlErr.message : '';
+            if (/HTTP 403|HTTP 410|HTTP 404/i.test(msg)) {
+              aparatResolved = await resolveAparatMedia(parsed, true);
+              variant = selectAparatVariant(aparatResolved, job.quality);
+              await downloadUrlFastToFile(variant.url, destPath, {
+                referer: 'https://www.aparat.com/',
+                concurrency: 6,
+                signal: abortController.signal,
+                onProgress: (dl, tot) => updateDlProgress(dl, tot, maxPct),
+              });
+              return;
+            }
+            throw dlErr;
+          }
+        };
+
+        if (isAudio) {
+          const outMp3 = path.join(workDir, 'aparat_out.mp3');
+          if (variant.isHls) {
+            const { env } = await getYtDlpAuthAndProxy();
+            job.status = 'processing';
+            job.progress = 20;
+            await runFfmpegLocalFile(
+              ['-y', '-headers', 'Referer: https://www.aparat.com/\r\n', '-i', variant.url, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-metadata', `title=${sanitizeFilename(job.title)}`, '-f', 'mp3', outMp3],
+              job,
+              buildFfmpegProxyEnv(env)
+            );
+          } else {
+            const srcPath = path.join(workDir, 'aparat_src.mp4');
+            await downloadAparatSourceToPath(srcPath, 44);
+            job.status = 'processing';
+            job.progress = Math.max(job.progress, 48);
+            await runFfmpegLocalFile(
+              ['-y', '-i', srcPath, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-metadata', `title=${sanitizeFilename(job.title)}`, '-f', 'mp3', outMp3],
+              job
+            );
+            await fs.promises.rm(srcPath, { force: true }).catch(() => {});
+          }
+          await uploadTmpFileToLockedTelegramChannel(job, outMp3, {
+            ext: 'mp3',
+            mimeType: 'audio/mpeg',
+            progressStart: 52,
+            progressEnd: 99,
+          });
+          return;
+        }
+
+        const outMp4 = path.join(workDir, 'aparat_video.mp4');
+        if (variant.isHls) {
+          const { env } = await getYtDlpAuthAndProxy();
+          job.status = 'processing';
+          job.progress = 20;
+          await runFfmpegLocalFile(
+            ['-y', '-headers', 'Referer: https://www.aparat.com/\r\n', '-i', variant.url, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', outMp4],
+            job,
+            buildFfmpegProxyEnv(env)
+          );
+        } else {
+          await downloadAparatSourceToPath(outMp4, 48);
+          const stat = await fs.promises.stat(outMp4).catch(() => null);
+          if (!stat || stat.size <= 10_000 || !(await looksLikeMediaFile(outMp4, 'video'))) {
+            await fs.promises.rm(outMp4, { force: true }).catch(() => {});
+            throw new Error('Aparat video failed validation.');
+          }
+        }
+        await uploadTmpFileToLockedTelegramChannel(job, outMp4, {
+          ext: 'mp4',
+          mimeType: 'video/mp4',
+          progressStart: 50,
+          progressEnd: 99,
+        });
+        return;
+      }
+
       // Fast-path direct HTTP/HTTPS files, images, audio, and direct video links (non-social URLs)
       const tryDirectHttpToTelegram = async (): Promise<boolean> => {
         const probeHeaders: Record<string, string> = {
@@ -16150,7 +17432,8 @@ async function startServer() {
         isInstagramUrl(parsed) ||
         isTikTokUrl(parsed) ||
         isXUrl(parsed) ||
-        isPinterestUrl(parsed);
+        isPinterestUrl(parsed) ||
+        isAparatUrl(parsed);
 
       if (!isSocialOrYtDlpPlatform) {
         try {
@@ -16174,7 +17457,7 @@ async function startServer() {
                 : parsed.toString();
       const runner =
         tiktokClass?.kind === 'profile' || xUrlClass?.kind === 'profile' ? null : await getYtDlpRunner();
-      if (runner) {
+      if (runner || Boolean(ytId)) {
         const fp = ytId ? getYouTubeConfigFingerprint() : '';
         if (ytId) {
           const cooldownMs = getYouTubeCooldownRemainingMs(fp);
@@ -16218,6 +17501,44 @@ async function startServer() {
           const streamCacheKey = `${targetUrlForDl}::${targetH}::${audioFid || ''}::${fp}`;
 
           const resolveFreshInputs = async (): Promise<StreamInputSpec[]> => {
+            if (ytId) {
+              const resolvedEngine = await runPacedYouTubeTask(() => resolveYouTubeRawInfoWithEngine(ytId));
+              setBoundedCache(
+                youtubeRawInfoCache,
+                `${ytId}::${fp}`,
+                { info: resolvedEngine.info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+                80
+              );
+              if (isAudio) {
+                const audioSpec = resolveYouTubeAudioFromRawInfo(
+                  resolvedEngine.info,
+                  audioFid,
+                  buildUpstreamHeaders,
+                  extractCookieHeaderFromYtDlp
+                );
+                if (audioSpec) return [audioSpec];
+              } else {
+                const fromRaw = resolveYouTubeStreamFromRawInfo(
+                  resolvedEngine.info,
+                  targetHNum,
+                  audioFid,
+                  buildUpstreamHeaders,
+                  extractCookieHeaderFromYtDlp,
+                  isManifestOrIncompatibleFormat
+                );
+                if (fromRaw && fromRaw.inputs.length > 0) {
+                  setBoundedCache(streamResolveCache, streamCacheKey, fromRaw, 100);
+                  return fromRaw.inputs;
+                }
+              }
+              const allowYtDlpDump =
+                Boolean(runner) &&
+                (adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp');
+              if (!allowYtDlpDump) {
+                return [];
+              }
+            }
+            if (!runner) return [];
             const execDump = () =>
               execFileAsync(runner.cmd, [...runner.baseArgs, ...dumpArgs], {
                 timeout: 30000,
@@ -16344,7 +17665,9 @@ async function startServer() {
               inputs = await resolveFreshInputs();
             } catch (dumpErr) {
               if (ytId && isYouTubeBotOrRateLimitError(dumpErr)) {
-                recordYouTubeRateLimit(fp);
+                if (isYouTubeRateLimitError(dumpErr)) {
+                  recordYouTubeRateLimit(fp);
+                }
                 fatalBotError = dumpErr;
               }
               inputs = [];
@@ -16520,13 +17843,21 @@ async function startServer() {
             } catch (retryErr) {
               if (isFatalTelegramUploadError(retryErr)) throw retryErr;
               if (isYouTubeBotOrRateLimitError(retryErr)) {
-                recordYouTubeRateLimit(fp);
+                if (isYouTubeRateLimitError(retryErr)) {
+                  recordYouTubeRateLimit(fp);
+                }
                 throw retryErr;
               }
             }
           }
 
           // Fallback: yt-dlp directly into /tmp with concurrent fragments -> upload via CustomFile (workers: 16)
+          const canUseYtDlpCliFallback =
+            Boolean(runner) &&
+            (!ytId || adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp');
+          if (!canUseYtDlpCliFallback || !runner) {
+            throw new Error('Could not extract downloadable streams for this YouTube video with the selected engine.');
+          }
           const singleOut = path.join(workDir, isAudio ? 'yt_dl.mp3' : 'yt_dl.mp4');
           const ytdlpFallbackBase = isAudio
             ? ['-f', audioFmtSelector, '-x', '--audio-format', 'mp3', '-o', singleOut, '--newline', '--', targetUrlForDl]
@@ -17514,6 +18845,98 @@ async function startServer() {
         }
       }
 
+      if (isAparatUrl(parsed)) {
+        let aparatWorkDir = '';
+        const abortController = new AbortController();
+        const unregisterAbort = registerJobCancel(job, () => abortController.abort());
+        try {
+          aparatWorkDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'grovesave-aparat-'));
+          let aparatResolved = await resolveAparatMedia(parsed);
+          let variant = selectAparatVariant(aparatResolved, job.quality);
+
+          const downloadAparatCacheFile = async (destPath: string, maxPct: number) => {
+            const onProg = (dl: number, tot: number) => {
+              job.downloadedBytes = dl;
+              if (tot > 0) {
+                job.totalBytes = tot;
+                job.progress = Math.min(maxPct, Math.max(8, Math.floor((dl / tot) * maxPct)));
+              }
+            };
+            try {
+              await downloadUrlFastToFile(variant.url, destPath, {
+                referer: 'https://www.aparat.com/',
+                concurrency: 6,
+                signal: abortController.signal,
+                onProgress: onProg,
+              });
+            } catch (dlErr) {
+              const msg = dlErr instanceof Error ? dlErr.message : '';
+              if (/HTTP 403|HTTP 410|HTTP 404/i.test(msg)) {
+                aparatResolved = await resolveAparatMedia(parsed, true);
+                variant = selectAparatVariant(aparatResolved, job.quality);
+                await downloadUrlFastToFile(variant.url, destPath, {
+                  referer: 'https://www.aparat.com/',
+                  concurrency: 6,
+                  signal: abortController.signal,
+                  onProgress: onProg,
+                });
+                return;
+              }
+              throw dlErr;
+            }
+          };
+
+          if (isAudio) {
+            if (variant.isHls) {
+              const { env } = await getYtDlpAuthAndProxy();
+              job.status = 'processing';
+              job.progress = 45;
+              await runFfmpegLocalFile(
+                ['-y', '-headers', 'Referer: https://www.aparat.com/\r\n', '-i', variant.url, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-metadata', `title=${sanitizeFilename(job.title)}`, '-f', 'mp3', job.filePath],
+                job,
+                buildFfmpegProxyEnv(env)
+              );
+            } else {
+              const srcPath = path.join(aparatWorkDir, 'aparat_source.mp4');
+              await downloadAparatCacheFile(srcPath, 84);
+              job.status = 'processing';
+              job.progress = 90;
+              await runFfmpegLocalFile(
+                ['-y', '-i', srcPath, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-metadata', `title=${sanitizeFilename(job.title)}`, '-f', 'mp3', job.filePath],
+                job
+              );
+            }
+            await finalizeJobFile(job);
+            return;
+          }
+
+          if (variant.isHls) {
+            const { env } = await getYtDlpAuthAndProxy();
+            job.status = 'processing';
+            job.progress = 35;
+            await runFfmpegLocalFile(
+              ['-y', '-headers', 'Referer: https://www.aparat.com/\r\n', '-i', variant.url, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', job.filePath],
+              job,
+              buildFfmpegProxyEnv(env)
+            );
+          } else {
+            await downloadAparatCacheFile(job.filePath, 92);
+            const stat = await fs.promises.stat(job.filePath).catch(() => null);
+            if (!stat || stat.size <= 10_000 || !(await looksLikeMediaFile(job.filePath, 'video'))) {
+              await fs.promises.rm(job.filePath, { force: true }).catch(() => {});
+              throw new Error('Aparat video failed validation.');
+            }
+          }
+          await finalizeJobFile(job);
+          return;
+        } finally {
+          unregisterAbort();
+          if (aparatWorkDir) {
+            await fs.promises.rm(aparatWorkDir, { recursive: true, force: true }).catch(() => {});
+          }
+        }
+      }
+
       const tryDirectHttpToCache = async (): Promise<boolean> => {
         const abortController = new AbortController();
         const unregisterAbort = registerJobCancel(job, () => abortController.abort());
@@ -17614,7 +19037,8 @@ async function startServer() {
         isInstagramUrl(parsed) ||
         isTikTokUrl(parsed) ||
         isXUrl(parsed) ||
-        isPinterestUrl(parsed);
+        isPinterestUrl(parsed) ||
+        isAparatUrl(parsed);
 
       if (!isSocialOrYtDlpPlatform) {
         try {
@@ -17637,7 +19061,225 @@ async function startServer() {
                 : parsed.toString();
       const runner =
         tiktokClass?.kind === 'profile' || xUrlClass?.kind === 'profile' ? null : await getYtDlpRunner();
-      if (runner) {
+
+      if (ytId) {
+        const fp = getYouTubeConfigFingerprint();
+        const cooldownMs = getYouTubeCooldownRemainingMs(fp);
+        if (cooldownMs > 0) {
+          throw new Error(
+            `YouTube rate-limit protection active. Retry in ${Math.max(1, Math.ceil(cooldownMs / 1000))}s.`
+          );
+        }
+        const targetHNum = selectTargetHeight(job.quality);
+        const audioFid = job.audioFormatId;
+        const rawCacheKey = `${ytId}::${fp}`;
+        const streamCacheKey = `${targetUrlForDl}::${String(targetHNum)}::${audioFid || ''}::${fp}`;
+
+        let ytTmpDir = '';
+        const ytAbort = new AbortController();
+        const unregYtAbort = registerJobCancel(job, () => ytAbort.abort());
+        try {
+          ytTmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'grovesave-yt-cache-'));
+
+          const resolveSpecs = async (forceRefresh: boolean): Promise<{ specs: StreamInputSpec[]; usedCache: boolean }> => {
+            if (!forceRefresh && !isAudio) {
+              const cachedStream = streamResolveCache.get(streamCacheKey);
+              if (cachedStream && cachedStream.expiresAt > Date.now() && cachedStream.inputs.length > 0) {
+                return { specs: cachedStream.inputs, usedCache: true };
+              }
+            }
+            let rawInfo: Record<string, unknown> | null = null;
+            let usedCache = false;
+            if (!forceRefresh) {
+              const cachedRaw = youtubeRawInfoCache.get(rawCacheKey);
+              if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
+                rawInfo = cachedRaw.info;
+                usedCache = true;
+              } else if (cachedRaw) {
+                youtubeRawInfoCache.delete(rawCacheKey);
+              }
+            }
+            if (!rawInfo) {
+              const resolvedEngine = await runPacedYouTubeTask(() => resolveYouTubeRawInfoWithEngine(ytId));
+              rawInfo = resolvedEngine.info;
+              setBoundedCache(
+                youtubeRawInfoCache,
+                rawCacheKey,
+                { info: rawInfo, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+                80
+              );
+            }
+            if (isAudio) {
+              const audioSpec = resolveYouTubeAudioFromRawInfo(
+                rawInfo,
+                audioFid,
+                buildUpstreamHeaders,
+                extractCookieHeaderFromYtDlp
+              );
+              return { specs: audioSpec ? [audioSpec] : [], usedCache };
+            }
+            const fromRaw = resolveYouTubeStreamFromRawInfo(
+              rawInfo,
+              targetHNum,
+              audioFid,
+              buildUpstreamHeaders,
+              extractCookieHeaderFromYtDlp,
+              isManifestOrIncompatibleFormat
+            );
+            if (fromRaw && fromRaw.inputs.length > 0) {
+              setBoundedCache(streamResolveCache, streamCacheKey, fromRaw, 100);
+              return { specs: fromRaw.inputs, usedCache };
+            }
+            return { specs: [], usedCache };
+          };
+
+          const executeLocalWrite = async (specs: StreamInputSpec[]): Promise<boolean> => {
+            if (specs.length === 0) return false;
+            const updateLocalProg = (dl: number, tot: number, maxPct: number) => {
+              job.downloadedBytes = dl;
+              if (tot > 0) {
+                job.totalBytes = tot;
+                job.progress = Math.min(maxPct, Math.max(5, Math.floor((dl / tot) * maxPct)));
+              } else {
+                job.progress = Math.min(maxPct - 4, job.progress + 2);
+              }
+            };
+            if (specs.length === 1 && !isAudio && !isManifestOrIncompatibleFormat(specs[0])) {
+              const specExt = (specs[0].ext || '').toLowerCase();
+              if (specs[0].filesize) job.totalBytes = specs[0].filesize;
+              if (!specExt || specExt === 'mp4') {
+                await downloadUrlFastToFile(specs[0].url, job.filePath, {
+                  headers: specs[0].headers,
+                  concurrency: 8,
+                  signal: ytAbort.signal,
+                  onProgress: (dl, tot) => updateLocalProg(dl, tot || specs[0].filesize || 0, 95),
+                });
+              } else {
+                const rawPath = path.join(ytTmpDir, `single.${specExt}`);
+                await downloadUrlFastToFile(specs[0].url, rawPath, {
+                  headers: specs[0].headers,
+                  concurrency: 8,
+                  signal: ytAbort.signal,
+                  onProgress: (dl, tot) => updateLocalProg(dl, tot || specs[0].filesize || 0, 82),
+                });
+                job.status = 'processing';
+                job.progress = Math.max(job.progress, 86);
+                await runFfmpegLocalFile(buildFfmpegLocalMuxArgs(rawPath, null, specs, false, job.title, job.filePath), job);
+              }
+              await finalizeJobFile(job);
+              return true;
+            }
+            if (specs.length >= 2 && !isAudio && !specs.some(isManifestOrIncompatibleFormat)) {
+              const vPath = path.join(ytTmpDir, 'video.bin');
+              const aPath = path.join(ytTmpDir, 'audio.bin');
+              const estBytes = (specs[0].filesize || 0) + (specs[1].filesize || 0);
+              if (estBytes > 0) job.totalBytes = estBytes;
+              let vDl = 0;
+              let aDl = 0;
+              let vTot = specs[0].filesize || 0;
+              let aTot = specs[1].filesize || 0;
+              const reportDual = () => updateLocalProg(vDl + aDl, vTot + aTot || estBytes, 82);
+              await Promise.all([
+                downloadUrlFastToFile(specs[0].url, vPath, {
+                  headers: specs[0].headers,
+                  concurrency: 6,
+                  signal: ytAbort.signal,
+                  onProgress: (dl, tot) => {
+                    vDl = dl;
+                    if (tot > 0) vTot = tot;
+                    reportDual();
+                  },
+                }),
+                downloadUrlFastToFile(specs[1].url, aPath, {
+                  headers: specs[1].headers,
+                  concurrency: 4,
+                  signal: ytAbort.signal,
+                  onProgress: (dl, tot) => {
+                    aDl = dl;
+                    if (tot > 0) aTot = tot;
+                    reportDual();
+                  },
+                }),
+              ]);
+              job.status = 'processing';
+              job.progress = Math.max(job.progress, 86);
+              await runFfmpegLocalFile(buildFfmpegLocalMuxArgs(vPath, aPath, specs, false, job.title, job.filePath), job);
+              await finalizeJobFile(job);
+              return true;
+            }
+            if (isAudio && !isManifestOrIncompatibleFormat(specs[0])) {
+              const aPath = path.join(ytTmpDir, 'audio_src.bin');
+              if (specs[0].filesize) job.totalBytes = specs[0].filesize;
+              await downloadUrlFastToFile(specs[0].url, aPath, {
+                headers: specs[0].headers,
+                concurrency: 6,
+                signal: ytAbort.signal,
+                onProgress: (dl, tot) => updateLocalProg(dl, tot || specs[0].filesize || 0, 82),
+              });
+              job.status = 'processing';
+              job.progress = Math.max(job.progress, 86);
+              await runFfmpegLocalFile(buildFfmpegLocalMuxArgs(aPath, null, specs, true, job.title, job.filePath), job);
+              await finalizeJobFile(job);
+              return true;
+            }
+            const { env } = await getYtDlpAuthAndProxy();
+            const baseFfArgs = buildFfmpegStreamArgs(specs, isAudio, job.title);
+            const fileFfArgs = baseFfArgs.slice(0, -1);
+            const fragIdx = fileFfArgs.indexOf('frag_keyframe+empty_moov+default_base_moof');
+            if (fragIdx !== -1) fileFfArgs[fragIdx] = '+faststart';
+            fileFfArgs.push(job.filePath);
+            job.progress = Math.max(job.progress, 25);
+            await runFfmpegLocalFile(fileFfArgs, job, buildFfmpegProxyEnv(env));
+            await finalizeJobFile(job);
+            return true;
+          };
+
+          const firstAttempt = await resolveSpecs(false);
+          let completed = false;
+          if (firstAttempt.specs.length > 0) {
+            try {
+              completed = await executeLocalWrite(firstAttempt.specs);
+            } catch (dlErr) {
+              if (job.cancelled) throw dlErr;
+              if (firstAttempt.usedCache) {
+                streamResolveCache.delete(streamCacheKey);
+                youtubeRawInfoCache.delete(rawCacheKey);
+                const freshAttempt = await resolveSpecs(true);
+                completed = await executeLocalWrite(freshAttempt.specs);
+              } else {
+                throw dlErr;
+              }
+            }
+          }
+          if (completed) return;
+        } catch (ytLocalErr) {
+          if (job.cancelled) throw ytLocalErr;
+          if (isYouTubeBotOrRateLimitError(ytLocalErr)) {
+            if (isYouTubeRateLimitError(ytLocalErr)) recordYouTubeRateLimit(fp);
+            throw ytLocalErr;
+          }
+          const canFallBackToYtDlpCli =
+            Boolean(runner) &&
+            (adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp');
+          if (!canFallBackToYtDlpCli) {
+            throw ytLocalErr;
+          }
+          appendAppLog(
+            'warn',
+            'youtube',
+            `YouTube cache engine (${adminConfig.youtubeEngine.mode}) falling back to yt-dlp CLI for ${ytId}: ${
+              ytLocalErr instanceof Error ? ytLocalErr.message : 'failed'
+            }`
+          );
+        } finally {
+          unregYtAbort();
+          if (ytTmpDir) {
+            await fs.promises.rm(ytTmpDir, { recursive: true, force: true }).catch(() => {});
+          }
+        }
+      }
+
+      if (runner && (!ytId || adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp')) {
         const fp = ytId ? getYouTubeConfigFingerprint() : '';
         if (ytId) {
           const cooldownMs = getYouTubeCooldownRemainingMs(fp);
@@ -17725,7 +19367,7 @@ async function startServer() {
                 resolve();
               } else {
                 const err = new Error(stderr || `yt-dlp exited with code ${code}`);
-                if (ytId && isYouTubeBotOrRateLimitError(err)) {
+                if (ytId && isYouTubeRateLimitError(err)) {
                   recordYouTubeRateLimit(fp);
                 }
                 reject(err);
@@ -17882,177 +19524,6 @@ async function startServer() {
           if (workDir) {
             await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
           }
-        }
-      }
-
-      if (ytId) {
-        const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
-        let tempDir: string | null = null;
-        try {
-          const info = await ytdl.getInfo(watchUrl);
-
-          if (isAudio) {
-            const customAudioItag = job.audioFormatId ? Number(job.audioFormatId) : NaN;
-            const customAudioFormat = Number.isFinite(customAudioItag)
-              ? info.formats.find((f: VideoFormat) => f.itag === customAudioItag && f.hasAudio)
-              : undefined;
-            const audioFormat =
-              customAudioFormat ||
-              chooseFormat(info.formats, {
-                quality: Quality.HighestAudio,
-                filter: { hasAudio: true, hasVideo: false },
-              });
-            const totalHint = Number(audioFormat.contentLength) || null;
-            job.totalBytes = totalHint;
-
-            const audioStream = ytdl.download(info, { format: audioFormat });
-            audioStream.on('data', (chunk: Buffer) => {
-              job.downloadedBytes += chunk.byteLength;
-              if (totalHint && totalHint > 0) {
-                job.progress = Math.min(88, Math.round((job.downloadedBytes / totalHint) * 85));
-              } else {
-                job.progress = Math.min(82, job.progress + 3);
-              }
-            });
-
-            await new Promise<void>((resolve, reject) => {
-              const ff = spawn(
-                'ffmpeg',
-                [
-                  '-y',
-                  '-i', 'pipe:0',
-                  '-vn',
-                  '-c:a', 'libmp3lame',
-                  '-b:a', '192k',
-                  '-metadata', `title=${sanitizeFilename(job.title)}`,
-                  '-f', 'mp3',
-                  job.filePath,
-                ],
-                { shell: false }
-              );
-              audioStream.on('error', reject);
-              ff.stdin.on('error', () => {});
-              ff.on('error', reject);
-              ff.on('close', (code) => {
-                if (code === 0) resolve();
-                else reject(new Error('Audio conversion failed'));
-              });
-              audioStream.pipe(ff.stdin);
-            });
-
-            await finalizeJobFile(job);
-            return;
-          }
-
-          const targetH = selectTargetHeight(job.quality);
-          const customAudioItag = job.audioFormatId ? Number(job.audioFormatId) : NaN;
-          const customAudioFormat = Number.isFinite(customAudioItag)
-            ? info.formats.find((f: VideoFormat) => f.itag === customAudioItag && f.hasAudio)
-            : undefined;
-          const muxedFormats = info.formats
-            .filter((f: VideoFormat) => f.hasVideo && f.hasAudio && getVideoFormatResolution(f) <= targetH)
-            .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a));
-
-          const bestMuxed = muxedFormats[0];
-          if (!customAudioFormat && bestMuxed && getVideoFormatResolution(bestMuxed) >= targetH && bestMuxed.container === 'mp4') {
-            const totalHint = Number(bestMuxed.contentLength) || null;
-            job.totalBytes = totalHint;
-            const stream = ytdl.download(info, { format: bestMuxed });
-            stream.on('data', (chunk: Buffer) => {
-              job.downloadedBytes += chunk.byteLength;
-              if (totalHint && totalHint > 0) {
-                job.progress = Math.min(96, Math.round((job.downloadedBytes / totalHint) * 96));
-              } else {
-                job.progress = Math.min(92, job.progress + 3);
-              }
-            });
-            await pipeline(stream, fs.createWriteStream(job.filePath));
-            await finalizeJobFile(job);
-            return;
-          }
-
-          const videoCandidates = info.formats
-            .filter((f: VideoFormat) => f.hasVideo && !f.hasAudio && getVideoFormatResolution(f) <= targetH)
-            .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a));
-          const videoFormat = videoCandidates[0] || bestMuxed;
-          const audioFormat =
-            customAudioFormat ||
-            chooseFormat(info.formats, {
-              quality: Quality.HighestAudio,
-              filter: { hasAudio: true, hasVideo: false },
-            });
-
-          if (videoFormat && audioFormat && !videoFormat.hasAudio) {
-            tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'grovesave-'));
-            const vPath = path.join(tempDir, 'video.bin');
-            const aPath = path.join(tempDir, 'audio.bin');
-            const totalHint =
-              (Number(videoFormat.contentLength) || 0) + (Number(audioFormat.contentLength) || 0) || null;
-            job.totalBytes = totalHint;
-
-            const vStream = ytdl.download(info, { format: videoFormat });
-            const aStream = ytdl.download(info, { format: audioFormat });
-
-            const trackChunk = (chunk: Buffer) => {
-              job.downloadedBytes += chunk.byteLength;
-              if (totalHint && totalHint > 0) {
-                job.progress = Math.min(82, Math.round((job.downloadedBytes / totalHint) * 82));
-              } else {
-                job.progress = Math.min(78, job.progress + 2);
-              }
-            };
-            vStream.on('data', trackChunk);
-            aStream.on('data', trackChunk);
-
-            await Promise.all([
-              pipeline(vStream, fs.createWriteStream(vPath)),
-              pipeline(aStream, fs.createWriteStream(aPath)),
-            ]);
-
-            job.status = 'processing';
-            job.progress = 86;
-
-            await new Promise<void>((resolve, reject) => {
-              const ff = spawn(
-                'ffmpeg',
-                [
-                  '-y',
-                  '-i', vPath,
-                  '-i', aPath,
-                  '-c:v', 'copy',
-                  '-c:a', 'aac',
-                  '-b:a', '192k',
-                  '-movflags', '+faststart',
-                  '-f', 'mp4',
-                  job.filePath,
-                ],
-                { shell: false }
-              );
-              ff.on('error', reject);
-              ff.on('close', (code) => {
-                if (code === 0) resolve();
-                else reject(new Error('Mux failed'));
-              });
-            });
-
-            await fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-            await finalizeJobFile(job);
-            return;
-          } else if (videoFormat) {
-            const stream = ytdl.download(info, { format: videoFormat });
-            stream.on('data', (chunk: Buffer) => {
-              job.downloadedBytes += chunk.byteLength;
-              job.progress = Math.min(92, job.progress + 3);
-            });
-            await pipeline(stream, fs.createWriteStream(job.filePath));
-            await finalizeJobFile(job);
-            return;
-          }
-        } catch {
-          if (tempDir) {
-            await fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-          }
-          // Fall through to direct URL or preview container
         }
       }
 
@@ -18762,6 +20233,54 @@ async function startServer() {
         // Fall through to yt-dlp stream fallback
       }
     }
+    if (isAparatUrl(parsed)) {
+      try {
+        let aparatResolved = await resolveAparatMedia(parsed);
+        let variant = selectAparatVariant(aparatResolved, quality);
+        if (variant.isHls || startSeconds > 0) {
+          const { env } = await getYtDlpAuthAndProxy();
+          await spawnFfmpegStream(
+            [{ url: variant.url, headers: { Referer: 'https://www.aparat.com/' }, ...(variant.isHls ? {} : { ext: 'mp4' }) }],
+            env,
+            req,
+            res,
+            startSeconds
+          );
+          return;
+        }
+        try {
+          await proxyRemoteMediaWithRange(variant.url, req, res, { Referer: 'https://www.aparat.com/' });
+          return;
+        } catch (proxyErr) {
+          const msg = proxyErr instanceof Error ? proxyErr.message : '';
+          if (!res.headersSent && /HTTP 403|HTTP 410|HTTP 404/i.test(msg)) {
+            aparatResolved = await resolveAparatMedia(parsed, true);
+            variant = selectAparatVariant(aparatResolved, quality);
+            if (variant.isHls) {
+              const { env } = await getYtDlpAuthAndProxy();
+              await spawnFfmpegStream(
+                [{ url: variant.url, headers: { Referer: 'https://www.aparat.com/' } }],
+                env,
+                req,
+                res,
+                startSeconds
+              );
+              return;
+            }
+            await proxyRemoteMediaWithRange(variant.url, req, res, { Referer: 'https://www.aparat.com/' });
+            return;
+          }
+          throw proxyErr;
+        }
+      } catch (aparatStreamErr) {
+        if (!res.headersSent) {
+          res.status(502).json({
+            error: aparatStreamErr instanceof Error ? aparatStreamErr.message : 'Unable to stream Aparat video.',
+          });
+        }
+        return;
+      }
+    }
     const resolvedPinterestStreamMeta = isPinterestUrl(parsed) ? await resolvePinterestPinUrl(parsed) : null;
     const streamTargetUrl = resolvedXStreamUrl
       ? normalizeXUrl(resolvedXStreamUrl)
@@ -18778,7 +20297,7 @@ async function startServer() {
     let lastStreamError = '';
     let suppressYtdlFallback = Boolean(adminConfig.xray.enabled && xrayState.running);
 
-    if (runner) {
+    if (runner || Boolean(ytId)) {
       try {
         const { extraArgs, env } = await getYtDlpAuthAndProxy();
         const cfgFingerprint = ytId
@@ -18792,13 +20311,20 @@ async function startServer() {
           resolvedEntry = undefined;
         }
 
+        const rawKey = ytId ? `${ytId}::${cfgFingerprint}` : '';
         if (!resolvedEntry && ytId) {
-          let cachedRaw = youtubeRawInfoCache.get(`${ytId}::${cfgFingerprint}`);
+          let cachedRaw = youtubeRawInfoCache.get(rawKey);
           if (!cachedRaw || cachedRaw.expiresAt <= Date.now()) {
-            const qInflight = youtubeQualitiesInflight.get(`${ytId}::${cfgFingerprint}`);
-            if (qInflight) {
-              await qInflight.catch(() => null);
-              cachedRaw = youtubeRawInfoCache.get(`${ytId}::${cfgFingerprint}`);
+            const rawInflight = youtubeRawInfoInflight.get(rawKey);
+            if (rawInflight) {
+              await rawInflight.catch(() => null);
+              cachedRaw = youtubeRawInfoCache.get(rawKey);
+            } else {
+              const qInflight = youtubeQualitiesInflight.get(rawKey);
+              if (qInflight) {
+                await qInflight.catch(() => null);
+                cachedRaw = youtubeRawInfoCache.get(rawKey);
+              }
             }
           }
           if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
@@ -18815,7 +20341,7 @@ async function startServer() {
               resolvedEntry = fromRaw;
             }
           } else if (cachedRaw) {
-            youtubeRawInfoCache.delete(`${ytId}::${cfgFingerprint}`);
+            youtubeRawInfoCache.delete(rawKey);
           }
         }
 
@@ -18833,6 +20359,50 @@ async function startServer() {
           let inflight = streamInflightMap.get(cacheKey);
           if (!inflight) {
             const resolveTask = async (): Promise<ResolvedStreamEntry> => {
+              let entry: Record<string, unknown>;
+              if (ytId) {
+                let rawPromise = youtubeRawInfoInflight.get(rawKey);
+                if (!rawPromise) {
+                  rawPromise = runPacedYouTubeTask(async () => {
+                    const resolved = await resolveYouTubeRawInfoWithEngine(ytId);
+                    setBoundedCache(
+                      youtubeRawInfoCache,
+                      rawKey,
+                      { info: resolved.info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+                      80
+                    );
+                    return resolved.info;
+                  });
+                  youtubeRawInfoInflight.set(rawKey, rawPromise);
+                }
+                try {
+                  entry = await rawPromise;
+                } finally {
+                  if (youtubeRawInfoInflight.get(rawKey) === rawPromise) {
+                    youtubeRawInfoInflight.delete(rawKey);
+                  }
+                }
+                const fromRaw = resolveYouTubeStreamFromRawInfo(
+                  entry,
+                  targetH,
+                  audioFormatId,
+                  buildUpstreamHeaders,
+                  extractCookieHeaderFromYtDlp,
+                  isManifestOrIncompatibleFormat
+                );
+                if (fromRaw) {
+                  setBoundedCache(streamResolveCache, cacheKey, fromRaw, 100);
+                  return fromRaw;
+                }
+              }
+
+              const allowYtDlpFormatFallback =
+                Boolean(runner) &&
+                (!ytId || adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp');
+              if (!allowYtDlpFormatFallback || !runner) {
+                throw new Error('No playable stream URL found for this media.');
+              }
+
               const formatSelector = buildYtDlpVideoFormatSelector(targetH, {
                 audioFid: audioFormatId,
                 isTikTok,
@@ -18856,21 +20426,23 @@ async function startServer() {
                 ),
                 extraArgs
               );
-              const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
-                timeout: 30000,
-                maxBuffer: 8 * 1024 * 1024,
-                env,
-              });
+              const execFallback = () =>
+                execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
+                  timeout: 30000,
+                  maxBuffer: 8 * 1024 * 1024,
+                  env,
+                });
+              const { stdout } = ytId ? await runPacedYouTubeTask(execFallback) : await execFallback();
               const rawJson = JSON.parse(stdout) as Record<string, unknown> & {
                 entries?: Array<Record<string, unknown>>;
               };
-              const entry =
+              entry =
                 Array.isArray(rawJson.entries) && rawJson.entries.length > 0 ? rawJson.entries[0] : rawJson;
 
               if (ytId) {
                 setBoundedCache(
                   youtubeRawInfoCache,
-                  `${ytId}::${cfgFingerprint}`,
+                  rawKey,
                   { info: entry, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
                   80
                 );
@@ -18924,7 +20496,7 @@ async function startServer() {
               setBoundedCache(streamResolveCache, cacheKey, resolved, 100);
               return resolved;
             };
-            inflight = ytId ? runPacedYouTubeTask(resolveTask) : resolveTask();
+            inflight = resolveTask();
             streamInflightMap.set(cacheKey, inflight);
           }
 
@@ -18944,8 +20516,10 @@ async function startServer() {
             await proxyRemoteMediaWithRange(resolvedEntry.inputs[0].url, req, res, resolvedEntry.inputs[0].headers);
             return;
           } catch (proxyErr) {
-            streamResolveCache.delete(cacheKey);
-            if (ytId) youtubeRawInfoCache.delete(`${ytId}::${cfgFingerprint}`);
+            if (!req.destroyed && !res.writableEnded) {
+              streamResolveCache.delete(cacheKey);
+              if (ytId) youtubeRawInfoCache.delete(rawKey);
+            }
             throw proxyErr;
           }
         }
@@ -18954,14 +20528,18 @@ async function startServer() {
             await spawnFfmpegStream(resolvedEntry.inputs, env, req, res, startSeconds);
             return;
           } catch (ffErr) {
-            streamResolveCache.delete(cacheKey);
-            if (ytId) youtubeRawInfoCache.delete(`${ytId}::${cfgFingerprint}`);
+            if (!req.destroyed && !res.writableEnded) {
+              streamResolveCache.delete(cacheKey);
+              if (ytId) youtubeRawInfoCache.delete(rawKey);
+            }
             throw ffErr;
           }
         }
       } catch (err: unknown) {
         if (ytId && isYouTubeBotOrRateLimitError(err)) {
-          recordYouTubeRateLimit(getYouTubeConfigFingerprint());
+          if (isYouTubeRateLimitError(err)) {
+            recordYouTubeRateLimit(getYouTubeConfigFingerprint());
+          }
           suppressYtdlFallback = true;
         }
         const errObj = err as { stderr?: string; message?: string };
@@ -18995,83 +20573,6 @@ async function startServer() {
       } catch (fallbackErr) {
         if (!lastStreamError && fallbackErr instanceof Error) {
           lastStreamError = fallbackErr.message;
-        }
-        if (res.headersSent) return;
-      }
-    }
-
-    if (ytId && !suppressYtdlFallback) {
-      const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
-      try {
-        const info = await ytdl.getInfo(watchUrl);
-        const customItag = audioFormatId ? Number(audioFormatId) : NaN;
-        const customAudio = Number.isFinite(customItag)
-          ? info.formats.find((f: VideoFormat) => f.itag === customItag && f.hasAudio)
-          : undefined;
-        const muxed = info.formats
-          .filter((f: VideoFormat) => f.hasVideo && f.hasAudio && getVideoFormatResolution(f) <= targetH)
-          .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a))[0];
-
-        if (
-          !customAudio &&
-          muxed?.url &&
-          (targetH <= 360 || getVideoFormatResolution(muxed) >= Math.floor(targetH * 0.9))
-        ) {
-          if (startSeconds > 0) {
-            await spawnFfmpegStream(
-              [{ url: muxed.url, headers: buildUpstreamHeaders(), ext: muxed.container || 'mp4' }],
-              process.env,
-              req,
-              res,
-              startSeconds
-            );
-            return;
-          }
-          await proxyRemoteMediaWithRange(muxed.url, req, res);
-          return;
-        }
-
-        const videoFmt =
-          info.formats
-            .filter((f: VideoFormat) => f.hasVideo && !f.hasAudio && getVideoFormatResolution(f) <= targetH)
-            .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a))[0] || muxed;
-        const audioFmt =
-          customAudio ||
-          chooseFormat(info.formats, {
-            quality: Quality.HighestAudio,
-            filter: { hasAudio: true, hasVideo: false },
-          });
-
-        if (videoFmt?.url && audioFmt?.url) {
-          await spawnFfmpegStream(
-            [
-              { url: videoFmt.url, headers: buildUpstreamHeaders(), ext: videoFmt.container || 'mp4' },
-              { url: audioFmt.url, headers: buildUpstreamHeaders(), ext: audioFmt.container || 'm4a' },
-            ],
-            process.env,
-            req,
-            res,
-            startSeconds
-          );
-          return;
-        }
-        if (muxed?.url) {
-          if (startSeconds > 0) {
-            await spawnFfmpegStream(
-              [{ url: muxed.url, headers: buildUpstreamHeaders(), ext: muxed.container || 'mp4' }],
-              process.env,
-              req,
-              res,
-              startSeconds
-            );
-            return;
-          }
-          await proxyRemoteMediaWithRange(muxed.url, req, res);
-          return;
-        }
-      } catch (err) {
-        if (!lastStreamError && err instanceof Error) {
-          lastStreamError = err.message;
         }
         if (res.headersSent) return;
       }
@@ -19231,7 +20732,9 @@ async function startServer() {
             }
           } catch (subErr) {
             if (ytId && isYouTubeBotOrRateLimitError(subErr)) {
-              recordYouTubeRateLimit(fp);
+              if (isYouTubeRateLimitError(subErr)) {
+                recordYouTubeRateLimit(fp);
+              }
               suppressSubYtdlFallback = true;
             }
           } finally {
@@ -19420,6 +20923,71 @@ async function startServer() {
       }
     }
 
+    if (isAparatUrl(parsed)) {
+      try {
+        const aparatResolved = await resolveAparatMedia(parsed);
+        const variant = selectAparatVariant(aparatResolved, isAudio ? '360p' : quality);
+        if (isAudio) {
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Content-Disposition', buildContentDisposition(rawTitle, 'audio', 'mp3'));
+          res.setHeader('X-Grove-Stream-Mode', 'aparat');
+          const ff = spawn(
+            'ffmpeg',
+            [
+              '-y',
+              '-headers',
+              'Referer: https://www.aparat.com/\r\n',
+              '-i',
+              variant.url,
+              '-vn',
+              '-c:a',
+              'libmp3lame',
+              '-b:a',
+              '192k',
+              '-metadata',
+              `title=${sanitizeFilename(rawTitle)}`,
+              '-f',
+              'mp3',
+              'pipe:1',
+            ],
+            { shell: false }
+          );
+          ff.stdout.pipe(res);
+          req.on('close', () => {
+            if (!ff.killed) ff.kill('SIGTERM');
+          });
+          ff.on('error', () => {
+            if (!res.headersSent) res.status(502).json({ error: 'Aparat audio extraction failed.' });
+          });
+          return;
+        }
+        if (variant.isHls) {
+          const { env } = await getYtDlpAuthAndProxy();
+          res.setHeader('Content-Disposition', contentDisposition);
+          res.setHeader('X-Grove-Stream-Mode', 'aparat-hls');
+          await spawnFfmpegStream(
+            [{ url: variant.url, headers: { Referer: 'https://www.aparat.com/' } }],
+            env,
+            req,
+            res,
+            0
+          );
+          return;
+        }
+        res.setHeader('Content-Disposition', contentDisposition);
+        res.setHeader('X-Grove-Stream-Mode', 'aparat');
+        await proxyRemoteMediaWithRange(variant.url, req, res, { Referer: 'https://www.aparat.com/' });
+        return;
+      } catch (aparatDlErr) {
+        if (!res.headersSent) {
+          res.status(502).json({
+            error: aparatDlErr instanceof Error ? aparatDlErr.message : 'Aparat download failed.',
+          });
+        }
+        return;
+      }
+    }
+
     const resolvedPinterestDirect = isPinterestUrl(parsed) ? await resolvePinterestPinUrl(parsed) : null;
     const dlTargetUrl = isXUrl(parsed)
       ? normalizeXUrl(parsed)
@@ -19429,7 +20997,140 @@ async function startServer() {
           ? `https://www.youtube.com/watch?v=${ytId}`
           : parsed.toString();
     const runner = await getYtDlpRunner();
-    if (runner) {
+
+    if (ytId) {
+      const fp = getYouTubeConfigFingerprint();
+      const cooldownMs = getYouTubeCooldownRemainingMs(fp);
+      if (cooldownMs > 0) {
+        const secs = Math.max(1, Math.ceil(cooldownMs / 1000));
+        res.status(429).json({
+          error: `YouTube rate-limit protection active. Retry in ${secs}s.`,
+          retryAfterSeconds: secs,
+        });
+        return;
+      }
+      try {
+        const { env } = await getYtDlpAuthAndProxy();
+        const rawCacheKey = `${ytId}::${fp}`;
+        const cachedRaw = youtubeRawInfoCache.get(rawCacheKey);
+        let rawInfo: Record<string, unknown>;
+        let usedEngine = adminConfig.youtubeEngine.mode;
+        if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
+          rawInfo = cachedRaw.info;
+          usedEngine = (typeof cachedRaw.info._engineUsed === 'string' ? cachedRaw.info._engineUsed : usedEngine) as typeof usedEngine;
+        } else {
+          const resolved = await runPacedYouTubeTask(() => resolveYouTubeRawInfoWithEngine(ytId));
+          rawInfo = resolved.info;
+          usedEngine = resolved.engineUsed;
+          setBoundedCache(
+            youtubeRawInfoCache,
+            rawCacheKey,
+            { info: rawInfo, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+            80
+          );
+        }
+
+        if (isAudio) {
+          const audioSpec = resolveYouTubeAudioFromRawInfo(
+            rawInfo,
+            undefined,
+            buildUpstreamHeaders,
+            extractCookieHeaderFromYtDlp
+          );
+          if (audioSpec) {
+            res.setHeader('Content-Type', 'audio/mpeg');
+            res.setHeader('Content-Disposition', contentDisposition);
+            res.setHeader('X-Grove-Stream-Mode', usedEngine);
+            const ffAudioArgs: string[] = ['-hide_banner', '-loglevel', 'error'];
+            const ua = audioSpec.headers['User-Agent'] || audioSpec.headers['user-agent'];
+            if (ua) ffAudioArgs.push('-user_agent', sanitizeHttpHeaderValue(ua));
+            const headerLines: string[] = [];
+            for (const [k, v] of Object.entries(audioSpec.headers)) {
+              const kl = k.toLowerCase();
+              if (['user-agent', 'host', 'connection', 'content-length', 'accept-encoding', 'range'].includes(kl)) continue;
+              const cleanK = k.replace(/[^a-zA-Z0-9-]/g, '');
+              const cleanV = sanitizeHttpHeaderValue(v);
+              if (cleanK && cleanV) headerLines.push(`${cleanK}: ${cleanV}\r\n`);
+            }
+            if (headerLines.length > 0) ffAudioArgs.push('-headers', headerLines.join(''));
+            ffAudioArgs.push(
+              '-i',
+              audioSpec.url,
+              '-vn',
+              '-c:a',
+              'libmp3lame',
+              '-b:a',
+              '192k',
+              '-metadata',
+              `title=${sanitizeFilename(rawTitle)}`,
+              '-f',
+              'mp3',
+              'pipe:1'
+            );
+            const ff = spawn('ffmpeg', ffAudioArgs, { shell: false, env: buildFfmpegProxyEnv(env) });
+            ff.stdout.pipe(res);
+            req.on('close', () => {
+              if (!ff.killed) ff.kill('SIGTERM');
+            });
+            ff.on('error', () => {
+              if (!res.headersSent) res.status(502).json({ error: 'Audio extraction failed.' });
+            });
+            return;
+          }
+        } else {
+          const targetH = selectTargetHeight(quality);
+          const fromRaw = resolveYouTubeStreamFromRawInfo(
+            rawInfo,
+            targetH,
+            undefined,
+            buildUpstreamHeaders,
+            extractCookieHeaderFromYtDlp,
+            isManifestOrIncompatibleFormat
+          );
+          if (fromRaw && fromRaw.mode === 'proxy' && fromRaw.inputs[0]) {
+            res.setHeader('Content-Disposition', contentDisposition);
+            res.setHeader('X-Grove-Stream-Mode', usedEngine);
+            await proxyRemoteMediaWithRange(fromRaw.inputs[0].url, req, res, fromRaw.inputs[0].headers);
+            return;
+          }
+          if (fromRaw && fromRaw.mode === 'ffmpeg' && fromRaw.inputs.length > 0) {
+            res.setHeader('Content-Disposition', contentDisposition);
+            res.setHeader('X-Grove-Stream-Mode', usedEngine);
+            await spawnFfmpegStream(fromRaw.inputs, env, req, res, 0);
+            return;
+          }
+        }
+      } catch (ytDlErr) {
+        if (isYouTubeBotOrRateLimitError(ytDlErr)) {
+          if (isYouTubeRateLimitError(ytDlErr)) recordYouTubeRateLimit(fp);
+          if (!res.headersSent) {
+            res.status(429).json({
+              error: sanitizePublicMediaError(
+                ytDlErr instanceof Error ? ytDlErr.message : '',
+                'This video is temporarily unavailable. Please try again in a moment.'
+              ),
+            });
+          }
+          return;
+        }
+        const allowYtDlpFallback =
+          Boolean(runner) &&
+          (adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp');
+        if (!allowYtDlpFallback) {
+          if (!res.headersSent) {
+            res.status(422).json({
+              error: sanitizePublicMediaError(
+                ytDlErr instanceof Error ? ytDlErr.message : '',
+                'Download extraction failed.'
+              ),
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    if (runner && (!ytId || adminConfig.youtubeEngine.mode === 'auto' || adminConfig.youtubeEngine.mode === 'yt-dlp')) {
       const targetH = String(selectTargetHeight(quality));
       const isTikTokDl = isTikTokUrl(parsed);
       const baseArgs = isAudio
@@ -19465,152 +21166,11 @@ async function startServer() {
       return;
     }
 
-    // Built-in @distube/ytdl-core + ffmpeg stream extraction
     if (ytId) {
-      const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
-      let tempDir: string | null = null;
-      try {
-        const info = await ytdl.getInfo(watchUrl);
-
-        if (isAudio) {
-          const audioFormat = chooseFormat(info.formats, {
-            quality: Quality.HighestAudio,
-            filter: { hasAudio: true, hasVideo: false },
-          });
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('Content-Disposition', contentDisposition);
-          res.setHeader('X-Grove-Stream-Mode', 'live');
-
-          const audioStream = ytdl.download(info, { format: audioFormat });
-          const ff = spawn(
-            'ffmpeg',
-            [
-              '-i', 'pipe:0',
-              '-vn',
-              '-c:a', 'libmp3lame',
-              '-b:a', '192k',
-              '-metadata', `title=${sanitizeFilename(rawTitle)}`,
-              '-f', 'mp3',
-              'pipe:1',
-            ],
-            { shell: false }
-          );
-          audioStream.on('error', () => {
-            if (!ff.killed) ff.kill('SIGTERM');
-            if (!res.writableEnded) res.end();
-          });
-          ff.stdin.on('error', () => {});
-          ff.on('error', () => {
-            audioStream.destroy();
-            if (!res.writableEnded) res.end();
-          });
-          audioStream.pipe(ff.stdin);
-          ff.stdout.pipe(res);
-          req.on('close', () => {
-            audioStream.destroy();
-            if (!ff.killed) ff.kill('SIGTERM');
-          });
-          return;
-        }
-
-        const targetH = selectTargetHeight(quality);
-        const muxedFormats = info.formats
-          .filter((f: VideoFormat) => f.hasVideo && f.hasAudio && getVideoFormatResolution(f) <= targetH)
-          .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a));
-
-        // If muxed format already hits exact requested height (e.g. 720p or 360p), stream directly
-        const bestMuxed = muxedFormats[0];
-        if (bestMuxed && getVideoFormatResolution(bestMuxed) >= targetH && bestMuxed.container === 'mp4') {
-          res.setHeader('Content-Type', 'video/mp4');
-          if (bestMuxed.contentLength) {
-            res.setHeader('Content-Length', String(bestMuxed.contentLength));
-          }
-          res.setHeader('Content-Disposition', contentDisposition);
-          res.setHeader('X-Grove-Stream-Mode', 'live');
-          const stream = ytdl.download(info, { format: bestMuxed });
-          stream.on('error', () => {
-            if (!res.writableEnded) res.end();
-          });
-          stream.pipe(res);
-          req.on('close', () => stream.destroy());
-          return;
-        }
-
-        // Otherwise fetch best video <= targetH + best audio and mux with ffmpeg
-        const videoCandidates = info.formats
-          .filter((f: VideoFormat) => f.hasVideo && !f.hasAudio && getVideoFormatResolution(f) <= targetH)
-          .sort((a: VideoFormat, b: VideoFormat) => getVideoFormatResolution(b) - getVideoFormatResolution(a));
-        const videoFormat = videoCandidates[0] || bestMuxed;
-        const audioFormat = chooseFormat(info.formats, {
-          quality: Quality.HighestAudio,
-          filter: { hasAudio: true, hasVideo: false },
-        });
-
-        if (videoFormat && audioFormat && !videoFormat.hasAudio) {
-          tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'grovesave-'));
-          const vPath = path.join(tempDir, 'video.bin');
-          const aPath = path.join(tempDir, 'audio.bin');
-
-          await Promise.all([
-            pipeline(ytdl.download(info, { format: videoFormat }), fs.createWriteStream(vPath)),
-            pipeline(ytdl.download(info, { format: audioFormat }), fs.createWriteStream(aPath)),
-          ]);
-
-          res.setHeader('Content-Type', 'video/mp4');
-          res.setHeader('Content-Disposition', contentDisposition);
-          res.setHeader('X-Grove-Stream-Mode', 'live');
-
-          const ff = spawn(
-            'ffmpeg',
-            [
-              '-i', vPath,
-              '-i', aPath,
-              '-c:v', 'copy',
-              '-c:a', 'aac',
-              '-b:a', '192k',
-              '-movflags', 'frag_keyframe+empty_moov',
-              '-f', 'mp4',
-              'pipe:1',
-            ],
-            { shell: false }
-          );
-
-          const cleanup = () => {
-            if (tempDir) {
-              fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-              tempDir = null;
-            }
-          };
-
-          ff.on('error', () => {
-            cleanup();
-            if (!res.writableEnded) res.end();
-          });
-          ff.stdout.pipe(res);
-          ff.on('close', cleanup);
-          req.on('close', () => {
-            if (!ff.killed) ff.kill('SIGTERM');
-            cleanup();
-          });
-          return;
-        } else if (videoFormat) {
-          res.setHeader('Content-Type', 'video/mp4');
-          res.setHeader('Content-Disposition', contentDisposition);
-          res.setHeader('X-Grove-Stream-Mode', 'live');
-          const stream = ytdl.download(info, { format: videoFormat });
-          stream.on('error', () => {
-            if (!res.writableEnded) res.end();
-          });
-          stream.pipe(res);
-          req.on('close', () => stream.destroy());
-          return;
-        }
-      } catch {
-        if (tempDir) {
-          fs.promises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-        }
-        // Fall through to direct/preview fallback
+      if (!res.headersSent) {
+        res.status(422).json({ error: 'Could not extract downloadable stream for this YouTube video.' });
       }
+      return;
     }
 
     // Check if URL itself is a direct video/audio file
@@ -21490,53 +23050,46 @@ async function startServer() {
           }
         }
 
-        const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
-        const runner = await getYtDlpRunner();
-        if (runner) {
-          try {
-            const info = await runPacedYouTubeTask(async () => {
-              const { extraArgs, env } = await getYtDlpAuthAndProxy();
-              const args = insertBeforeDoubleDash(
-                buildYtDlpArgs(['--dump-single-json', '--no-playlist', '--no-warnings', '--', watchUrl], {
-                  isYouTube: true,
-                }),
-                extraArgs
-              );
-              const { stdout } = await execFileAsync(runner.cmd, [...runner.baseArgs, ...args], {
-                timeout: 35000,
-                maxBuffer: 8 * 1024 * 1024,
-                env,
-              });
-              return JSON.parse(stdout) as Record<string, unknown>;
-            });
-            setBoundedCache(
-              youtubeRawInfoCache,
-              rawKey,
-              { info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
-              80
-            );
-            return extractRealYouTubeQualitiesFromRawInfo(info);
-          } catch (err) {
-            if (isYouTubeBotOrRateLimitError(err)) {
-              recordYouTubeRateLimit(fp);
-              return [];
-            }
-            if (adminConfig.xray.enabled && xrayState.running) {
-              return [];
-            }
+        const existingRawInflight = youtubeRawInfoInflight.get(rawKey);
+        if (existingRawInflight) {
+          const sharedInfo = await existingRawInflight.catch(() => null);
+          if (sharedInfo) {
+            return extractRealYouTubeQualitiesFromRawInfo(sharedInfo);
+          }
+          const postStreamRaw = youtubeRawInfoCache.get(rawKey);
+          if (postStreamRaw && postStreamRaw.expiresAt > Date.now()) {
+            return extractRealYouTubeQualitiesFromRawInfo(postStreamRaw.info);
           }
         }
 
         try {
-          const info = await ytdl.getInfo(watchUrl);
-          const found = new Set<string>();
-          for (const f of info.formats) {
-            if (!f.hasVideo) continue;
-            const h = getVideoFormatResolution(f);
-            if (h > 0) found.add(heightToQualityStr(h));
+          let rawPromise = youtubeRawInfoInflight.get(rawKey);
+          if (!rawPromise) {
+            rawPromise = runPacedYouTubeTask(async () => {
+              const resolved = await resolveYouTubeRawInfoWithEngine(videoId);
+              setBoundedCache(
+                youtubeRawInfoCache,
+                rawKey,
+                { info: resolved.info, expiresAt: Date.now() + YOUTUBE_RAW_INFO_CACHE_TTL_MS },
+                80
+              );
+              return resolved.info;
+            });
+            youtubeRawInfoInflight.set(rawKey, rawPromise);
           }
-          return Array.from(found).sort((a, b) => qualityTierToRank(b) - qualityTierToRank(a));
-        } catch {
+          let info: Record<string, unknown>;
+          try {
+            info = await rawPromise;
+          } finally {
+            if (youtubeRawInfoInflight.get(rawKey) === rawPromise) {
+              youtubeRawInfoInflight.delete(rawKey);
+            }
+          }
+          return extractRealYouTubeQualitiesFromRawInfo(info);
+        } catch (err) {
+          if (isYouTubeRateLimitError(err)) {
+            recordYouTubeRateLimit(fp);
+          }
           return [];
         }
       })();

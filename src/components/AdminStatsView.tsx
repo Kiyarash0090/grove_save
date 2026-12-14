@@ -140,6 +140,7 @@ export interface AdminStatsPayload {
       streamResolve: number;
       instagramInfo: number;
       pinterestResolve: number;
+      aparatResolve: number;
       telegramResolved: number;
     };
   };
@@ -169,6 +170,12 @@ export interface AdminStatsPayload {
       lastError: string | null;
     };
     youtubeCookiesConfigured: boolean;
+    youtubeEngine?: {
+      mode: string;
+      primaryInAuto: string;
+      youtubeiClient: string;
+      allowBotFallback: boolean;
+    };
     logs: {
       total: number;
       info: number;
@@ -242,6 +249,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   tiktok: 'TikTok',
   x: 'X (Twitter)',
   pinterest: 'Pinterest',
+  aparat: 'Aparat',
   telegram: 'Telegram',
   other: 'Other',
 };
@@ -824,7 +832,8 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                     {stats.storageAndCache.memoryCaches.streamResolve} · Subtitles:{' '}
                     {stats.storageAndCache.memoryCaches.youtubeSubtitle} · IG:{' '}
                     {stats.storageAndCache.memoryCaches.instagramInfo} · Pin:{' '}
-                    {stats.storageAndCache.memoryCaches.pinterestResolve} · TG:{' '}
+                    {stats.storageAndCache.memoryCaches.pinterestResolve} · Aparat:{' '}
+                    {stats.storageAndCache.memoryCaches.aparatResolve} · TG:{' '}
                     {stats.storageAndCache.memoryCaches.telegramResolved}
                   </div>
                 </div>
@@ -865,6 +874,19 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                     {stats.services.youtubeCookiesConfigured ? t.statsConfigured : t.statsNotConfigured}
                   </span>
                 </div>
+                {stats.services.youtubeEngine && (
+                  <div className="px-4 py-3 flex items-center justify-between gap-3">
+                    <span className="text-zinc-600 dark:text-zinc-300">{t.sectionYoutubeEngine}</span>
+                    <span className="font-mono tabular-nums text-black dark:text-white">
+                      {stats.services.youtubeEngine.mode}
+                      {stats.services.youtubeEngine.mode === 'auto'
+                        ? ` (${stats.services.youtubeEngine.primaryInAuto})`
+                        : ''}
+                      {' · '}
+                      {stats.services.youtubeEngine.youtubeiClient}
+                    </span>
+                  </div>
+                )}
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
                   <span className="text-zinc-600 dark:text-zinc-300">{t.adminLogsTitle}</span>
                   <span className="font-mono tabular-nums text-black dark:text-white">

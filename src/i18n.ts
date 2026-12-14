@@ -216,6 +216,30 @@ export interface TranslationDict {
   youtubeSaveCookiesBtn: string;
   xrayNavDesc: string;
   potNavDesc: string;
+  // YouTube Download Engine
+  sectionYoutubeEngine: string;
+  youtubeEngineNavDesc: string;
+  youtubeEngineDesc: string;
+  youtubeEngineModeLabel: string;
+  youtubeEngineModeAuto: string;
+  youtubeEngineModeYoutubei: string;
+  youtubeEngineModeYtDlp: string;
+  youtubeEngineModeYtdlCore: string;
+  youtubeEnginePrimaryLabel: string;
+  youtubeEngineClientLabel: string;
+  youtubeEngineClientAuto: string;
+  youtubeEngineClientDesc: string;
+  youtubeEngineBotFallbackLabel: string;
+  youtubeEngineBotFallbackDesc: string;
+  youtubeEngineTestUrlLabel: string;
+  youtubeEngineSaveBtn: string;
+  youtubeEngineTestBtn: string;
+  youtubeEngineSavedMsg: string;
+  youtubeEngineTestSuccess: string;
+  youtubeEngineTestFailed: string;
+  youtubeEngineUsedLabel: string;
+  youtubeEngineClientUsedLabel: string;
+  youtubeEngineQualitiesLabel: string;
   // Telegram storage
   sectionTelegram: string;
   telegramNavDesc: string;
@@ -319,7 +343,7 @@ export interface TranslationDict {
   infoFeaturesPlatformsTitle: string;
   infoFeaturesGeneralTitle: string;
   infoFeaturesPlatforms: {
-    id: 'youtube' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'telegram' | 'other';
+    id: 'youtube' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'aparat' | 'telegram' | 'other';
     name: string;
     badge: string;
     items: string[];
@@ -699,6 +723,29 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeSaveCookiesBtn: 'Save Cookies',
     xrayNavDesc: 'Manage servers, proxy tunnel & YouTube tests',
     potNavDesc: 'bgutil server, yt-dlp plugin & YouTube cookies',
+    sectionYoutubeEngine: 'YouTube Engine',
+    youtubeEngineNavDesc: 'Switch between youtubei.js, yt-dlp, or auto failover & client',
+    youtubeEngineDesc: 'Choose which engine extracts YouTube video metadata, online streams, and downloads.',
+    youtubeEngineModeLabel: 'Extraction Engine Mode',
+    youtubeEngineModeAuto: 'Auto (Smart Failover)',
+    youtubeEngineModeYoutubei: 'youtubei.js Only',
+    youtubeEngineModeYtDlp: 'yt-dlp Only',
+    youtubeEngineModeYtdlCore: 'ytdl-core Only',
+    youtubeEnginePrimaryLabel: 'Primary Engine (in Auto mode)',
+    youtubeEngineClientLabel: 'youtubei.js InnerTube Client',
+    youtubeEngineClientAuto: 'AUTO (TV → MWEB → ANDROID)',
+    youtubeEngineClientDesc: 'Selects which YouTube InnerTube client youtubei.js impersonates. AUTO rotates on blocks.',
+    youtubeEngineBotFallbackLabel: 'Switch engine on bot-check / rate-limit',
+    youtubeEngineBotFallbackDesc: 'If the primary engine hits a YouTube bot check in Auto mode, try the backup engine automatically.',
+    youtubeEngineTestUrlLabel: 'Test YouTube URL',
+    youtubeEngineSaveBtn: 'Save Engine Settings',
+    youtubeEngineTestBtn: 'Test Engine',
+    youtubeEngineSavedMsg: 'YouTube download engine settings saved.',
+    youtubeEngineTestSuccess: 'Engine test succeeded',
+    youtubeEngineTestFailed: 'Engine test failed',
+    youtubeEngineUsedLabel: 'Engine used',
+    youtubeEngineClientUsedLabel: 'Client',
+    youtubeEngineQualitiesLabel: 'Detected qualities',
     sectionTelegram: 'Telegram Storage',
     telegramNavDesc: 'Store downloads in a Telegram channel & serve direct links',
     telegramEnableLabel: 'Telegram storage',
@@ -854,6 +901,17 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'Download multi-slide carousel pins as ZIP with paginated all-image preview',
           'Download video pins (MP4 & HLS streams), animated GIFs, or extract MP3 audio',
           'Supports pinterest.com, international Pinterest domains, and pin.it short links',
+        ],
+      },
+      {
+        id: 'aparat',
+        name: 'Aparat',
+        badge: 'Videos & Multi-Quality MP4',
+        items: [
+          'Download Aparat videos in all available qualities (144p to 1080p+) with file sizes',
+          'Stream online in the built-in player with quality switching and seeking',
+          'Extract clean MP3 audio from any Aparat video',
+          'Supports aparat.com/v/... links, mobile m.aparat.com URLs, and embed links',
         ],
       },
     ],
@@ -1258,6 +1316,29 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeSaveCookiesBtn: 'ذخیره کوکی‌ها',
     xrayNavDesc: 'مدیریت سرورها، تونل وی‌پی‌ان و تست دانلود یوتیوب',
     potNavDesc: 'سرور bgutil، افزونه yt-dlp و کوکی‌های یوتیوب',
+    sectionYoutubeEngine: 'موتور دانلود یوتیوب',
+    youtubeEngineNavDesc: 'انتخاب بین youtubei.js، yt-dlp یا حالت خودکار و کلاینت',
+    youtubeEngineDesc: 'تعیین کنید سرور برای دریافت اطلاعات، پخش آنلاین و دانلود یوتیوب از کدام موتور استفاده کند.',
+    youtubeEngineModeLabel: 'حالت موتور استخراج',
+    youtubeEngineModeAuto: 'خودکار (Auto Failover)',
+    youtubeEngineModeYoutubei: 'فقط youtubei.js',
+    youtubeEngineModeYtDlp: 'فقط yt-dlp',
+    youtubeEngineModeYtdlCore: 'فقط ytdl-core',
+    youtubeEnginePrimaryLabel: 'موتور اصلی در حالت خودکار',
+    youtubeEngineClientLabel: 'کلاینت InnerTube در youtubei.js',
+    youtubeEngineClientAuto: 'خودکار (TV → MWEB → ANDROID)',
+    youtubeEngineClientDesc: 'کلاینت مورد استفاده youtubei.js را مشخص می‌کند. حالت خودکار هنگام خطا روی کلاینت بعدی سوئیچ می‌کند.',
+    youtubeEngineBotFallbackLabel: 'تلاش با موتور جایگزین هنگام خطای ربات',
+    youtubeEngineBotFallbackDesc: 'در حالت خودکار، اگر موتور اول به محدودیت ربات یوتیوب خورد، موتور بعدی آزمایش شود.',
+    youtubeEngineTestUrlLabel: 'لینک تست یوتیوب',
+    youtubeEngineSaveBtn: 'ذخیره تنظیمات موتور',
+    youtubeEngineTestBtn: 'تست موتور',
+    youtubeEngineSavedMsg: 'تنظیمات موتور دانلود یوتیوب ذخیره شد.',
+    youtubeEngineTestSuccess: 'تست موتور با موفقیت انجام شد',
+    youtubeEngineTestFailed: 'تست موتور ناموفق بود',
+    youtubeEngineUsedLabel: 'موتور استفاده‌شده',
+    youtubeEngineClientUsedLabel: 'کلاینت',
+    youtubeEngineQualitiesLabel: 'کیفیت‌های یافت‌شده',
     sectionTelegram: 'ذخیره‌سازی تلگرام',
     telegramNavDesc: 'ذخیره دانلودها در کانال تلگرام و ساخت لینک مستقیم',
     telegramEnableLabel: 'ذخیره‌سازی روی تلگرام',
@@ -1414,6 +1495,17 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'دانلود کاروسل‌های چندتصویری با فایل ZIP همراه با پیش‌نمایش صفحه‌ای همه تصاویر',
           'دانلود پین‌های ویدیویی (MP4 و استریم HLS)، گیف متحرک و استخراج صوت MP3',
           'پشتیبانی کامل از لینک‌های pinterest و لینک‌های کوتاه pin.it',
+        ],
+      },
+      {
+        id: 'aparat',
+        name: 'آپارات (Aparat)',
+        badge: 'ویدیو و کیفیت‌های متنوع',
+        items: [
+          'دانلود ویدیوهای آپارات با تمام کیفیت‌های موجود (۱۴۴p تا ۱۰۸۰p+) همراه با نمایش حجم',
+          'پخش آنلاین در پلیر داخلی با تغییر کیفیت و جلو/عقب زدن سریع',
+          'استخراج فایل صوتی MP3 از ویدیوهای آپارات',
+          'پشتیبانی از لینک‌های aparat.com/v/...، نسخه موبایل m.aparat.com و لینک‌های Embed',
         ],
       },
     ],
@@ -1818,6 +1910,29 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeSaveCookiesBtn: 'Сохранить Cookies',
     xrayNavDesc: 'Серверы, прокси-туннель и тесты на YouTube',
     potNavDesc: 'Сервер bgutil, плагин yt-dlp и cookies YouTube',
+    sectionYoutubeEngine: 'Движок YouTube',
+    youtubeEngineNavDesc: 'Выбор между youtubei.js, yt-dlp, авторежимом и клиентом',
+    youtubeEngineDesc: 'Настройка движка извлечения метаданных, стриминга и загрузки видео с YouTube.',
+    youtubeEngineModeLabel: 'Режим движка извлечения',
+    youtubeEngineModeAuto: 'Авто (резервирование)',
+    youtubeEngineModeYoutubei: 'Только youtubei.js',
+    youtubeEngineModeYtDlp: 'Только yt-dlp',
+    youtubeEngineModeYtdlCore: 'Только ytdl-core',
+    youtubeEnginePrimaryLabel: 'Основной движок в авторежиме',
+    youtubeEngineClientLabel: 'Клиент InnerTube для youtubei.js',
+    youtubeEngineClientAuto: 'AUTO (TV → MWEB → ANDROID)',
+    youtubeEngineClientDesc: 'Клиент YouTube для youtubei.js. AUTO перебирает клиентов при блокировке.',
+    youtubeEngineBotFallbackLabel: 'Переключать движок при проверке на бота',
+    youtubeEngineBotFallbackDesc: 'В авторежиме пробовать резервный движок при срабатывании защиты от ботов.',
+    youtubeEngineTestUrlLabel: 'Тестовая ссылка YouTube',
+    youtubeEngineSaveBtn: 'Сохранить настройки',
+    youtubeEngineTestBtn: 'Проверить движок',
+    youtubeEngineSavedMsg: 'Настройки движка YouTube сохранены.',
+    youtubeEngineTestSuccess: 'Проверка движка выполнена успешно',
+    youtubeEngineTestFailed: 'Ошибка проверки движка',
+    youtubeEngineUsedLabel: 'Использован движок',
+    youtubeEngineClientUsedLabel: 'Клиент',
+    youtubeEngineQualitiesLabel: 'Найденные качества',
     sectionTelegram: 'Хранилище Telegram',
     telegramNavDesc: 'Хранить загрузки в канале Telegram и отдавать прямые ссылки',
     telegramEnableLabel: 'Хранилище Telegram',
@@ -1974,6 +2089,17 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'Скачивание каруселей в ZIP-архиве с постраничным предпросмотром всех фото',
           'Сохранение видео-пинов (MP4 и HLS), анимированных GIF и извлечение MP3',
           'Поддержка доменов pinterest.* и коротких ссылок pin.it',
+        ],
+      },
+      {
+        id: 'aparat',
+        name: 'Aparat',
+        badge: 'Видео и выбор качества',
+        items: [
+          'Скачивание видео с Aparat во всех доступных качествах (от 144p до 1080p+) с размером файла',
+          'Онлайн-просмотр во встроенном плеере с переключением качества и перемоткой',
+          'Извлечение MP3-аудио из любых роликов Aparat',
+          'Поддержка ссылок aparat.com/v/..., мобильных m.aparat.com и embed-ссылок',
         ],
       },
     ],
@@ -2377,6 +2503,29 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeSaveCookiesBtn: '保存 Cookies',
     xrayNavDesc: '管理节点配置、代理隧道与 YouTube 下载测试',
     potNavDesc: 'bgutil 服务、yt-dlp 插件与 YouTube Cookies',
+    sectionYoutubeEngine: 'YouTube 下载引擎',
+    youtubeEngineNavDesc: '切换 youtubei.js、yt-dlp 或自动容灾与客户端模式',
+    youtubeEngineDesc: '配置服务器解析 YouTube 视频信息、在线播放与下载所使用的提取引擎。',
+    youtubeEngineModeLabel: '提取引擎模式',
+    youtubeEngineModeAuto: '自动（智能切换）',
+    youtubeEngineModeYoutubei: '仅 youtubei.js',
+    youtubeEngineModeYtDlp: '仅 yt-dlp',
+    youtubeEngineModeYtdlCore: '仅 ytdl-core',
+    youtubeEnginePrimaryLabel: '自动模式主引擎',
+    youtubeEngineClientLabel: 'youtubei.js InnerTube 客户端',
+    youtubeEngineClientAuto: 'AUTO（TV → MWEB → ANDROID）',
+    youtubeEngineClientDesc: '指定 youtubei.js 使用的客户端身份；AUTO 会在受限时自动轮换。',
+    youtubeEngineBotFallbackLabel: '遇到人机验证时切换备用引擎',
+    youtubeEngineBotFallbackDesc: '在自动模式下，若主引擎触发 YouTube 验证限制则自动尝试下一个引擎。',
+    youtubeEngineTestUrlLabel: '测试 YouTube 链接',
+    youtubeEngineSaveBtn: '保存引擎设置',
+    youtubeEngineTestBtn: '立即测试引擎',
+    youtubeEngineSavedMsg: 'YouTube 下载引擎设置已保存。',
+    youtubeEngineTestSuccess: '引擎测试成功',
+    youtubeEngineTestFailed: '引擎测试失败',
+    youtubeEngineUsedLabel: '实际使用引擎',
+    youtubeEngineClientUsedLabel: '客户端',
+    youtubeEngineQualitiesLabel: '检测到的画质',
     sectionTelegram: 'Telegram 存储',
     telegramNavDesc: '将下载文件存入 Telegram 频道并提供直链',
     telegramEnableLabel: 'Telegram 存储',
@@ -2532,6 +2681,17 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           '多图轮播自动打包为 ZIP 下载，并支持应用内分页浏览全部图片',
           '支持下载视频图钉（MP4 与 HLS 流）、GIF 动图或提取 MP3 音频',
           '完整支持 pinterest.* 各地区域名及 pin.it 短链接',
+        ],
+      },
+      {
+        id: 'aparat',
+        name: 'Aparat',
+        badge: '视频与多清晰度 MP4',
+        items: [
+          '支持下载所有可用清晰度（144p 至 1080p+）的 Aparat 视频并显示文件大小',
+          '内置播放器在线流畅播放，支持清晰度切换与进度跳转',
+          '支持从 Aparat 视频提取 MP3 音频',
+          '支持 aparat.com/v/...、移动端 m.aparat.com 及嵌入链接',
         ],
       },
     ],

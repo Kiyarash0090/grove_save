@@ -26,6 +26,7 @@ import {
   Server,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   Trash2,
@@ -40,7 +41,7 @@ import type { AnnouncementItem } from './InfoView';
 import { AdminStatsView, type AdminStatsPayload } from './AdminStatsView';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export type AdminPage = 'main' | 'stats' | 'xray' | 'pot' | 'telegram' | 'announcements';
+export type AdminPage = 'main' | 'stats' | 'xray' | 'pot' | 'engine' | 'telegram' | 'announcements';
 
 interface SettingsViewProps {
   t: TranslationDict;
@@ -184,6 +185,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [installingDeno, setInstallingDeno] = useState(false);
   const [potLoading, setPotLoading] = useState(false);
   const [potMessage, setPotMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Admin-only YouTube Download Engine state
+  type YouTubeEngineMode = 'auto' | 'youtubei' | 'yt-dlp' | 'ytdl-core';
+  type YouTubeAutoPrimary = 'youtubei' | 'yt-dlp';
+  type YoutubeiClientPref = 'AUTO' | 'TV' | 'MWEB' | 'WEB' | 'ANDROID' | 'IOS' | 'ANDROID_VR' | 'WEB_EMBEDDED';
+  const [ytEngineMode, setYtEngineMode] = useState<YouTubeEngineMode>('auto');
+  const [ytPrimaryInAuto, setYtPrimaryInAuto] = useState<YouTubeAutoPrimary>('youtubei');
+  const [ytYoutubeiClient, setYtYoutubeiClient] = useState<YoutubeiClientPref>('AUTO');
+  const [ytAllowBotFallback, setYtAllowBotFallback] = useState(true);
+  const [ytDlpAvailable, setYtDlpAvailable] = useState(true);
+  const [ytEngineLoading, setYtEngineLoading] = useState(false);
+  const [ytEngineTesting, setYtEngineTesting] = useState(false);
+  const [ytEngineTestUrl, setYtEngineTestUrl] = useState('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+  const [ytEngineMessage, setYtEngineMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [ytEngineTestResult, setYtEngineTestResult] = useState<{
+    engineUsed?: string;
+    clientUsed?: string | null;
+    fallbackReason?: string | null;
+    title?: string;
+    qualities?: string[];
+    latencyMs?: number;
+  } | null>(null);
 
   // Admin-only Telegram storage state
   interface TelegramStatus {
@@ -999,6 +1022,132 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const fetchYoutubeEngineConfig = async () => {
+    if (!isAdmin) return;
+    try {
+      const res = await fetch(`${apiBase}/api/admin/youtube-engine`, {
+        credentials: 'include',
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          mode?: YouTubeEngineMode;
+          primaryInAuto?: YouTubeAutoPrimary;
+          youtubeiClient?: YoutubeiClientPref;
+          allowBotFallback?: boolean;
+          ytDlpAvailable?: boolean;
+        };
+        if (data.mode) setYtEngineMode(data.mode);
+        if (data.primaryInAuto) setYtPrimaryInAuto(data.primaryInAuto);
+        if (data.youtubeiClient) setYtYoutubeiClient(data.youtubeiClient);
+        if (typeof data.allowBotFallback === 'boolean') setYtAllowBotFallback(data.allowBotFallback);
+        if (typeof data.ytDlpAvailable === 'boolean') setYtDlpAvailable(data.ytDlpAvailable);
+      }
+    } catch {}
+  };
+
+  const saveYoutubeEngineConfig = async (overrides?: {
+    mode?: YouTubeEngineMode;
+    primaryInAuto?: YouTubeAutoPrimary;
+    youtubeiClient?: YoutubeiClientPref;
+    allowBotFallback?: boolean;
+  }) => {
+    if (!isAdmin) return;
+    setYtEngineLoading(true);
+    setYtEngineMessage(null);
+    try {
+      const res = await fetch(`${apiBase}/api/admin/youtube-engine`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          mode: overrides?.mode ?? ytEngineMode,
+          primaryInAuto: overrides?.primaryInAuto ?? ytPrimaryInAuto,
+          youtubeiClient: overrides?.youtubeiClient ?? ytYoutubeiClient,
+          allowBotFallback: overrides?.allowBotFallback ?? ytAllowBotFallback,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        mode?: YouTubeEngineMode;
+        primaryInAuto?: YouTubeAutoPrimary;
+        youtubeiClient?: YoutubeiClientPref;
+        allowBotFallback?: boolean;
+        ytDlpAvailable?: boolean;
+        error?: string;
+      };
+      if (res.ok && data.success) {
+        if (data.mode) setYtEngineMode(data.mode);
+        if (data.primaryInAuto) setYtPrimaryInAuto(data.primaryInAuto);
+        if (data.youtubeiClient) setYtYoutubeiClient(data.youtubeiClient);
+        if (typeof data.allowBotFallback === 'boolean') setYtAllowBotFallback(data.allowBotFallback);
+        if (typeof data.ytDlpAvailable === 'boolean') setYtDlpAvailable(data.ytDlpAvailable);
+        setYtEngineMessage({ type: 'success', text: t.youtubeEngineSavedMsg });
+      } else {
+        setYtEngineMessage({ type: 'error', text: data.error || 'Failed to save engine settings' });
+      }
+    } catch {
+      setYtEngineMessage({ type: 'error', text: 'Failed to save engine settings' });
+    } finally {
+      setYtEngineLoading(false);
+    }
+  };
+
+  const testYoutubeEngineConfig = async () => {
+    if (!isAdmin) return;
+    setYtEngineTesting(true);
+    setYtEngineMessage(null);
+    setYtEngineTestResult(null);
+    try {
+      const res = await fetch(`${apiBase}/api/admin/youtube-engine/test`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          url: ytEngineTestUrl.trim() || undefined,
+          mode: ytEngineMode,
+          primaryInAuto: ytPrimaryInAuto,
+          youtubeiClient: ytYoutubeiClient,
+          allowBotFallback: ytAllowBotFallback,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        engineUsed?: string;
+        clientUsed?: string | null;
+        fallbackReason?: string | null;
+        title?: string;
+        qualities?: string[];
+        latencyMs?: number;
+        error?: string;
+      };
+      if (data.success) {
+        setYtEngineTestResult({
+          engineUsed: data.engineUsed,
+          clientUsed: data.clientUsed,
+          fallbackReason: data.fallbackReason,
+          title: data.title,
+          qualities: data.qualities,
+          latencyMs: data.latencyMs,
+        });
+        const parts = [t.youtubeEngineTestSuccess];
+        if (data.engineUsed) parts.push(data.engineUsed);
+        if (data.clientUsed) parts.push(data.clientUsed);
+        if (typeof data.latencyMs === 'number') parts.push(`${data.latencyMs}ms`);
+        setYtEngineMessage({ type: 'success', text: parts.join(' · ') });
+      } else {
+        setYtEngineMessage({
+          type: 'error',
+          text: `${t.youtubeEngineTestFailed}${data.error ? `: ${data.error}` : ''}`,
+        });
+      }
+    } catch {
+      setYtEngineMessage({ type: 'error', text: t.youtubeEngineTestFailed });
+    } finally {
+      setYtEngineTesting(false);
+    }
+  };
+
   const applyTelegramStatus = (data: Partial<TelegramStatus>) => {
     setTgStatus(data as TelegramStatus);
     if (typeof data.enabled === 'boolean') setTgEnabled(data.enabled);
@@ -1528,6 +1677,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       void fetchYouTubeAuth();
       void fetchXrayStatus();
       void fetchPotProviderStatus();
+      void fetchYoutubeEngineConfig();
       void fetchTelegramStatus();
       void fetchTelegramFiles();
       void fetchDbStats();
@@ -1538,10 +1688,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [isAdmin, authToken]);
 
-  // Refresh the Telegram inventory or Admin stats whenever their subpages open
+  // Refresh the Telegram inventory, Engine status, or Admin stats whenever their subpages open
   useEffect(() => {
     if (isAdmin && adminPage === 'stats') {
       void fetchAdminStats();
+    } else if (isAdmin && adminPage === 'engine') {
+      void fetchYoutubeEngineConfig();
+      void fetchXrayStatus();
+      void fetchPotProviderStatus();
     } else if (isAdmin && adminPage === 'telegram') {
       void fetchTelegramStatus();
       void fetchTelegramFiles();
@@ -1554,7 +1708,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const ChevronIcon = t.dir === 'rtl' ? ChevronLeft : ChevronRight;
   const BackArrowIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
 
-  const openAdminPage = (page: 'main' | 'stats' | 'xray' | 'pot' | 'telegram' | 'announcements') => {
+  const openAdminPage = (page: AdminPage) => {
     setAdminPage(page);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2354,6 +2508,260 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   )}
                   <span className="break-words min-w-0">{youtubeMessage.text}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (isAdmin && adminPage === 'engine') {
+    const engineModes: Array<{ id: YouTubeEngineMode; label: string }> = [
+      { id: 'auto', label: t.youtubeEngineModeAuto },
+      { id: 'youtubei', label: t.youtubeEngineModeYoutubei },
+      { id: 'yt-dlp', label: t.youtubeEngineModeYtDlp },
+      { id: 'ytdl-core', label: t.youtubeEngineModeYtdlCore },
+    ];
+    const primaryEngines: Array<{ id: YouTubeAutoPrimary; label: string }> = [
+      { id: 'youtubei', label: 'youtubei.js' },
+      { id: 'yt-dlp', label: 'yt-dlp' },
+    ];
+    const youtubeiClients: Array<{ id: YoutubeiClientPref; label: string }> = [
+      { id: 'AUTO', label: t.youtubeEngineClientAuto },
+      { id: 'TV', label: 'TV' },
+      { id: 'MWEB', label: 'MWEB' },
+      { id: 'ANDROID_VR', label: 'ANDROID_VR' },
+      { id: 'ANDROID', label: 'ANDROID' },
+      { id: 'IOS', label: 'IOS' },
+      { id: 'WEB', label: 'WEB' },
+      { id: 'WEB_EMBEDDED', label: 'WEB_EMBEDDED' },
+    ];
+
+    return (
+      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+          <button
+            type="button"
+            onClick={() => openAdminPage('main')}
+            className="theme-surface min-h-[44px] px-3.5 rounded-xl border border-black/10 dark:border-white/15 text-black dark:text-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+          >
+            <BackArrowIcon className="w-4 h-4 shrink-0" />
+            <span>{t.backToSettings}</span>
+          </button>
+        </div>
+
+        <div className="px-1">
+          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t.sectionAdmin}</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
+            <SlidersHorizontal className="w-6 h-6 shrink-0" />
+            <span>{t.sectionYoutubeEngine}</span>
+          </h1>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{t.youtubeEngineDesc}</p>
+        </div>
+
+        <section aria-label={t.sectionYoutubeEngine}>
+          <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
+            <div className="px-4 py-3.5 border-b border-black/10 dark:border-white/10 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
+              <span>youtubei.js: {t.statsActive}</span>
+              <span>yt-dlp: {ytDlpAvailable ? t.statsActive : t.statsInactive}</span>
+              <span>Xray: {xrayRunning ? t.statsActive : t.statsInactive}</span>
+              <span>POT: {potRunning ? t.statsActive : t.statsInactive}</span>
+              <span>Cookies: {youtubeCookies.trim() ? t.statsConfigured : t.statsNotConfigured}</span>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-5">
+              <div>
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
+                  {t.youtubeEngineModeLabel}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {engineModes.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setYtEngineMode(opt.id)}
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                        ytEngineMode === opt.id
+                          ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                          : 'bg-white text-black border-black/10 dark:bg-black dark:text-white dark:border-white/15'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {ytEngineMode === 'auto' && (
+                <div>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
+                    {t.youtubeEnginePrimaryLabel}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {primaryEngines.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setYtPrimaryInAuto(opt.id)}
+                        className={`min-h-[44px] px-3 rounded-xl text-xs font-mono font-semibold border transition-colors ${
+                          ytPrimaryInAuto === opt.id
+                            ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white text-black border-black/10 dark:bg-black dark:text-white dark:border-white/15'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(ytEngineMode === 'auto' || ytEngineMode === 'youtubei') && (
+                <div>
+                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                    {t.youtubeEngineClientLabel}
+                  </label>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">
+                    {t.youtubeEngineClientDesc}
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {youtubeiClients.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setYtYoutubeiClient(opt.id)}
+                        className={`min-h-[42px] px-2.5 rounded-xl text-xs font-mono font-semibold border transition-colors truncate ${
+                          ytYoutubeiClient === opt.id
+                            ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white text-black border-black/10 dark:bg-black dark:text-white dark:border-white/15'
+                        }`}
+                        title={opt.label}
+                      >
+                        {opt.id === 'AUTO' ? opt.label : opt.id}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {ytEngineMode === 'auto' && (
+                <div className="flex items-center justify-between gap-4 pt-1 border-t border-black/10 dark:border-white/10">
+                  <div className="min-w-0 pt-3">
+                    <div className="text-xs font-medium text-black dark:text-white">
+                      {t.youtubeEngineBotFallbackLabel}
+                    </div>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      {t.youtubeEngineBotFallbackDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ytAllowBotFallback}
+                    aria-label={t.youtubeEngineBotFallbackLabel}
+                    disabled={ytEngineLoading}
+                    onClick={() => {
+                      const next = !ytAllowBotFallback;
+                      setYtAllowBotFallback(next);
+                      void saveYoutubeEngineConfig({ allowBotFallback: next });
+                    }}
+                    className={`mt-3 relative inline-flex h-8 w-14 min-h-[44px] min-w-[56px] shrink-0 items-center justify-center rounded-xl transition-colors disabled:opacity-50 ${
+                      ytAllowBotFallback
+                        ? 'bg-black text-white dark:bg-white dark:text-black'
+                        : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">{ytAllowBotFallback ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-black/10 dark:border-white/10">
+                <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                  {t.youtubeEngineTestUrlLabel}
+                </label>
+                <input
+                  dir="ltr"
+                  type="url"
+                  value={ytEngineTestUrl}
+                  onChange={(e) => setYtEngineTestUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=jNQXAC9IVRw"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => saveYoutubeEngineConfig()}
+                  disabled={ytEngineLoading || ytEngineTesting}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-sm font-semibold whitespace-nowrap flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {ytEngineLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{t.youtubeEngineSaveBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={testYoutubeEngineConfig}
+                  disabled={ytEngineLoading || ytEngineTesting}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-black text-black dark:text-white text-sm font-semibold whitespace-nowrap flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {ytEngineTesting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{t.youtubeEngineTestBtn}</span>
+                </button>
+              </div>
+
+              {ytEngineMessage && (
+                <div
+                  className={`text-xs p-3 rounded-xl flex items-start gap-2 ${
+                    ytEngineMessage.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/60'
+                  }`}
+                >
+                  {ytEngineMessage.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="break-words min-w-0 font-mono">{ytEngineMessage.text}</span>
+                </div>
+              )}
+
+              {ytEngineTestResult && (
+                <div className="p-3.5 rounded-xl bg-white/55 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 space-y-1.5 text-xs">
+                  {ytEngineTestResult.title && (
+                    <div className="font-semibold text-black dark:text-white truncate" dir="auto">
+                      {ytEngineTestResult.title}
+                    </div>
+                  )}
+                  <div className="font-mono text-zinc-600 dark:text-zinc-300 flex flex-wrap gap-x-3 gap-y-1">
+                    {ytEngineTestResult.engineUsed && (
+                      <span>
+                        {t.youtubeEngineUsedLabel}: {ytEngineTestResult.engineUsed}
+                      </span>
+                    )}
+                    {ytEngineTestResult.clientUsed && (
+                      <span>
+                        {t.youtubeEngineClientUsedLabel}: {ytEngineTestResult.clientUsed}
+                      </span>
+                    )}
+                    {typeof ytEngineTestResult.latencyMs === 'number' && (
+                      <span>{ytEngineTestResult.latencyMs}ms</span>
+                    )}
+                  </div>
+                  {ytEngineTestResult.qualities && ytEngineTestResult.qualities.length > 0 && (
+                    <div className="font-mono text-zinc-500 dark:text-zinc-400">
+                      {t.youtubeEngineQualitiesLabel}: {ytEngineTestResult.qualities.join(', ')}
+                    </div>
+                  )}
+                  {ytEngineTestResult.fallbackReason && (
+                    <div className="font-mono text-amber-600 dark:text-amber-400 break-words">
+                      {ytEngineTestResult.fallbackReason}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3639,6 +4047,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {potRunning
                       ? `${t.potStatusRunning} · ${potPluginInstalled ? t.potPluginReady : t.potPluginMissing}`
                       : t.potNavDesc}
+                  </span>
+                </span>
+              </span>
+              <ChevronIcon className="w-4 h-4 text-zinc-400 shrink-0" />
+            </button>
+
+            <div className="h-px bg-black/10 dark:bg-white/10 ms-16" />
+
+            <button
+              type="button"
+              onClick={() => openAdminPage('engine')}
+              className="w-full min-h-[64px] px-4 py-3 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  <SlidersHorizontal className="w-4 h-4 text-black dark:text-white" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-black dark:text-white truncate">
+                    {t.sectionAdmin} · {t.sectionYoutubeEngine}
+                  </span>
+                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 font-mono">
+                    {ytEngineMode === 'auto'
+                      ? `${ytEngineMode} (${ytPrimaryInAuto}) · ${ytYoutubeiClient}`
+                      : ytEngineMode === 'youtubei'
+                        ? `youtubei.js · ${ytYoutubeiClient}`
+                        : ytEngineMode}
                   </span>
                 </span>
               </span>

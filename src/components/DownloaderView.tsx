@@ -46,7 +46,7 @@ export interface MediaSubtitleTrack {
   isAuto: boolean;
 }
 
-export type ProviderGlow = 'default' | 'red' | 'instagram' | 'tiktok' | 'x' | 'pinterest';
+export type ProviderGlow = 'default' | 'red' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'aparat';
 
 export interface MediaMetadata {
   url: string;
@@ -269,6 +269,21 @@ export function isPinterestUrlString(raw: string): boolean {
   }
 }
 
+export function isAparatUrlString(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const embedded = trimmed.match(/https?:\/\/\S+/i);
+  const candidate = (embedded ? embedded[0] : trimmed).replace(/[.,!?)\]'"»]+$/, '');
+  const lower = candidate.toLowerCase();
+  try {
+    const parsed = new URL(lower.startsWith('http') ? lower : `https://${lower}`);
+    const h = parsed.hostname;
+    return h === 'aparat.com' || h.endsWith('.aparat.com');
+  } catch {
+    return /(?:^|[\s/])(?:www\.|m\.)?aparat\.com(?:\/|$)/i.test(lower);
+  }
+}
+
 const TECHNICAL_ERROR_RE =
   /(proxy|xray|server|socks|cookie|po\s*token|bgutil|yt-dlp|ytdl|ffmpeg|econn|etimedout|enotfound|connect\s|telegram|mtproto|bot\s*api|server disk|\bip\b|rate-limit|confirm you.?re not a bot|sign in to confirm|login_required|http\s*[45]\d\d|backend|پروکسی|سرور|کوکی|تلگرام)/i;
 
@@ -446,6 +461,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const [readyJob, setReadyJob] = useState<ReadyJob | null>(null);
   const [savedConfirmed, setSavedConfirmed] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
+  const [copyingHistoryId, setCopyingHistoryId] = useState<string | null>(null);
+  const historyCopyTimerRef = useRef<number | null>(null);
 
   const [imgFailed, setImgFailed] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
@@ -620,7 +638,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             ? 'x'
             : isPinterestUrlString(urlInput) || media?.providerGlow === 'pinterest'
               ? 'pinterest'
-              : 'default';
+              : isAparatUrlString(urlInput) || media?.providerGlow === 'aparat'
+                ? 'aparat'
+                : 'default';
 
   useEffect(() => {
     onProviderGlowChange(providerGlow);
@@ -655,6 +675,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     return () => {
       if (pollTimerRef.current !== null) {
         window.clearInterval(pollTimerRef.current);
+      }
+      if (historyCopyTimerRef.current !== null) {
+        window.clearTimeout(historyCopyTimerRef.current);
       }
     };
   }, []);
@@ -769,7 +792,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   ? 'x'
                   : data.providerGlow === 'pinterest'
                     ? 'pinterest'
-                    : 'default';
+                    : data.providerGlow === 'aparat'
+                      ? 'aparat'
+                      : 'default';
         const safeThumb = sanitizePreviewImageUrl(data.thumbnail);
         const rawPreviewImages: unknown[] = Array.isArray(data.previewImages) ? data.previewImages : [];
         const previewSeen = new Set<string>();
@@ -922,7 +947,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     quality: string,
     thumb: string | null,
     author: string,
-    audioFormatId?: string
+    audioFormatId?: string,
+    autoCopyOnReady = false
   ) => {
     stopPolling();
     setJobStage('downloading');
@@ -1001,8 +1027,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               (media?.url === targetUrl
                 ? media.mimeType || (media.fileExt === 'zip' ? 'application/zip' : undefined)
                 : undefined);
+            const newHistoryId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             onAddHistory({
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              id: newHistoryId,
               jobId,
               ...(job.fileId ? { fileId: job.fileId } : {}),
               ...(fallbackMime ? { mimeType: fallbackMime } : {}),
@@ -1015,6 +1042,22 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               thumbnail: thumb,
               savedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             });
+
+            if (autoCopyOnReady) {
+              const path = completed.downloadPath
+                ? `${apiBase}${completed.downloadPath}`
+                : completed.fileId
+                  ? `${apiBase}/api/download/${encodeURIComponent(completed.fileId)}`
+                  : `${apiBase}/api/media/files/${encodeURIComponent(jobId)}`;
+              const absolute = toAbsoluteUrl(path);
+              void copyTextToClipboard(absolute).then((ok) => {
+                if (ok) {
+                  setLinkCopied(true);
+                  window.setTimeout(() => setLinkCopied(false), 2000);
+                  markHistoryCopied(newHistoryId);
+                }
+              });
+            }
           } else if (job.status === 'cancelled') {
             stopPolling();
             activeJobIdRef.current = null;
@@ -1101,20 +1144,130 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     setSavedConfirmed(true);
   };
 
+  const toAbsoluteUrl = (path: string): string =>
+    /^https?:\/\//i.test(path) ? path : `${window.location.origin}${path}`;
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall through to execCommand fallback
+      }
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.className = 'fixed -top-[9999px] -left-[9999px] opacity-0 pointer-events-none';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      const ok = document.execCommand('copy');
+      textarea.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const markHistoryCopied = (itemId: string) => {
+    setCopiedHistoryId(itemId);
+    if (historyCopyTimerRef.current !== null) {
+      window.clearTimeout(historyCopyTimerRef.current);
+    }
+    historyCopyTimerRef.current = window.setTimeout(() => {
+      setCopiedHistoryId((curr) => (curr === itemId ? null : curr));
+      historyCopyTimerRef.current = null;
+    }, 2000);
+  };
+
   const copyReadyDownloadLink = async () => {
     if (!readyJob) return;
     const path = readyJob.downloadPath
       ? `${apiBase}${readyJob.downloadPath}`
       : `${apiBase}/api/media/files/${encodeURIComponent(readyJob.jobId)}`;
-    const absolute = /^https?:\/\//i.test(path) ? path : `${window.location.origin}${path}`;
-    try {
-      await navigator.clipboard.writeText(absolute);
+    const absolute = toAbsoluteUrl(path);
+    const ok = await copyTextToClipboard(absolute);
+    if (ok) {
       setSavedConfirmed(true);
       setLinkCopied(true);
       window.setTimeout(() => setLinkCopied(false), 2000);
-    } catch {
+    } else {
       setErrorMsg(t.clipboardBlocked);
     }
+  };
+
+  const handleHistoryCopyLink = async (item: SavedItem) => {
+    setErrorMsg(null);
+    if (item.fileId) {
+      const absolute = toAbsoluteUrl(`${apiBase}/api/download/${encodeURIComponent(item.fileId)}`);
+      const ok = await copyTextToClipboard(absolute);
+      if (ok) {
+        markHistoryCopied(item.id);
+      } else {
+        setErrorMsg(t.clipboardBlocked);
+      }
+      return;
+    }
+
+    if (item.jobId && readyJob?.jobId === item.jobId) {
+      const path = readyJob.downloadPath
+        ? `${apiBase}${readyJob.downloadPath}`
+        : `${apiBase}/api/media/files/${encodeURIComponent(readyJob.jobId)}`;
+      const ok = await copyTextToClipboard(toAbsoluteUrl(path));
+      if (ok) {
+        markHistoryCopied(item.id);
+      } else {
+        setErrorMsg(t.clipboardBlocked);
+      }
+      return;
+    }
+
+    if (item.jobId) {
+      setCopyingHistoryId(item.id);
+      try {
+        const check = await fetch(`${apiBase}/api/media/jobs/${encodeURIComponent(item.jobId)}`);
+        if (check.ok) {
+          const data = (await check.json()) as {
+            status?: string;
+            fileId?: string | null;
+            downloadPath?: string;
+          };
+          if (data.status === 'ready') {
+            const path = data.downloadPath
+              ? `${apiBase}${data.downloadPath}`
+              : data.fileId
+                ? `${apiBase}/api/download/${encodeURIComponent(data.fileId)}`
+                : `${apiBase}/api/media/files/${encodeURIComponent(item.jobId)}`;
+            const ok = await copyTextToClipboard(toAbsoluteUrl(path));
+            if (ok) {
+              markHistoryCopied(item.id);
+            } else {
+              setErrorMsg(t.clipboardBlocked);
+            }
+            return;
+          }
+        }
+      } catch {
+        // Re-prepare below if expired
+      } finally {
+        setCopyingHistoryId((curr) => (curr === item.id ? null : curr));
+      }
+    }
+
+    const nextQuality =
+      item.quality === 'audio' || item.quality === 'best'
+        ? defaultQuality === 'audio'
+          ? '1080p'
+          : defaultQuality
+        : item.quality;
+    setUrlInput(item.url);
+    setSelectedQuality(nextQuality);
+    setAudioOnlyMode(item.quality === 'audio');
+    void startAppDownload(item.url, item.title, item.quality, item.thumbnail, item.author, undefined, true);
   };
 
   const handleHistoryDownload = async (item: SavedItem) => {
@@ -1392,7 +1545,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       ? 'bg-gradient-to-r from-[#1da1f2]/45 via-[#00b4d8]/50 to-[#1da1f2]/45 dark:from-[#1da1f2]/50 dark:via-[#00b4d8]/55 dark:to-[#1da1f2]/50 opacity-100 scale-[1.01]'
                       : providerGlow === 'pinterest'
                         ? 'bg-gradient-to-r from-[#e60023]/45 via-[#bd081c]/50 to-[#ff4d5a]/45 dark:from-[#e60023]/50 dark:via-[#bd081c]/55 dark:to-[#ff4d5a]/50 opacity-100 scale-[1.01]'
-                        : 'bg-black/5 dark:bg-white/20 opacity-85'
+                        : providerGlow === 'aparat'
+                          ? 'bg-gradient-to-r from-[#ed145b]/45 via-[#ff3b7f]/50 to-[#ed145b]/45 dark:from-[#ed145b]/50 dark:via-[#ff3b7f]/55 dark:to-[#ed145b]/50 opacity-100 scale-[1.01]'
+                          : 'bg-black/5 dark:bg-white/20 opacity-85'
             }`}
           />
 
@@ -1408,7 +1563,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       ? 'neon-x-box'
                       : providerGlow === 'pinterest'
                         ? 'neon-pinterest-box'
-                        : 'neon-white-box'
+                        : providerGlow === 'aparat'
+                          ? 'neon-aparat-box'
+                          : 'neon-white-box'
             }`}
           >
             <div className="flex items-center gap-2">
@@ -1461,7 +1618,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
         {/* Subtle theme-matched monochrome supported platform icons */}
         <div
-          aria-label="YouTube, Instagram, TikTok, X, Pinterest"
+          aria-label="YouTube, Instagram, TikTok, X, Pinterest, Aparat"
           className="flex items-center justify-center gap-3 pt-0.5 text-black/35 dark:text-white/35 select-none"
         >
           <span
@@ -1557,6 +1714,31 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               aria-hidden="true"
             >
               <path d="M12.017 2C6.486 2 2 6.486 2 12.017c0 4.249 2.64 7.878 6.364 9.338-.087-.793-.166-2.012.035-2.879.181-.781 1.169-4.956 1.169-4.956s-.298-.597-.298-1.48c0-1.387.804-2.422 1.805-2.422.851 0 1.262.639 1.262 1.405 0 .856-.545 2.136-.826 3.321-.235.993.498 1.803 1.477 1.803 1.773 0 3.136-1.87 3.136-4.568 0-2.388-1.716-4.058-4.167-4.058-2.838 0-4.504 2.129-4.504 4.33 0 .858.33 1.778.742 2.279.082.099.093.186.069.286-.076.313-.244.993-.277 1.132-.044.183-.145.222-.335.134-1.249-.581-2.03-2.407-2.03-3.874 0-3.154 2.292-6.052 6.608-6.052 3.469 0 6.165 2.473 6.165 5.776 0 3.447-2.173 6.22-5.19 6.22-1.013 0-1.965-.527-2.291-1.148l-.623 2.378c-.226.869-.835 1.958-1.244 2.621.937.29 1.931.446 2.962.446 5.531 0 10.017-4.486 10.017-10.017C22.034 6.486 17.548 2 12.017 2z" />
+            </svg>
+          </span>
+          <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
+          <span
+            title="Aparat"
+            className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
+              isAparatUrlString(urlInput) || media?.providerGlow === 'aparat'
+                ? 'text-[#ed145b] scale-110'
+                : 'hover:text-[#ed145b] dark:hover:text-[#ff4d88]'
+            }`}
+          >
+            <svg
+              className="w-3.5 h-3.5 transition-transform duration-200"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                d="M4.40 12.00a7.60 7.60 0 1 0 15.20 0a7.60 7.60 0 1 0 -15.20 0ZM10.95 12.00a1.05 1.05 0 1 0 2.10 0a1.05 1.05 0 1 0 -2.10 0ZM11.70 15.49a2.15 2.15 0 1 0 4.30 0a2.15 2.15 0 1 0 -4.30 0ZM6.36 13.85a2.15 2.15 0 1 0 4.30 0a2.15 2.15 0 1 0 -4.30 0ZM8.00 8.51a2.15 2.15 0 1 0 4.30 0a2.15 2.15 0 1 0 -4.30 0ZM13.34 10.15a2.15 2.15 0 1 0 4.30 0a2.15 2.15 0 1 0 -4.30 0Z"
+              />
+              <path
+                opacity="0.72"
+                d="M19.54 16.24L18.77 18.77A3.95 3.95 0 0 1 13.83 21.40L11.30 20.62A8.65 8.65 0 0 0 19.54 16.24ZM7.76 19.54L5.23 18.77A3.95 3.95 0 0 1 2.60 13.83L3.38 11.30A8.65 8.65 0 0 0 7.76 19.54ZM4.46 7.76L5.23 5.23A3.95 3.95 0 0 1 10.17 2.60L12.70 3.38A8.65 8.65 0 0 0 4.46 7.76ZM16.24 4.46L18.77 5.23A3.95 3.95 0 0 1 21.40 10.17L20.62 12.70A8.65 8.65 0 0 0 16.24 4.46Z"
+              />
             </svg>
           </span>
         </div>
@@ -2473,7 +2655,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                               ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
                               : providerGlow === 'pinterest'
                                 ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
-                                : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.35)] hover:opacity-90'
+                                : providerGlow === 'aparat'
+                                  ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
+                                  : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.35)] hover:opacity-90'
                     }`}
                   >
                     {savedConfirmed ? (
@@ -2512,7 +2696,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                                 ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
                                 : providerGlow === 'pinterest'
                                   ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
-                                  : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.3)] hover:opacity-90'
+                                  : providerGlow === 'aparat'
+                                    ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
+                                    : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.3)] hover:opacity-90'
                       }`}
                     >
                       {isBusy ? (
@@ -2582,7 +2768,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                                 ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2]'
                                 : providerGlow === 'pinterest'
                                   ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a]'
-                                  : 'bg-black dark:bg-white'
+                                  : providerGlow === 'aparat'
+                                    ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49]'
+                                    : 'bg-black dark:bg-white'
                       }`}
                     />
                   </div>
@@ -2891,8 +3079,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 const isPlayingThis = historyPlayer?.item.id === item.id;
                 const isPlayable = !isHistoryItemNonPlayable(item);
                 return (
-                  <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2.5 sm:gap-3">
-                    <HistoryThumbnail item={item} apiBase={apiBase} />
+                  <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2 sm:gap-3">
+                    <HistoryThumbnail
+                      item={item}
+                      apiBase={apiBase}
+                      className="w-12 h-9 sm:w-14 sm:h-10 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0 flex items-center justify-center"
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-black dark:text-white truncate">
                         {item.title}
@@ -2905,14 +3097,14 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         <span>{item.savedAt}</span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                       {isPlayable && (
                         <button
                           type="button"
                           onClick={() => void handleHistoryPlay(item)}
                           aria-label={t.historyPlay}
                           title={t.historyPlay}
-                          className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
+                          className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
                             isPlayingThis
                               ? 'bg-black text-white dark:bg-white dark:text-black'
                               : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
@@ -2923,10 +3115,30 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       )}
                       <button
                         type="button"
+                        onClick={() => void handleHistoryCopyLink(item)}
+                        disabled={copyingHistoryId === item.id}
+                        aria-label={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
+                        title={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
+                        className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition disabled:opacity-60 ${
+                          copiedHistoryId === item.id
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {copyingHistoryId === item.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : copiedHistoryId === item.id ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Link2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleHistoryDownload(item)}
                         aria-label={t.reDownload}
                         title={t.reDownload}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
+                        className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
                       >
                         <ArrowDownToLine className="w-4 h-4" />
                       </button>
@@ -2935,7 +3147,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         onClick={() => handleHistoryDelete(item)}
                         aria-label={t.historyDelete}
                         title={t.historyDelete}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
+                        className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
