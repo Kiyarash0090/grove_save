@@ -87,6 +87,20 @@ export interface TranslationDict {
   displayNameSaved: string;
   displayNameRequiredError: string;
   displayNameUpdateFailed: string;
+  setPasswordModalTitle: string;
+  setPasswordModalSubtitle: string;
+  setPasswordLabel: string;
+  changePasswordLabel: string;
+  passwordNotSetLabel: string;
+  currentPasswordLabel: string;
+  newPasswordLabel: string;
+  confirmPasswordLabel: string;
+  savePasswordBtn: string;
+  skipForNowBtn: string;
+  passwordSavedMsg: string;
+  passwordTooShortError: string;
+  passwordMismatchError: string;
+  passwordUpdateFailed: string;
   sectionAppearance: string;
   themeLabel: string;
   themeBlack: string;
@@ -116,6 +130,7 @@ export interface TranslationDict {
   authModalTitle: string;
   authModalSubtitle: string;
   continueWithGoogle: string;
+  googleOnlyRegisterHint: string;
   googleNotConfigured: string;
   orUseEmail: string;
   modeSignIn: string;
@@ -597,6 +612,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     displayNameSaved: 'Name updated',
     displayNameRequiredError: 'Please enter a valid name.',
     displayNameUpdateFailed: 'Could not update name. Try again.',
+    setPasswordModalTitle: 'Set Your Password',
+    setPasswordModalSubtitle: 'Add a password for your Google account so you can also sign in with email and manage it anytime in Settings.',
+    setPasswordLabel: 'Set password',
+    changePasswordLabel: 'Change password',
+    passwordNotSetLabel: 'Not set',
+    currentPasswordLabel: 'Current password',
+    newPasswordLabel: 'New password',
+    confirmPasswordLabel: 'Confirm password',
+    savePasswordBtn: 'Save password',
+    skipForNowBtn: 'Skip for now',
+    passwordSavedMsg: 'Password saved',
+    passwordTooShortError: 'Password must be at least 6 characters.',
+    passwordMismatchError: 'Passwords do not match.',
+    passwordUpdateFailed: 'Could not update password. Try again.',
     sectionAppearance: 'Appearance & Language',
     themeLabel: 'Theme',
     themeBlack: 'Pure Black',
@@ -626,8 +655,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     authModalTitle: 'Your Account',
     authModalSubtitle: 'Sync preferences across devices or continue as guest.',
     continueWithGoogle: 'Continue with Google',
-    googleNotConfigured: 'Google sign-in is currently unavailable. Please use email and password below.',
-    orUseEmail: 'or with email',
+    googleOnlyRegisterHint: 'New accounts are created with Google only. Existing accounts can sign in below.',
+    googleNotConfigured: 'Google sign-in is not configured on this server yet. Existing accounts can sign in below.',
+    orUseEmail: 'or sign in with password',
     modeSignIn: 'Sign In',
     modeRegister: 'Create Account',
     displayNameLabel: 'Name',
@@ -1190,6 +1220,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     displayNameSaved: 'نام شما به‌روزرسانی شد',
     displayNameRequiredError: 'لطفاً یک نام معتبر وارد کنید.',
     displayNameUpdateFailed: 'تغییر نام انجام نشد. دوباره تلاش کنید.',
+    setPasswordModalTitle: 'تنظیم رمز عبور حساب',
+    setPasswordModalSubtitle: 'برای حساب گوگل خود یک رمز عبور تعیین کنید تا بتوانید با جیمیل هم وارد شوید و هر زمان از تنظیمات آن را تغییر دهید.',
+    setPasswordLabel: 'تنظیم رمز عبور',
+    changePasswordLabel: 'تغییر رمز عبور',
+    passwordNotSetLabel: 'تنظیم نشده',
+    currentPasswordLabel: 'رمز عبور فعلی',
+    newPasswordLabel: 'رمز عبور جدید',
+    confirmPasswordLabel: 'تکرار رمز عبور جدید',
+    savePasswordBtn: 'ذخیره رمز عبور',
+    skipForNowBtn: 'فعلاً رد شو',
+    passwordSavedMsg: 'رمز عبور ذخیره شد',
+    passwordTooShortError: 'رمز عبور باید حداقل ۶ کاراکتر باشد.',
+    passwordMismatchError: 'رمز عبور و تکرار آن یکسان نیستند.',
+    passwordUpdateFailed: 'تغییر رمز عبور انجام نشد. دوباره تلاش کنید.',
     sectionAppearance: 'ظاهر و زبان',
     themeLabel: 'تم برنامه',
     themeBlack: 'کاملاً سیاه',
@@ -1218,9 +1262,10 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     aboutValue: 'بدون تبلیغات · سریع و یکپارچه',
     authModalTitle: 'حساب کاربری',
     authModalSubtitle: 'تنظیمات خود را همگام‌سازی کنید یا به عنوان مهمان ادامه دهید.',
-    continueWithGoogle: 'ورود با گوگل',
-    googleNotConfigured: 'ورود با گوگل در حال حاضر در دسترس نیست. لطفاً از جیمیل و رمز عبور پایین استفاده کنید.',
-    orUseEmail: 'یا با جیمیل و رمز عبور',
+    continueWithGoogle: 'ورود و ثبت‌نام با گوگل',
+    googleOnlyRegisterHint: 'ثبت‌نام و ساخت حساب جدید فقط با گوگل انجام می‌شود. اگر از قبل حساب دارید از پایین وارد شوید.',
+    googleNotConfigured: 'ورود با گوگل هنوز روی سرور تنظیم نشده است. حساب‌های موجود می‌توانند از پایین وارد شوند.',
+    orUseEmail: 'یا ورود به حساب موجود با رمز عبور',
     modeSignIn: 'ورود',
     modeRegister: 'ثبت‌نام',
     displayNameLabel: 'نام نمایشی',
@@ -1784,6 +1829,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     displayNameSaved: 'Имя обновлено',
     displayNameRequiredError: 'Введите корректное имя.',
     displayNameUpdateFailed: 'Не удалось обновить имя.',
+    setPasswordModalTitle: 'Установите пароль',
+    setPasswordModalSubtitle: 'Задайте пароль для аккаунта Google, чтобы также входить по email и менять его в настройках.',
+    setPasswordLabel: 'Установить пароль',
+    changePasswordLabel: 'Изменить пароль',
+    passwordNotSetLabel: 'Не задан',
+    currentPasswordLabel: 'Текущий пароль',
+    newPasswordLabel: 'Новый пароль',
+    confirmPasswordLabel: 'Повторите пароль',
+    savePasswordBtn: 'Сохранить пароль',
+    skipForNowBtn: 'Пропустить пока',
+    passwordSavedMsg: 'Пароль сохранён',
+    passwordTooShortError: 'Пароль должен быть не менее 6 символов.',
+    passwordMismatchError: 'Пароли не совпадают.',
+    passwordUpdateFailed: 'Не удалось обновить пароль. Попробуйте снова.',
     sectionAppearance: 'Оформление и язык',
     themeLabel: 'Тема',
     themeBlack: 'Чисто чёрная',
@@ -1812,9 +1871,10 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     aboutValue: 'Без рекламы · Быстрый движок',
     authModalTitle: 'Аккаунт',
     authModalSubtitle: 'Синхронизируйте настройки или оставайтесь гостем.',
-    continueWithGoogle: 'Войти через Google',
-    googleNotConfigured: 'Вход через Google сейчас недоступен. Войдите по почте и паролю ниже.',
-    orUseEmail: 'или по почте',
+    continueWithGoogle: 'Продолжить с Google',
+    googleOnlyRegisterHint: 'Регистрация новых аккаунтов доступна только через Google. Существующие аккаунты могут войти ниже.',
+    googleNotConfigured: 'Вход через Google ещё не настроен на сервере. Существующие аккаунты могут войти ниже.',
+    orUseEmail: 'или вход по паролю',
     modeSignIn: 'Вход',
     modeRegister: 'Регистрация',
     displayNameLabel: 'Имя',
@@ -2377,6 +2437,20 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     displayNameSaved: '昵称已更新',
     displayNameRequiredError: '请输入有效昵称。',
     displayNameUpdateFailed: '无法更新昵称，请重试。',
+    setPasswordModalTitle: '设置账号密码',
+    setPasswordModalSubtitle: '为您的 Google 账号设置密码，之后也可使用邮箱和密码登录，并随时在设置中修改。',
+    setPasswordLabel: '设置密码',
+    changePasswordLabel: '修改密码',
+    passwordNotSetLabel: '未设置',
+    currentPasswordLabel: '当前密码',
+    newPasswordLabel: '新密码',
+    confirmPasswordLabel: '确认新密码',
+    savePasswordBtn: '保存密码',
+    skipForNowBtn: '暂不设置',
+    passwordSavedMsg: '密码已保存',
+    passwordTooShortError: '密码长度至少为 6 位。',
+    passwordMismatchError: '两次输入的密码不一致。',
+    passwordUpdateFailed: '无法更新密码，请重试。',
     sectionAppearance: '外观与语言',
     themeLabel: '主题',
     themeBlack: '纯黑模式',
@@ -2405,9 +2479,10 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     aboutValue: '无广告 · 高速媒体引擎',
     authModalTitle: '个人账号',
     authModalSubtitle: '登录以同步偏好设置，或继续以访客身份使用。',
-    continueWithGoogle: '使用 Google 登录',
-    googleNotConfigured: '暂时无法使用 Google 登录，请使用下方的邮箱与密码登录。',
-    orUseEmail: '或使用邮箱',
+    continueWithGoogle: '使用 Google 继续',
+    googleOnlyRegisterHint: '新账号仅支持通过 Google 注册；已有账号可在下方登录。',
+    googleNotConfigured: '服务器尚未配置 Google 登录；已有账号可在下方登录。',
+    orUseEmail: '或使用已有账号密码登录',
     modeSignIn: '登录',
     modeRegister: '注册',
     displayNameLabel: '昵称',

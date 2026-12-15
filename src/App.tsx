@@ -8,6 +8,7 @@ import { YouTubeView, YouTubeIcon } from './components/YouTubeView';
 import { InfoView, type AnnouncementItem } from './components/InfoView';
 import { SettingsView, type AdminPage } from './components/SettingsView';
 import { AuthModal, type AuthUser } from './components/AuthModal';
+import { SetPasswordModal } from './components/SetPasswordModal';
 import { AmbientTwinkleDots } from './components/AmbientTwinkleDots';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
@@ -76,6 +77,7 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalError, setAuthModalError] = useState<string | null>(null);
+  const [setPasswordModalOpen, setSetPasswordModalOpen] = useState(false);
   const [adminPage, setAdminPage] = useState<AdminPage>('main');
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [providerGlow, setProviderGlow] = useState<ProviderGlow>('default');
@@ -274,6 +276,12 @@ export default function App() {
           setUser(data.user);
           applyUserPreferences(data.user);
           void loadUserHistoryFromDb(data.token);
+          if (data.user.provider === 'google' && data.user.hasPassword === false) {
+            try {
+              sessionStorage.removeItem('grove_pw_prompt_dismissed');
+            } catch {}
+            setSetPasswordModalOpen(true);
+          }
         })
         .catch(() => {
           if (!cancelled && authEpochRef.current === epochAtStart) {
@@ -319,6 +327,15 @@ export default function App() {
           setUser(data.user);
           applyUserPreferences(data.user);
           void loadUserHistoryFromDb(null);
+          if (data.user.provider === 'google' && data.user.hasPassword === false) {
+            try {
+              if (sessionStorage.getItem('grove_pw_prompt_dismissed') !== data.user.id) {
+                setSetPasswordModalOpen(true);
+              }
+            } catch {
+              setSetPasswordModalOpen(true);
+            }
+          }
         }
       })
       .catch(() => {
@@ -508,6 +525,12 @@ export default function App() {
     setUser(authedUser);
     applyUserPreferences(authedUser);
     void loadUserHistoryFromDb(token);
+    if (authedUser.provider === 'google' && authedUser.hasPassword === false) {
+      try {
+        sessionStorage.removeItem('grove_pw_prompt_dismissed');
+      } catch {}
+      setSetPasswordModalOpen(true);
+    }
   };
 
   // History belongs to signed-in accounts only: guests save nothing at all, and
@@ -577,6 +600,7 @@ export default function App() {
     } catch {}
     setAuthToken(null);
     setUser(null);
+    setSetPasswordModalOpen(false);
     // Signing out drops the stored history too: guests never see one.
     setHistory([]);
     clearGuestHistory();
@@ -605,6 +629,32 @@ export default function App() {
       return { ok: true };
     } catch {
       return { ok: false, error: t.displayNameUpdateFailed };
+    }
+  };
+
+  const handleUpdatePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!user) return { ok: false, error: t.passwordUpdateFailed };
+    if (newPassword.length < 6) {
+      return { ok: false, error: t.passwordTooShortError };
+    }
+    try {
+      const res = await fetch(`${apiBase}/api/user/password`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: buildAuthHeaders(true),
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = (await res.json().catch(() => null)) as { user?: AuthUser; error?: string } | null;
+      if (!res.ok || !data?.user) {
+        return { ok: false, error: data?.error || t.passwordUpdateFailed };
+      }
+      setUser(data.user);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: t.passwordUpdateFailed };
     }
   };
 
@@ -1105,6 +1155,7 @@ export default function App() {
                 onOpenAuth={openAuthModal}
                 onSignOut={handleSignOut}
                 onUpdateDisplayName={handleUpdateDisplayName}
+                onUpdatePassword={handleUpdatePassword}
                 apiBase={apiBase}
                 announcements={announcements}
                 onAnnouncementsChange={setAnnouncements}
@@ -1231,6 +1282,21 @@ export default function App() {
         apiBase={apiBase}
         initialError={authModalError}
         onAuthenticated={handleAuthenticated}
+      />
+
+      <SetPasswordModal
+        open={setPasswordModalOpen && Boolean(user)}
+        email={user?.email || ''}
+        t={t}
+        onClose={() => {
+          if (user) {
+            try {
+              sessionStorage.setItem('grove_pw_prompt_dismissed', user.id);
+            } catch {}
+          }
+          setSetPasswordModalOpen(false);
+        }}
+        onSavePassword={(newPassword) => handleUpdatePassword('', newPassword)}
       />
     </div>
   );

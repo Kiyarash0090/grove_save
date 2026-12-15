@@ -196,8 +196,11 @@ export function isYouTubeUrlString(raw: string): boolean {
 }
 
 export function isInstagramUrlString(raw: string): boolean {
-  const lower = raw.trim().toLowerCase();
-  if (!lower) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const embedded = trimmed.match(/https?:\/\/\S+/i);
+  const candidate = (embedded ? embedded[0] : trimmed).replace(/[.,!?)\]'"»]+$/, '');
+  const lower = candidate.toLowerCase();
   try {
     const parsed = new URL(lower.startsWith('http') ? lower : `https://${lower}`);
     const h = parsed.hostname;

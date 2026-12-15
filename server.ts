@@ -1148,6 +1148,15 @@ function updateUserDisplayNameInDb(userId: string, displayName: string): void {
   notifyDatabaseChanged('user:display_name');
 }
 
+function updateUserPasswordInDb(userId: string, passwordHash: string, passwordSalt: string): void {
+  db.prepare(`
+    UPDATE users
+    SET password_hash = ?, password_salt = ?, updated_at = ?
+    WHERE id = ?
+  `).run(passwordHash, passwordSalt, Date.now(), userId);
+  notifyDatabaseChanged('user:password');
+}
+
 function getFirstAdminPreferences(): { youtubeCookies?: string; youtubePoToken?: string } {
   try {
     if (fs.existsSync(USERS_FILE)) {
@@ -3787,13 +3796,14 @@ async function probeRedirectHopViaProxy(
   targetUrl: string,
   method: 'HEAD' | 'GET',
   httpPort: number,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 ): Promise<{ statusCode: number; location: string | null }> {
   const parsed = new URL(targetUrl);
   const targetPort = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error('TikTok redirect probe timed out'));
+      reject(new Error('Redirect probe timed out'));
     }, timeoutMs);
 
     const connectReq = http.request({
@@ -3822,8 +3832,7 @@ async function probeRedirectHopViaProxy(
           createConnection,
           headers: {
             Host: parsed.host,
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'User-Agent': userAgent,
             Connection: 'close',
           },
         },
@@ -3987,6 +3996,202 @@ function normalizeInstagramUrl(parsed: URL): string {
     copy.hostname = 'www.instagram.com';
   }
   return copy.toString();
+}
+
+const instagramShareResolveCache = new Map<string, { resolvedUrl: string; expiresAt: number }>();
+const instagramShareResolveInflight = new Map<string, Promise<URL>>();
+
+function needsInstagramShareResolution(urlObj: URL): boolean {
+  const host = urlObj.hostname.toLowerCase();
+  const pathLower = urlObj.pathname.toLowerCase();
+  return (
+    host === 'instagr.am' ||
+    host === 'l.instagram.com' ||
+    /^\/share(?:\/|$)/.test(pathLower) ||
+    /^\/s\//.test(pathLower) ||
+    pathLower.includes('/accounts/login')
+  );
+}
+
+function unwrapInstagramLoginRedirect(urlObj: URL): URL {
+  try {
+    const hostLower = urlObj.hostname.toLowerCase();
+    if (hostLower === 'l.instagram.com') {
+      const targetParam = urlObj.searchParams.get('u');
+      if (targetParam) {
+        const candidate = new URL(targetParam);
+        if ((candidate.protocol === 'http:' || candidate.protocol === 'https:') && isInstagramUrl(candidate)) {
+          return candidate;
+        }
+      }
+    }
+
+    if (!urlObj.pathname.toLowerCase().includes('/accounts/login')) {
+      return urlObj;
+    }
+    const nextParam = urlObj.searchParams.get('next');
+    if (!nextParam) return urlObj;
+    let decoded = nextParam.trim();
+    if (/%[0-9a-f]{2}/i.test(decoded)) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        // keep partially decoded value
+      }
+    }
+    const unwrapped = decoded.startsWith('/')
+      ? new URL(decoded, 'https://www.instagram.com')
+      : new URL(decoded);
+    if ((unwrapped.protocol === 'http:' || unwrapped.protocol === 'https:') && isInstagramUrl(unwrapped)) {
+      return unwrapped;
+    }
+  } catch {
+    // keep original URL on parse failure
+  }
+  return urlObj;
+}
+
+function stripInstagramShareTrackingParams(urlObj: URL): URL {
+  const copy = new URL(urlObj.toString());
+  for (const key of ['lqvp', 'igsh', 'igshid', 'utm_source', 'utm_medium', 'utm_campaign']) {
+    copy.searchParams.delete(key);
+  }
+  return copy;
+}
+
+async function resolveInstagramShareUrl(parsed: URL): Promise<URL> {
+  const initialUnwrapped = unwrapInstagramLoginRedirect(parsed);
+  if (!needsInstagramShareResolution(initialUnwrapped)) {
+    return initialUnwrapped;
+  }
+
+  const cacheKey = normalizeInstagramUrl(initialUnwrapped);
+  const cached = instagramShareResolveCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return new URL(cached.resolvedUrl);
+  }
+  if (cached) {
+    instagramShareResolveCache.delete(cacheKey);
+  }
+
+  const existingInflight = instagramShareResolveInflight.get(cacheKey);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const work = (async (): Promise<URL> => {
+    let current = initialUnwrapped;
+    try {
+      for (let hop = 0; hop < 6; hop += 1) {
+        const validCur = await validatePublicUrl(current.toString());
+        if (!validCur || !isInstagramUrl(validCur)) {
+          break;
+        }
+
+        const doHop = async (method: 'HEAD' | 'GET', userAgent: string) => {
+          if (adminConfig.xray.enabled && xrayState.running) {
+            return probeRedirectHopViaProxy(validCur.toString(), method, adminConfig.xray.httpPort, 10000, userAgent);
+          }
+          const res = await fetch(validCur.toString(), {
+            method,
+            redirect: 'manual',
+            headers: { 'User-Agent': userAgent },
+            signal: AbortSignal.timeout(10000),
+          });
+          const location = res.headers.get('location');
+          await res.body?.cancel().catch(() => {});
+          return { statusCode: res.status, location };
+        };
+
+        // Instagram responds to curl/bot user-agents on /share/... with an immediate 302
+        // to the canonical /reel/... or /p/... URL, whereas browser UAs receive a JS shell.
+        let probe = await doHop('HEAD', 'curl/8.5.0');
+        if ((!probe.location && probe.statusCode >= 400) || probe.statusCode === 405) {
+          probe = await doHop('GET', 'curl/8.5.0');
+        }
+        if (!probe.location) {
+          probe = await doHop('HEAD', 'facebookexternalhit/1.1');
+        }
+
+        if (!probe.location) {
+          // Last-resort HTML canonical/og:url lookup when Instagram returns 200 instead of 302
+          if (!(adminConfig.xray.enabled && xrayState.running)) {
+            try {
+              const htmlRes = await fetch(validCur.toString(), {
+                method: 'GET',
+                redirect: 'manual',
+                headers: { 'User-Agent': 'facebookexternalhit/1.1' },
+                signal: AbortSignal.timeout(10000),
+              });
+              const ct = htmlRes.headers.get('content-type') || '';
+              if (htmlRes.ok && ct.includes('text/html')) {
+                const html = (await htmlRes.text()).slice(0, 140000);
+                const canonicalMatch =
+                  html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ||
+                  html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i);
+                if (canonicalMatch?.[1]) {
+                  const candidate = await validatePublicUrl(new URL(canonicalMatch[1], validCur).toString());
+                  if (candidate && isInstagramUrl(candidate) && !needsInstagramShareResolution(candidate)) {
+                    current = candidate;
+                  }
+                }
+              } else {
+                await htmlRes.body?.cancel().catch(() => {});
+              }
+            } catch {
+              // ignore HTML fallback error
+            }
+          }
+          break;
+        }
+
+        const nextRaw = new URL(probe.location, validCur).toString();
+        const nextValid = await validatePublicUrl(nextRaw);
+        if (!nextValid || !isInstagramUrl(nextValid)) {
+          break;
+        }
+
+        const unwrapped = unwrapInstagramLoginRedirect(nextValid);
+        const unwrappedValid = await validatePublicUrl(unwrapped.toString());
+        if (!unwrappedValid || !isInstagramUrl(unwrappedValid)) {
+          break;
+        }
+
+        current = unwrappedValid;
+        if (!needsInstagramShareResolution(current)) {
+          break;
+        }
+      }
+    } catch (err) {
+      appendAppLog(
+        'warn',
+        'instagram',
+        `Instagram share-link resolution warning (${parsed.toString()}): ${err instanceof Error ? err.message : 'redirect failed'}`
+      );
+    }
+
+    const cleaned = !needsInstagramShareResolution(current)
+      ? new URL(normalizeInstagramUrl(stripInstagramShareTrackingParams(unwrapInstagramLoginRedirect(current))))
+      : unwrapInstagramLoginRedirect(current);
+
+    if (!needsInstagramShareResolution(cleaned)) {
+      instagramShareResolveCache.set(cacheKey, {
+        resolvedUrl: cleaned.toString(),
+        expiresAt: Date.now() + 15 * 60 * 1000,
+      });
+      if (instagramShareResolveCache.size > 200) {
+        const oldest = instagramShareResolveCache.keys().next().value;
+        if (oldest) instagramShareResolveCache.delete(oldest);
+      }
+    }
+
+    return cleaned;
+  })().finally(() => {
+    instagramShareResolveInflight.delete(cacheKey);
+  });
+
+  instagramShareResolveInflight.set(cacheKey, work);
+  return work;
 }
 
 async function fetchJsonViaOptionalXray<T = unknown>(targetUrl: string, timeoutMs = 12000): Promise<T> {
@@ -11219,6 +11424,7 @@ function publicUserView(u: StoredUser) {
     email: u.email,
     displayName: u.displayName,
     provider: u.provider,
+    hasPassword: Boolean(u.passwordHash && u.passwordSalt),
     role: u.role === 'admin' ? ('admin' as const) : ('user' as const),
     preferences: {
       theme: u.preferences.theme,
@@ -11297,48 +11503,14 @@ async function startServer() {
       googleConfigured: Boolean(GOOGLE_CLIENT_ID),
       googleClientId: GOOGLE_CLIENT_ID || null,
       googleRedirectUri: GOOGLE_REDIRECT_URI || null,
+      emailRegistrationEnabled: false,
     });
   });
 
-  app.post('/api/auth/register', (req: Request, res: Response) => {
-    const body = req.body as { email?: unknown; password?: unknown; displayName?: unknown };
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const displayName =
-      typeof body.displayName === 'string' && body.displayName.trim()
-        ? body.displayName.trim().slice(0, 48)
-        : email.split('@')[0] || 'User';
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
-      res.status(400).json({ error: 'Valid email and password (6+ chars) required.' });
-      return;
-    }
-    if (getUserByEmail(email)) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
-      return;
-    }
-
-    const { hash, salt } = hashPassword(password);
-    const user: StoredUser = {
-      id: crypto.randomUUID(),
-      email,
-      displayName,
-      passwordHash: hash,
-      passwordSalt: salt,
-      role: ADMIN_EMAIL_NORMALIZED && email === ADMIN_EMAIL_NORMALIZED ? 'admin' : 'user',
-      provider: 'email',
-      preferences: {
-        theme: 'dark',
-        language: 'en',
-        defaultQuality: '1080p',
-      },
-    };
-    insertUser(user);
-    recordActivityEvent({ eventType: 'auth_register', platform: 'other', userId: user.id, quality: 'email' });
-
-    const token = createUserSession(user.id);
-    setSessionCookie(req, res, token);
-    res.status(201).json({ token, user: publicUserView(user) });
+  app.post('/api/auth/register', (_req: Request, res: Response) => {
+    res.status(403).json({
+      error: 'Manual email registration is disabled. Please continue with Google.',
+    });
   });
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
@@ -11536,6 +11708,32 @@ async function startServer() {
 
     user.displayName = cleanName;
     updateUserDisplayNameInDb(user.id, cleanName);
+    res.json({ user: publicUserView(user) });
+  });
+
+  app.put('/api/user/password', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const user = getUserById(req.authUser!.id) || req.authUser!;
+    const body = (req.body || {}) as { currentPassword?: unknown; newPassword?: unknown };
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+      return;
+    }
+
+    const alreadyHasPassword = Boolean(user.passwordHash && user.passwordSalt);
+    if (alreadyHasPassword) {
+      if (!currentPassword || !verifyPassword(currentPassword, user.passwordHash!, user.passwordSalt!)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+
+    const { hash, salt } = hashPassword(newPassword);
+    user.passwordHash = hash;
+    user.passwordSalt = salt;
+    updateUserPasswordInDb(user.id, hash, salt);
     res.json({ user: publicUserView(user) });
   });
 
@@ -14993,7 +15191,8 @@ async function startServer() {
 
         if (!result && isInstagramUrl(parsed)) {
           try {
-            const info = await runParthDlInfo(normalizeInstagramUrl(parsed));
+            const igResolved = await resolveInstagramShareUrl(parsed);
+            const info = await runParthDlInfo(normalizeInstagramUrl(igResolved));
             await tryFetchCandidate(pickInstagramThumbnail(info));
           } catch {
             // fall through to yt-dlp / telegram
@@ -15270,7 +15469,8 @@ async function startServer() {
     }
 
     if (isInstagramUrl(parsed)) {
-      const normalizedIgUrl = normalizeInstagramUrl(parsed);
+      const igResolved = await resolveInstagramShareUrl(parsed);
+      const normalizedIgUrl = normalizeInstagramUrl(igResolved);
       try {
         const info = await runParthDlInfo(normalizedIgUrl);
         const entries = Array.isArray(info.entries) ? info.entries : [];
@@ -15278,8 +15478,8 @@ async function startServer() {
           (e) => e.kind === 'video' && Array.isArray(e.formats) && e.formats.length > 0
         );
         const rawThumb = pickInstagramThumbnail(info);
-        const proxiedThumb = maybeProxySocialThumbnail(rawThumb, parsed);
-        let previewImages = pickInstagramPreviewImages(info, parsed);
+        const proxiedThumb = maybeProxySocialThumbnail(rawThumb, igResolved);
+        let previewImages = pickInstagramPreviewImages(info, igResolved);
         if (previewImages.length === 0 && !hasVideo && proxiedThumb) {
           previewImages = [proxiedThumb];
         }
@@ -15304,7 +15504,7 @@ async function startServer() {
       } catch (igErr) {
         // Fallback to yt-dlp only for URL shapes parth-dl intentionally omits (e.g. stories)
         const runnerFallback = await getYtDlpRunner();
-        const isStoriesPath = /\/stories\//i.test(parsed.pathname);
+        const isStoriesPath = /\/stories\//i.test(igResolved.pathname);
         if (runnerFallback && isStoriesPath) {
           try {
             const { extraArgs, env } = await getYtDlpAuthAndProxy();
@@ -16746,7 +16946,8 @@ async function startServer() {
 
       // 2. Instagram
       if (isInstagramUrl(parsed)) {
-        const normalizedIgUrl = normalizeInstagramUrl(parsed);
+        const igResolved = await resolveInstagramShareUrl(parsed);
+        const normalizedIgUrl = normalizeInstagramUrl(igResolved);
         const targetH = selectTargetHeight(job.quality);
         const info = await runParthDlInfo(normalizedIgUrl);
         const entries = Array.isArray(info.entries) ? info.entries : [];
@@ -18317,7 +18518,8 @@ async function startServer() {
 
     try {
       if (isInstagramUrl(parsed)) {
-        const normalizedIgUrl = normalizeInstagramUrl(parsed);
+        const igResolved = await resolveInstagramShareUrl(parsed);
+        const normalizedIgUrl = normalizeInstagramUrl(igResolved);
         const targetH = selectTargetHeight(job.quality);
         const parthQuality: 'best' | 'worst' = !isAudio && targetH <= 480 ? 'worst' : 'best';
         const xrayFingerprint = `${adminConfig.xray.enabled}:${adminConfig.xray.activeProfileId || ''}:${xrayState.running}`;
@@ -20104,7 +20306,8 @@ async function startServer() {
     const targetH = quality === 'best' ? 4320 : selectTargetHeight(quality);
 
     if (isInstagramUrl(parsed)) {
-      const normalizedIgUrl = normalizeInstagramUrl(parsed);
+      const igResolved = await resolveInstagramShareUrl(parsed);
+      const normalizedIgUrl = normalizeInstagramUrl(igResolved);
       try {
         let info = await runParthDlInfo(normalizedIgUrl);
         let entries = Array.isArray(info.entries) ? info.entries : [];
@@ -20840,7 +21043,8 @@ async function startServer() {
     const ytId = extractYouTubeId(parsed);
 
     if (isInstagramUrl(parsed)) {
-      const normalizedIgUrl = normalizeInstagramUrl(parsed);
+      const igResolved = await resolveInstagramShareUrl(parsed);
+      const normalizedIgUrl = normalizeInstagramUrl(igResolved);
       const targetH = selectTargetHeight(quality);
       const parthQuality: 'best' | 'worst' = !isAudio && targetH <= 480 ? 'worst' : 'best';
       let workDir = '';

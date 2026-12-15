@@ -11,10 +11,13 @@ import {
   Cpu,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   HardDrive,
   KeyRound,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Megaphone,
@@ -58,6 +61,7 @@ interface SettingsViewProps {
   onOpenAuth: () => void;
   onSignOut: () => void;
   onUpdateDisplayName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdatePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   apiBase: string;
   announcements: AnnouncementItem[];
   onAnnouncementsChange: (items: AnnouncementItem[]) => void;
@@ -91,6 +95,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenAuth,
   onSignOut,
   onUpdateDisplayName,
+  onUpdatePassword,
   apiBase,
   announcements,
   onAnnouncementsChange,
@@ -109,6 +114,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [nameDraft, setNameDraft] = useState('');
   const [nameSaving, setNameSaving] = useState(false);
   const [nameFeedback, setNameFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [editingPassword, setEditingPassword] = useState(false);
+  const [currentPasswordDraft, setCurrentPasswordDraft] = useState('');
+  const [newPasswordDraft, setNewPasswordDraft] = useState('');
+  const [confirmPasswordDraft, setConfirmPasswordDraft] = useState('');
+  const [showPasswordInputs, setShowPasswordInputs] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [internalAdminPage, setInternalAdminPage] = useState<AdminPage>('main');
   const adminPage = controlledAdminPage ?? internalAdminPage;
@@ -1707,6 +1720,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const ChevronIcon = t.dir === 'rtl' ? ChevronLeft : ChevronRight;
   const BackArrowIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const themeScrollRef = useRef<HTMLDivElement | null>(null);
+  const tgFilesScrollRef = useRef<HTMLUListElement | null>(null);
+
+  const getThemeLabel = (id: AppTheme): string => {
+    switch (id) {
+      case 'dark':
+        return t.themeBlack;
+      case 'light':
+        return t.themeWhite;
+      case 'spring':
+        return t.themeSpring;
+      case 'summer':
+        return t.themeSummer;
+      case 'autumn':
+        return t.themeAutumn;
+      case 'winter':
+        return t.themeWinter;
+      case 'shiraz':
+        return t.themeShiraz;
+      case 'pastelDark':
+        return t.themePastelDark;
+      case 'olive':
+        return t.themeOlive;
+    }
+  };
+
+  const scrollThemes = (direction: 'prev' | 'next') => {
+    const el = themeScrollRef.current;
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.65));
+    const isRtl = t.dir === 'rtl';
+    const delta = direction === 'next' ? (isRtl ? -step : step) : isRtl ? step : -step;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const scrollTgFiles = (direction: 'prev' | 'next') => {
+    const el = tgFilesScrollRef.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.7));
+    const isRtl = t.dir === 'rtl';
+    const delta = direction === 'next' ? (isRtl ? -step : step) : isRtl ? step : -step;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
 
   const openAdminPage = (page: AdminPage) => {
     setAdminPage(page);
@@ -1778,6 +1834,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setEditingName(false);
     setNameFeedback(null);
+    setEditingPassword(false);
+    setCurrentPasswordDraft('');
+    setNewPasswordDraft('');
+    setConfirmPasswordDraft('');
+    setShowPasswordInputs(false);
+    setPasswordFeedback(null);
   }, [user?.id]);
 
   const startEditingName = () => {
@@ -1817,6 +1879,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }, 2400);
     } else {
       setNameFeedback({ type: 'error', text: result.error || t.displayNameUpdateFailed });
+    }
+  };
+
+  const startEditingPassword = () => {
+    if (!user) return;
+    setCurrentPasswordDraft('');
+    setNewPasswordDraft('');
+    setConfirmPasswordDraft('');
+    setShowPasswordInputs(false);
+    setPasswordFeedback(null);
+    setEditingPassword(true);
+  };
+
+  const cancelEditingPassword = () => {
+    setEditingPassword(false);
+    setCurrentPasswordDraft('');
+    setNewPasswordDraft('');
+    setConfirmPasswordDraft('');
+    setShowPasswordInputs(false);
+    setPasswordFeedback(null);
+  };
+
+  const submitPasswordChange = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!user || passwordSaving) return;
+    setPasswordFeedback(null);
+
+    if (newPasswordDraft.length < 6) {
+      setPasswordFeedback({ type: 'error', text: t.passwordTooShortError });
+      return;
+    }
+    if (newPasswordDraft !== confirmPasswordDraft) {
+      setPasswordFeedback({ type: 'error', text: t.passwordMismatchError });
+      return;
+    }
+
+    setPasswordSaving(true);
+    const result = await onUpdatePassword(
+      user.hasPassword ? currentPasswordDraft : '',
+      newPasswordDraft
+    );
+    setPasswordSaving(false);
+    if (result.ok) {
+      setEditingPassword(false);
+      setCurrentPasswordDraft('');
+      setNewPasswordDraft('');
+      setConfirmPasswordDraft('');
+      setShowPasswordInputs(false);
+      setPasswordFeedback({ type: 'success', text: t.passwordSavedMsg });
+      setTimeout(() => {
+        setPasswordFeedback((prev) => (prev?.type === 'success' ? null : prev));
+      }, 2600);
+    } else {
+      setPasswordFeedback({ type: 'error', text: result.error || t.passwordUpdateFailed });
     }
   };
 
@@ -3102,9 +3218,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Stored files inventory */}
         <section aria-label={t.telegramStorageTitle}>
-          <h2 className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-            {t.telegramStorageTitle}
-          </h2>
+          <div className="px-4 pb-2 flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              {t.telegramStorageTitle}
+            </h2>
+            {tgFiles.length > 0 && (
+              <div className="hidden sm:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => scrollTgFiles('prev')}
+                  aria-label={t.previousPage}
+                  className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                >
+                  {t.dir === 'rtl' ? (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollTgFiles('next')}
+                  aria-label={t.nextPage}
+                  className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                >
+                  {t.dir === 'rtl' ? (
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
           <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
             <div className="p-4 sm:p-5 space-y-3">
               <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.telegramStorageDesc}</p>
@@ -3118,21 +3264,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {tgFiles.length === 0 ? (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.telegramNoFiles}</p>
               ) : (
-                <ul className="divide-y divide-black/10 dark:divide-white/10 -mx-1">
+                <ul
+                  ref={tgFilesScrollRef}
+                  className="-mx-4 sm:-mx-5 px-4 sm:px-5 py-1 flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth"
+                >
                   {tgFiles.map((file) => (
-                    <li key={file.id} className="px-1 py-2.5 flex items-center justify-between gap-3">
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-black dark:text-white truncate" dir="auto">
+                    <li
+                      key={file.id}
+                      className="shrink-0 snap-start w-[225px] sm:w-[245px] rounded-xl border border-black/10 dark:border-white/15 bg-white/55 dark:bg-white/[0.04] p-3 flex flex-col justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <span
+                          className="block text-xs font-semibold text-black dark:text-white line-clamp-2 leading-snug"
+                          dir="auto"
+                        >
                           {file.title || file.file_name || file.id}
                         </span>
-                        <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono">
+                        <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono tabular-nums">
                           {formatBytes(file.size_bytes)}
                           {file.user_email ? ` · ${file.user_email}` : ''}
                         </span>
-                      </span>
+                      </div>
                       <a
                         href={`${apiBase}/api/download/${encodeURIComponent(file.id)}`}
-                        className="shrink-0 min-h-[36px] px-3 rounded-lg border border-black/10 dark:border-white/15 text-[11px] font-semibold inline-flex items-center text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10"
+                        className="w-full min-h-[36px] px-3 rounded-lg border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/[0.05] text-[11px] font-semibold inline-flex items-center justify-center text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 transition whitespace-nowrap"
                       >
                         {t.telegramOpenFileBtn}
                       </a>
@@ -3734,6 +3889,164 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="h-px bg-black/10 dark:bg-white/10 ms-16" />
 
+          {user && (
+            <>
+              <button
+                type="button"
+                onClick={() => (editingPassword ? cancelEditingPassword() : startEditingPassword())}
+                className="w-full min-h-[52px] px-4 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3 text-sm font-medium text-black dark:text-white">
+                  <KeyRound className="w-4 h-4 shrink-0 text-zinc-500" />
+                  <span>{user.hasPassword ? t.changePasswordLabel : t.setPasswordLabel}</span>
+                </span>
+                <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="font-mono">
+                    {user.hasPassword ? '••••••' : t.passwordNotSetLabel}
+                  </span>
+                  <ChevronIcon className="w-4 h-4 text-zinc-400" />
+                </span>
+              </button>
+
+              {editingPassword && (
+                <>
+                  <div className="h-px bg-black/10 dark:bg-white/10 ms-11" />
+                  <form
+                    onSubmit={submitPasswordChange}
+                    className="p-4 space-y-3 bg-black/[0.02] dark:bg-white/[0.02]"
+                  >
+                    {user.hasPassword && (
+                      <label className="block">
+                        <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                          {t.currentPasswordLabel}
+                        </span>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-zinc-400 absolute top-1/2 -translate-y-1/2 start-3.5" />
+                          <input
+                            type={showPasswordInputs ? 'text' : 'password'}
+                            dir="ltr"
+                            autoComplete="current-password"
+                            required
+                            value={currentPasswordDraft}
+                            onChange={(e) => setCurrentPasswordDraft(e.target.value)}
+                            disabled={passwordSaving}
+                            placeholder="••••••"
+                            className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPasswordInputs((v) => !v)}
+                            aria-label={showPasswordInputs ? 'Hide password' : 'Show password'}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-400 hover:text-black dark:hover:text-white absolute top-1/2 -translate-y-1/2 end-1.5 transition-colors"
+                          >
+                            {showPasswordInputs ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </label>
+                    )}
+
+                    <label className="block">
+                      <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        {t.newPasswordLabel}
+                      </span>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-zinc-400 absolute top-1/2 -translate-y-1/2 start-3.5" />
+                        <input
+                          type={showPasswordInputs ? 'text' : 'password'}
+                          dir="ltr"
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          maxLength={128}
+                          value={newPasswordDraft}
+                          onChange={(e) => setNewPasswordDraft(e.target.value)}
+                          disabled={passwordSaving}
+                          placeholder="••••••"
+                          className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                        />
+                        {!user.hasPassword && (
+                          <button
+                            type="button"
+                            onClick={() => setShowPasswordInputs((v) => !v)}
+                            aria-label={showPasswordInputs ? 'Hide password' : 'Show password'}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-400 hover:text-black dark:hover:text-white absolute top-1/2 -translate-y-1/2 end-1.5 transition-colors"
+                          >
+                            {showPasswordInputs ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        )}
+                      </div>
+                    </label>
+
+                    <label className="block">
+                      <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+                        {t.confirmPasswordLabel}
+                      </span>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-zinc-400 absolute top-1/2 -translate-y-1/2 start-3.5" />
+                        <input
+                          type={showPasswordInputs ? 'text' : 'password'}
+                          dir="ltr"
+                          autoComplete="new-password"
+                          required
+                          minLength={6}
+                          maxLength={128}
+                          value={confirmPasswordDraft}
+                          onChange={(e) => setConfirmPasswordDraft(e.target.value)}
+                          disabled={passwordSaving}
+                          placeholder="••••••"
+                          className="w-full min-h-[44px] ps-10 pe-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                        />
+                      </div>
+                    </label>
+
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="submit"
+                        disabled={passwordSaving || !newPasswordDraft || !confirmPasswordDraft}
+                        className="flex-1 sm:flex-initial min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      >
+                        {passwordSaving ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{t.savePasswordBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditingPassword}
+                        disabled={passwordSaving}
+                        className="flex-1 sm:flex-initial min-h-[44px] px-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-black text-zinc-700 dark:text-zinc-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.cancelBtn}</span>
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {passwordFeedback && (
+                <div
+                  className={`mx-4 my-3 rounded-xl px-3.5 py-2 text-xs flex items-center gap-2 ${
+                    passwordFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                      : 'bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/25'
+                  }`}
+                >
+                  {passwordFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="min-w-0 break-words">{passwordFeedback.text}</span>
+                </div>
+              )}
+
+              <div className="h-px bg-black/10 dark:bg-white/10 ms-11" />
+            </>
+          )}
+
           {user ? (
             <button
               type="button"
@@ -3771,92 +4084,150 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {t.sectionAppearance}
         </h2>
         <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
-          <div className="px-4 py-3.5 space-y-3">
+          <div className="px-4 py-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-3 text-sm font-medium text-black dark:text-white">
                 {isDarkTheme(theme) ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 <span>{t.themeLabel}</span>
               </span>
-              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                {(() => {
-                  switch (theme) {
-                    case 'dark':
-                      return t.themeBlack;
-                    case 'light':
-                      return t.themeWhite;
-                    case 'spring':
-                      return t.themeSpring;
-                    case 'summer':
-                      return t.themeSummer;
-                    case 'autumn':
-                      return t.themeAutumn;
-                    case 'winter':
-                      return t.themeWinter;
-                    case 'shiraz':
-                      return t.themeShiraz;
-                    case 'pastelDark':
-                      return t.themePastelDark;
-                    case 'olive':
-                      return t.themeOlive;
-                  }
-                })()}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  {getThemeLabel(theme)}
+                </span>
+                <div className="hidden sm:flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => scrollThemes('prev')}
+                    aria-label={t.previousPage}
+                    className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                  >
+                    {t.dir === 'rtl' ? (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollThemes('next')}
+                    aria-label={t.nextPage}
+                    className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                  >
+                    {t.dir === 'rtl' ? (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div
+              ref={themeScrollRef}
+              className="-mx-4 px-4 py-1.5 flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth"
+            >
               {THEME_LIST.map((item) => {
                 const active = theme === item.id;
-                const label =
-                  item.id === 'dark'
-                    ? t.themeBlack
-                    : item.id === 'light'
-                      ? t.themeWhite
-                      : item.id === 'spring'
-                        ? t.themeSpring
-                        : item.id === 'summer'
-                          ? t.themeSummer
-                          : item.id === 'autumn'
-                            ? t.themeAutumn
-                            : item.id === 'winter'
-                              ? t.themeWinter
-                              : item.id === 'shiraz'
-                                ? t.themeShiraz
-                                : item.id === 'pastelDark'
-                                  ? t.themePastelDark
-                                  : t.themeOlive;
+                const label = getThemeLabel(item.id);
 
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onThemeChange(item.id)}
+                    onClick={(e) => {
+                      onThemeChange(item.id);
+                      e.currentTarget.scrollIntoView({
+                        behavior: 'smooth',
+                        inline: 'center',
+                        block: 'nearest',
+                      });
+                    }}
                     aria-pressed={active}
-                    className={`min-h-[46px] px-3 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-2.5 text-start cursor-pointer active:scale-[0.98] ${
+                    className={`group shrink-0 snap-start w-[108px] sm:w-[116px] rounded-2xl overflow-hidden border transition-all duration-200 flex flex-col text-start cursor-pointer active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black dark:focus-visible:ring-white ${
                       active
-                        ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white shadow-sm'
-                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-800 dark:text-zinc-200 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
+                        ? 'border-black dark:border-white shadow-sm'
+                        : 'border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
                     }`}
                     style={
                       active && item.id !== 'dark' && item.id !== 'light'
                         ? {
-                            boxShadow: `0 0 0 2px ${item.ringPrimary}, 0 6px 16px -6px ${item.ringSecondary}`,
+                            borderColor: item.ringPrimary,
+                            boxShadow: `0 0 0 1px ${item.ringPrimary}, 0 8px 20px -8px ${item.ringSecondary}99`,
                           }
                         : undefined
                     }
                   >
-                    <span
+                    <div
                       aria-hidden="true"
-                      className="w-6 h-6 rounded-full p-[2.5px] shrink-0 flex items-center justify-center shadow-xs"
+                      className="relative h-[58px] w-full p-2 flex flex-col justify-between overflow-hidden"
                       style={{
-                        background: `linear-gradient(135deg, ${item.ringPrimary}, ${item.ringSecondary})`,
+                        backgroundColor: item.swatchBg,
+                        backgroundImage: `radial-gradient(circle at 18% 20%, ${item.ringPrimary}40, transparent 58%), radial-gradient(circle at 86% 82%, ${item.ringSecondary}36, transparent 55%)`,
                       }}
                     >
-                      <span
-                        className="w-full h-full rounded-full border border-black/10 dark:border-white/15"
-                        style={{ backgroundColor: item.swatchBg }}
-                      />
-                    </span>
-                    <span className="truncate">{label}</span>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className="h-1 w-5 rounded-full opacity-90"
+                          style={{
+                            background: `linear-gradient(90deg, ${item.ringPrimary}, ${item.ringSecondary})`,
+                          }}
+                        />
+                        {active && (
+                          <span
+                            className={`w-4 h-4 rounded-full flex items-center justify-center shadow-xs ${
+                              item.isDark ? 'bg-white text-black' : 'bg-black text-white'
+                            }`}
+                          >
+                            <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className={`w-full rounded-lg px-2 py-1.5 border backdrop-blur-xs flex items-center justify-between gap-1.5 transition-transform duration-200 group-hover:translate-y-[-1px] ${
+                          item.isDark
+                            ? 'bg-white/[0.08] border-white/15'
+                            : 'bg-white/75 border-black/10'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <span
+                            className={`block h-1.5 w-8 rounded-full ${
+                              item.isDark ? 'bg-white/80' : 'bg-zinc-900/80'
+                            }`}
+                          />
+                          <span
+                            className={`block h-1 w-5 rounded-full ${
+                              item.isDark ? 'bg-white/30' : 'bg-zinc-900/25'
+                            }`}
+                          />
+                        </div>
+                        <span
+                          className="w-3 h-3 rounded-[4px] shrink-0"
+                          style={{
+                            background: `linear-gradient(135deg, ${item.ringPrimary}, ${item.ringSecondary})`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className={`px-2.5 py-2 flex items-center justify-between gap-1.5 transition-colors ${
+                        active
+                          ? 'bg-black text-white dark:bg-white dark:text-black'
+                          : 'bg-white/75 dark:bg-white/[0.04] text-zinc-800 dark:text-zinc-200 border-t border-black/[0.06] dark:border-white/[0.08]'
+                      }`}
+                    >
+                      <span className="text-[11px] font-semibold truncate leading-tight whitespace-nowrap">
+                        {label}
+                      </span>
+                      {item.isDark ? (
+                        <Moon className="w-3 h-3 shrink-0 opacity-65" />
+                      ) : (
+                        <Sun className="w-3 h-3 shrink-0 opacity-65" />
+                      )}
+                    </div>
                   </button>
                 );
               })}

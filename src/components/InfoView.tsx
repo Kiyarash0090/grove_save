@@ -3,9 +3,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bot,
+  Check,
   ChevronDown,
   Globe,
-  Info,
   Layers,
   Link2,
   Megaphone,
@@ -13,7 +13,6 @@ import {
   Palette,
   Play,
   Send,
-  Sparkles,
   UserCheck,
   Youtube,
 } from 'lucide-react';
@@ -29,11 +28,30 @@ const PLATFORM_ICON_COLORS: Record<string, string> = {
   telegram: 'text-[#0088cc]',
 };
 
-const BOT_ICON_COLORS: Record<string, string> = {
-  media: 'text-[#0088cc]',
-  music: 'text-[#1db954]',
-  youtube: 'text-red-500',
-  video: 'text-[#ff6b35]',
+const BOT_ACCENTS: Record<
+  TelegramBotEntry['icon'],
+  { icon: string; badge: string; glow: string }
+> = {
+  media: {
+    icon: 'text-[#0088cc]',
+    badge: 'bg-[#0088cc]/10 dark:bg-[#0088cc]/15 border-[#0088cc]/25',
+    glow: 'from-[#0088cc]/12',
+  },
+  music: {
+    icon: 'text-[#1db954]',
+    badge: 'bg-[#1db954]/10 dark:bg-[#1db954]/15 border-[#1db954]/25',
+    glow: 'from-[#1db954]/12',
+  },
+  youtube: {
+    icon: 'text-red-500',
+    badge: 'bg-red-500/10 dark:bg-red-500/15 border-red-500/25',
+    glow: 'from-red-500/12',
+  },
+  video: {
+    icon: 'text-[#ff6b35]',
+    badge: 'bg-[#ff6b35]/10 dark:bg-[#ff6b35]/15 border-[#ff6b35]/25',
+    glow: 'from-[#ff6b35]/12',
+  },
 };
 
 export interface AnnouncementItem {
@@ -56,7 +74,6 @@ interface TelegramBotEntry {
   handle: string;
   url: string;
   icon: 'media' | 'music' | 'youtube' | 'video';
-  iconColor?: string;
 }
 
 const CREATOR_CHANNEL_URL = 'https://t.me/GROVE_STREET_BOT1';
@@ -69,7 +86,6 @@ const TELEGRAM_BOTS: TelegramBotEntry[] = [
     handle: '@Groove_media_dl_bot',
     url: 'https://t.me/Groove_media_dl_bot',
     icon: 'media',
-    iconColor: 'text-[#0088cc]',
   },
   {
     brandTitle: 'Grove Music',
@@ -77,7 +93,6 @@ const TELEGRAM_BOTS: TelegramBotEntry[] = [
     handle: '@grove_SpotifyDl_bot',
     url: 'https://t.me/grove_SpotifyDl_bot',
     icon: 'music',
-    iconColor: 'text-[#1db954]',
   },
   {
     brandTitle: 'Grove YouTube',
@@ -85,7 +100,6 @@ const TELEGRAM_BOTS: TelegramBotEntry[] = [
     handle: '@Grove_YoutubeDl_bot',
     url: 'https://t.me/Grove_YoutubeDl_bot',
     icon: 'youtube',
-    iconColor: 'text-red-500',
   },
   {
     brandTitle: 'Grove PH',
@@ -93,7 +107,6 @@ const TELEGRAM_BOTS: TelegramBotEntry[] = [
     handle: '@Grove_phdl_bot',
     url: 'https://t.me/Grove_phdl_bot',
     icon: 'video',
-    iconColor: 'text-[#ff6b35]',
   },
 ];
 
@@ -121,17 +134,17 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
   const [showFeatures, setShowFeatures] = useState(false);
   const [featureFilter, setFeatureFilter] = useState<'all' | 'platforms' | 'general'>('all');
 
-  const renderBotIcon = (kind: TelegramBotEntry['icon'], colorClass?: string) => {
-    const resolvedColor = colorClass || BOT_ICON_COLORS[kind] || 'text-black dark:text-white';
+  const renderBotIcon = (kind: TelegramBotEntry['icon']) => {
+    const colorClass = BOT_ACCENTS[kind].icon;
     switch (kind) {
       case 'music':
-        return <Music className={`w-4 h-4 ${resolvedColor}`} />;
+        return <Music className={`w-4 h-4 ${colorClass}`} />;
       case 'youtube':
-        return <Youtube className={`w-4 h-4 ${resolvedColor}`} />;
+        return <Youtube className={`w-4 h-4 ${colorClass}`} />;
       case 'video':
         return (
           <svg
-            className={`w-5 h-5 ${resolvedColor}`}
+            className={`w-5 h-5 ${colorClass}`}
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"
@@ -160,7 +173,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
           </svg>
         );
       default:
-        return <Bot className={`w-4 h-4 ${resolvedColor}`} />;
+        return <Bot className={`w-4 h-4 ${colorClass}`} />;
     }
   };
 
@@ -278,108 +291,103 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
     }
   };
 
+  const handleOpenPlatformFeatures = () => {
+    setFeatureFilter('platforms');
+    setShowFeatures(true);
+  };
+
   return (
-    <div className="max-w-3xl mx-auto pb-28 space-y-6">
-      <div className="px-1">
-        <h1 className="text-2xl font-bold tracking-tight text-black dark:text-white">
+    <div className="max-w-4xl mx-auto pb-28 space-y-7">
+      <div className="px-1 flex items-baseline justify-between gap-3">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
           {t.infoTitle}
         </h1>
       </div>
 
-      {/* Section 1: Announcements Header & Feed */}
-      <section aria-labelledby="info-announcements">
-        <div className="px-4 pb-2 flex items-center justify-between gap-2">
-          <h2
-            id="info-announcements"
-            className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5"
-          >
-            <Megaphone className="w-3.5 h-3.5" />
-            <span>{t.announcementsTitle}</span>
-          </h2>
-          {announcements.length > 0 && (
-            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-              {announcements.length}
-            </span>
-          )}
-        </div>
-
-        <div className="rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden transition-colors duration-300">
-          {announcements.length === 0 ? (
-            <div className="px-4 py-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-              {t.announcementsEmpty}
-            </div>
-          ) : (
-            <div className="divide-y divide-black/10 dark:divide-white/10">
-              {announcements.map((item) => (
-                <article key={item.id} className="p-4 space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-2 h-2 rounded-full bg-black dark:bg-white shrink-0" />
-                      <h3 className="text-sm font-semibold text-black dark:text-white truncate">
-                        {item.title || t.announcementsTitle}
-                      </h3>
-                    </div>
-                    <time
-                      dateTime={new Date(item.createdAt).toISOString()}
-                      className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 shrink-0"
-                    >
-                      {formatAnnouncementDate(item.createdAt, language)}
-                    </time>
-                  </div>
-                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap break-words ps-4">
-                    {item.body}
-                  </p>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Section 2: App Info & Short Description */}
+      {/* Section 1: Hero Brand & Capabilities Showcase */}
       <section aria-labelledby="info-about">
-        <h2
-          id="info-about"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5"
-        >
-          <Info className="w-3.5 h-3.5" />
-          <span>{t.infoAboutTitle}</span>
-        </h2>
-        <div className="rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 space-y-3 transition-colors duration-300">
-          <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="grove-wordmark text-base font-bold text-black dark:text-white">
-                Grove Save
+        <div className="theme-surface neon-white-box rounded-3xl border relative overflow-hidden p-5 sm:p-6 space-y-5 transition-colors duration-300">
+          <div
+            aria-hidden="true"
+            style={{
+              background:
+                'radial-gradient(circle at 12% 10%, var(--app-glow-top), transparent 55%), radial-gradient(circle at 88% 90%, var(--app-glow-bottom), transparent 55%)',
+            }}
+            className="pointer-events-none absolute inset-0 opacity-70"
+          />
+
+          <div className="relative space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="w-12 h-12 rounded-2xl bg-gradient-to-b from-zinc-800 to-black dark:from-white dark:to-zinc-200 text-white dark:text-black flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] dark:shadow-[0_6px_20px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]">
+                  <svg
+                    className="w-5 h-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 4v11" />
+                    <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+                    <path d="M5 19h14" />
+                  </svg>
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <h2
+                    id="info-about"
+                    className="grove-wordmark text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight"
+                  >
+                    Grove Save
+                  </h2>
+                  <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                    {t.aboutValue}
+                  </p>
+                </div>
               </div>
-              <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                {t.aboutValue}
+
+              <button
+                type="button"
+                onClick={() => setShowFeatures((prev) => !prev)}
+                aria-expanded={showFeatures}
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-between sm:justify-center gap-2.5 hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{t.infoFeaturesBtn}</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    showFeatures ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed max-w-2xl">
+              {t.infoAboutBody}
+            </p>
+
+            {/* Horizontal Scrollable Supported Platforms Strip */}
+            <div className="pt-1">
+              <div className="overflow-x-auto no-scrollbar snap-x snap-mandatory flex items-center gap-2.5 pb-1">
+                {t.infoFeaturesPlatforms.map((platform) => (
+                  <button
+                    key={platform.id}
+                    type="button"
+                    onClick={handleOpenPlatformFeatures}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:border-black/20 dark:hover:border-white/25 flex items-center gap-2.5 shrink-0 snap-start transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {renderPlatformIcon(platform.id)}
+                    <span className="text-xs font-semibold text-black dark:text-white">
+                      {platform.name}
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
-          <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
-            {t.infoAboutBody}
-          </p>
-
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowFeatures((prev) => !prev)}
-              aria-expanded={showFeatures}
-              className="w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-between sm:justify-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Layers className="w-3.5 h-3.5" />
-                <span>{t.infoFeaturesBtn}</span>
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                  showFeatures ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
           </div>
 
           <AnimatePresence initial={false}>
@@ -389,15 +397,15 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.22, ease: 'easeOut' }}
-                className="overflow-hidden"
+                transition={{ duration: 0.24, ease: 'easeOut' }}
+                className="relative overflow-hidden"
               >
-                <div className="pt-3 mt-1 border-t border-black/10 dark:border-white/10 space-y-4">
-                  {/* Category Filter */}
+                <div className="pt-5 mt-1 border-t border-black/10 dark:border-white/10 space-y-6">
+                  {/* Category Filter Segmented Control */}
                   <div
                     role="tablist"
                     aria-label={t.infoFeaturesBtn}
-                    className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/5 dark:bg-white/5"
+                    className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] max-w-md"
                   >
                     {(
                       [
@@ -414,7 +422,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                           role="tab"
                           aria-selected={active}
                           onClick={() => setFeatureFilter(tab.id)}
-                          className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
                             active
                               ? 'bg-black text-white dark:bg-white dark:text-black shadow-xs'
                               : 'text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white'
@@ -428,28 +436,26 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
 
                   {/* Section A: Supported Platforms */}
                   {(featureFilter === 'all' || featureFilter === 'platforms') && (
-                    <div className="space-y-2.5">
-                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 px-0.5">
+                    <div className="space-y-3">
+                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                         {t.infoFeaturesPlatformsTitle}
                       </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
                         {t.infoFeaturesPlatforms.map((platform) => (
                           <div
                             key={platform.id}
-                            className="rounded-xl bg-white/50 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/10 p-3.5 space-y-2.5"
+                            className="pt-4 border-t border-black/[0.08] dark:border-white/[0.08] space-y-3"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-8 h-8 rounded-lg bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
-                                  {renderPlatformIcon(platform.id)}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="text-xs font-bold text-black dark:text-white truncate">
-                                    {platform.name}
-                                  </div>
-                                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                                    {platform.badge}
-                                  </div>
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="w-9 h-9 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center shrink-0">
+                                {renderPlatformIcon(platform.id)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-sm font-bold text-black dark:text-white truncate">
+                                  {platform.name}
+                                </div>
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                  {platform.badge}
                                 </div>
                               </div>
                             </div>
@@ -457,10 +463,10 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                               {platform.items.map((item, idx) => (
                                 <li
                                   key={idx}
-                                  className="flex items-start gap-2 text-[11px] sm:text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
+                                  className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
                                 >
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 mt-1.5 shrink-0"
+                                  <Check
+                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 mt-0.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                   <span>{item}</span>
@@ -475,21 +481,21 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
 
                   {/* Section B: General Public Features */}
                   {(featureFilter === 'all' || featureFilter === 'general') && (
-                    <div className="space-y-2.5">
-                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 px-0.5">
+                    <div className="space-y-3">
+                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                         {t.infoFeaturesGeneralTitle}
                       </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
                         {t.infoFeaturesGeneral.map((group) => (
                           <div
                             key={group.id}
-                            className="rounded-xl bg-white/50 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/10 p-3.5 space-y-2"
+                            className="pt-4 border-t border-black/[0.08] dark:border-white/[0.08] space-y-3"
                           >
-                            <div className="flex items-center gap-2.5">
-                              <span className="w-7 h-7 rounded-lg bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+                            <div className="flex items-center gap-3">
+                              <span className="w-9 h-9 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center shrink-0">
                                 {renderGeneralIcon(group.id)}
                               </span>
-                              <div className="text-xs font-bold text-black dark:text-white">
+                              <div className="text-sm font-bold text-black dark:text-white">
                                 {group.title}
                               </div>
                             </div>
@@ -497,10 +503,10 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                               {group.items.map((item, idx) => (
                                 <li
                                   key={idx}
-                                  className="flex items-start gap-2 text-[11px] sm:text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
+                                  className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
                                 >
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 mt-1.5 shrink-0"
+                                  <Check
+                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 mt-0.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                   <span>{item}</span>
@@ -519,11 +525,64 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         </div>
       </section>
 
+      {/* Section 2: Announcements Feed */}
+      <section aria-labelledby="info-announcements">
+        <div className="px-2 pb-2.5 flex items-center justify-between gap-2">
+          <h2
+            id="info-announcements"
+            className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-2"
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            <span>{t.announcementsTitle}</span>
+          </h2>
+          {announcements.length > 0 && (
+            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+              {announcements.length}
+            </span>
+          )}
+        </div>
+
+        <div className="theme-surface rounded-2xl border overflow-hidden transition-colors duration-300">
+          {announcements.length === 0 ? (
+            <div className="px-6 py-8 flex flex-col items-center justify-center gap-2 text-center">
+              <Megaphone className="w-5 h-5 text-zinc-400 dark:text-zinc-500" />
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+                {t.announcementsEmpty}
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-black/10 dark:divide-white/10">
+              {announcements.map((item) => (
+                <article
+                  key={item.id}
+                  className="p-4 sm:p-5 space-y-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <h3 className="text-sm sm:text-[15px] font-semibold text-black dark:text-white">
+                      {item.title || t.announcementsTitle}
+                    </h3>
+                    <time
+                      dateTime={new Date(item.createdAt).toISOString()}
+                      className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0"
+                    >
+                      {formatAnnouncementDate(item.createdAt, language)}
+                    </time>
+                  </div>
+                  <p className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
+                    {item.body}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Section 3: Creator Team Telegram Channel */}
       <section aria-labelledby="info-channel">
         <h2
           id="info-channel"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-2 pb-2.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
         >
           {t.infoChannelTitle}
         </h2>
@@ -531,86 +590,106 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
           href={CREATOR_CHANNEL_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="group block rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 hover:border-black/30 dark:hover:border-white/35 transition-colors"
+          className="theme-surface group relative block rounded-2xl border p-4 sm:p-5 overflow-hidden hover:border-black/25 dark:hover:border-white/30 transition-all duration-200"
         >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0">
-                <Send className="w-4 h-4" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0088cc]/10 via-transparent to-transparent opacity-80 group-hover:opacity-100 transition-opacity"
+          />
+          <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <span className="w-12 h-12 rounded-2xl bg-[#0088cc]/12 dark:bg-[#0088cc]/20 border border-[#0088cc]/25 text-[#0088cc] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
+                <Send className="w-5 h-5" />
               </span>
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-black dark:text-white truncate">
+              <div className="min-w-0 space-y-1">
+                <div className="text-sm sm:text-base font-bold text-black dark:text-white truncate">
                   {t.infoChannelTitle}
                 </div>
-                <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
                   {t.infoChannelDesc}
-                </div>
-                <div dir="ltr" className="text-xs font-mono text-black dark:text-white mt-1">
+                </p>
+                <div
+                  dir="ltr"
+                  className="text-xs font-mono text-[#0088cc] dark:text-sky-400 text-start"
+                >
                   {CREATOR_CHANNEL_HANDLE}
                 </div>
               </div>
             </div>
-            <span className="min-h-[36px] px-3 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 group-hover:opacity-90 transition-opacity">
+
+            <span className="min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 group-hover:opacity-90 transition-opacity self-start sm:self-center">
               <span>{t.infoOpenTelegram}</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </span>
           </div>
         </a>
       </section>
 
-      {/* Section 4: Telegram Bots Directory */}
+      {/* Section 4: Telegram Bots Grid */}
       <section aria-labelledby="info-bots">
-        <div className="px-4 pb-2 space-y-0.5">
+        <div className="px-2 pb-2.5 space-y-0.5">
           <h2
             id="info-bots"
             className="text-xs font-semibold text-zinc-500 dark:text-zinc-400"
           >
             {t.infoBotsTitle}
           </h2>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {t.infoBotsDesc}
           </p>
         </div>
 
-        <div className="rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden divide-y divide-black/10 dark:divide-white/10 transition-colors duration-300">
-          {TELEGRAM_BOTS.map((bot) => (
-            <a
-              key={bot.url}
-              href={bot.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[68px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
-                  {renderBotIcon(bot.icon, bot.iconColor)}
-                </span>
-                <span className="min-w-0 space-y-0.5">
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {TELEGRAM_BOTS.map((bot) => {
+            const accent = BOT_ACCENTS[bot.icon];
+            return (
+              <a
+                key={bot.url}
+                href={bot.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="theme-surface group relative rounded-2xl border p-4 min-h-[82px] flex items-center justify-between gap-3 overflow-hidden hover:border-black/25 dark:hover:border-white/30 hover:-translate-y-0.5 transition-all duration-200"
+              >
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${accent.glow} via-transparent to-transparent opacity-60 group-hover:opacity-100 transition-opacity`}
+                />
+                <span className="relative flex items-center gap-3.5 min-w-0">
+                  <span
+                    className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${accent.badge}`}
+                  >
+                    {renderBotIcon(bot.icon)}
+                  </span>
+                  <span className="min-w-0 space-y-1">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span
+                        dir="ltr"
+                        className="grove-wordmark text-sm font-bold text-black dark:text-white tracking-tight"
+                      >
+                        {bot.brandTitle}
+                      </span>
+                      <span
+                        className="text-zinc-300 dark:text-zinc-700 text-xs"
+                        aria-hidden="true"
+                      >
+                        •
+                      </span>
+                      <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                        {t[bot.subtitleKey]}
+                      </span>
+                    </span>
                     <span
                       dir="ltr"
-                      className="grove-wordmark text-sm font-bold text-black dark:text-white tracking-tight"
+                      className="block text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate text-start"
                     >
-                      {bot.brandTitle}
+                      {bot.handle}
                     </span>
-                    <span className="text-zinc-300 dark:text-zinc-700 text-xs" aria-hidden="true">
-                      •
-                    </span>
-                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                      {t[bot.subtitleKey]}
-                    </span>
-                  </span>
-                  <span
-                    dir="ltr"
-                    className="block text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate text-start"
-                  >
-                    {bot.handle}
                   </span>
                 </span>
-              </span>
-              <ArrowUpRight className="w-4 h-4 text-zinc-400 shrink-0" />
-            </a>
-          ))}
+                <ArrowUpRight className="relative w-4 h-4 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+              </a>
+            );
+          })}
         </div>
       </section>
     </div>

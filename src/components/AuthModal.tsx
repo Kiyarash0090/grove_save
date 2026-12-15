@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Loader2, Mail, Lock, User as UserIcon, X } from 'lucide-react';
+import { Loader2, Mail, Lock, X } from 'lucide-react';
 import type { AppTheme, TranslationDict } from '../i18n';
 import {
   isInIframe,
@@ -22,6 +22,7 @@ export interface AuthUser {
   email: string;
   displayName: string;
   provider: 'email' | 'google';
+  hasPassword?: boolean;
   role?: 'user' | 'admin';
   preferences?: {
     theme?: AppTheme;
@@ -68,8 +69,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialError = null,
   onAuthenticated,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -238,8 +237,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setLoading(true);
     try {
-      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
-      const res = await fetch(`${apiBase}${endpoint}`, {
+      const res = await fetch(`${apiBase}/api/auth/login`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -249,7 +247,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         body: JSON.stringify({
           email: trimmedEmail,
           password,
-          displayName: mode === 'register' ? displayName.trim() : undefined,
         }),
       });
       const data = await res.json();
@@ -317,8 +314,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span className="whitespace-nowrap">{t.continueWithGoogle}</span>
               </button>
 
+              <p className="mt-2.5 text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed text-center">
+                {t.googleOnlyRegisterHint}
+              </p>
+
               {googleHint && !googleClientId && (
-                <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                <p className="mt-2 text-xs text-amber-600 dark:text-amber-400 leading-relaxed text-center">
                   {t.googleNotConfigured}
                 </p>
               )}
@@ -330,55 +331,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="h-px flex-1 bg-gradient-to-r from-transparent via-black/10 dark:via-white/20 to-transparent" />
             </div>
 
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 mb-4 shadow-inner">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className={`min-h-[40px] rounded-lg text-xs font-semibold transition ${
-                  mode === 'login'
-                    ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                {t.modeSignIn}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-                className={`min-h-[40px] rounded-lg text-xs font-semibold transition ${
-                  mode === 'register'
-                    ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                {t.modeRegister}
-              </button>
-            </div>
-
             <form onSubmit={handleSubmit} className="space-y-3.5">
-              {mode === 'register' && (
-                <label className="block">
-                  <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
-                    {t.displayNameLabel}
-                  </span>
-                  <div className="relative group">
-                    <UserIcon className="w-4 h-4 text-zinc-400 group-focus-within:text-black dark:group-focus-within:text-white absolute top-1/2 -translate-y-1/2 start-3.5 transition-colors" />
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white focus:ring-2 focus:ring-black/10 dark:focus:ring-white/10 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
-                      placeholder="CJ"
-                    />
-                  </div>
-                </label>
-              )}
 
               <label className="block">
                 <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
@@ -432,7 +385,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="w-full min-h-[48px] mt-1 rounded-xl bg-black text-white dark:bg-white dark:text-black font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98] transition disabled:opacity-50 shadow-sm hover:shadow-md"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{mode === 'login' ? t.submitSignIn : t.submitRegister}</span>
+                <span>{t.submitSignIn}</span>
               </button>
             </form>
 

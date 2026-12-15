@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Database,
   Download,
@@ -273,6 +275,16 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   const [downloadSearch, setDownloadSearch] = useState('');
 
   const BackArrowIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const platformsScrollRef = useRef<HTMLDivElement | null>(null);
+  const usersScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollHorizontalList = (el: HTMLDivElement | null, direction: 'prev' | 'next') => {
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.7));
+    const isRtl = t.dir === 'rtl';
+    const delta = direction === 'next' ? (isRtl ? -step : step) : isRtl ? step : -step;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
   const locale = t.dir === 'rtl' ? 'fa-IR' : 'en-US';
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const fmtNum = (n: number) => numFmt.format(Math.max(0, Math.round(n || 0)));
@@ -628,42 +640,80 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
           {/* 3. Platforms & Qualities Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <section aria-labelledby="stats-platforms-heading">
-              <h2
-                id="stats-platforms-heading"
-                className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
-              >
-                {t.statsPlatformsHeading}
-              </h2>
-              <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 divide-y divide-black/10 dark:divide-white/10 overflow-hidden">
-                {stats.platforms.map((item) => {
-                  const totalItem =
-                    item.historyCount + item.downloadCount + item.inspectCount + item.telegramCount;
-                  const pct = Math.round((totalItem / platformGrandTotal) * 100);
-                  const totalBytes = item.historyBytes + item.telegramBytes;
-                  return (
-                    <div key={item.platform} className="p-3.5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-sm">
-                        <span className="font-semibold text-black dark:text-white">
-                          {PLATFORM_LABELS[item.platform] || item.platform}
-                        </span>
-                        <span className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
-                          {fmtNum(totalItem)} ({pct}%)
-                        </span>
+              <div className="px-4 pb-2 flex items-center justify-between gap-2">
+                <h2
+                  id="stats-platforms-heading"
+                  className="text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+                >
+                  {t.statsPlatformsHeading}
+                </h2>
+                <div className="hidden sm:flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => scrollHorizontalList(platformsScrollRef.current, 'prev')}
+                    aria-label={t.previousPage}
+                    className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                  >
+                    {t.dir === 'rtl' ? (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollHorizontalList(platformsScrollRef.current, 'next')}
+                    aria-label={t.nextPage}
+                    className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                  >
+                    {t.dir === 'rtl' ? (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden">
+                <div
+                  ref={platformsScrollRef}
+                  className="p-3 flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth"
+                >
+                  {stats.platforms.map((item) => {
+                    const totalItem =
+                      item.historyCount + item.downloadCount + item.inspectCount + item.telegramCount;
+                    const pct = Math.round((totalItem / platformGrandTotal) * 100);
+                    const totalBytes = item.historyBytes + item.telegramBytes;
+                    return (
+                      <div
+                        key={item.platform}
+                        className="shrink-0 snap-start w-[215px] sm:w-[230px] rounded-xl border border-black/10 dark:border-white/15 bg-white/55 dark:bg-white/[0.04] p-3 flex flex-col justify-between gap-2.5"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="font-semibold text-black dark:text-white truncate">
+                              {PLATFORM_LABELS[item.platform] || item.platform}
+                            </span>
+                            <span className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0">
+                              {fmtNum(totalItem)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-black dark:bg-white transition-all"
+                              style={{ width: `${Math.max(totalItem > 0 ? 3 : 0, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums leading-relaxed">
+                          {t.statsSavedDownloads}: {fmtNum(item.historyCount)} · {t.statsInspectsCount}:{' '}
+                          {fmtNum(item.inspectCount)} · {t.statsCompletedCount}: {fmtNum(item.downloadCount)}
+                          {totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ''}
+                        </div>
                       </div>
-                      <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-black dark:bg-white transition-all"
-                          style={{ width: `${Math.max(totalItem > 0 ? 3 : 0, pct)}%` }}
-                        />
-                      </div>
-                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        {t.statsSavedDownloads}: {fmtNum(item.historyCount)} · {t.statsInspectsCount}:{' '}
-                        {fmtNum(item.inspectCount)} · {t.statsCompletedCount}: {fmtNum(item.downloadCount)}
-                        {totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ''}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </section>
 
@@ -962,9 +1012,39 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                 >
                   {t.statsRecentUsersHeading}
                 </h2>
-                <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                  {fmtNum(filteredUsers.length)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {fmtNum(filteredUsers.length)}
+                  </span>
+                  {filteredUsers.length > 0 && (
+                    <div className="hidden sm:flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => scrollHorizontalList(usersScrollRef.current, 'prev')}
+                        aria-label={t.previousPage}
+                        className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                      >
+                        {t.dir === 'rtl' ? (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => scrollHorizontalList(usersScrollRef.current, 'next')}
+                        aria-label={t.nextPage}
+                        className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
+                      >
+                        {t.dir === 'rtl' ? (
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden">
                 <div className="p-3 border-b border-black/10 dark:border-white/10">
@@ -979,34 +1059,45 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                     />
                   </div>
                 </div>
-                <div className="divide-y divide-black/10 dark:divide-white/10 max-h-96 overflow-y-auto">
-                  {filteredUsers.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                      {t.statsEmptyList}
-                    </div>
-                  ) : (
-                    filteredUsers.map((u) => (
-                      <div key={u.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold text-black dark:text-white truncate">
-                            {u.displayName} {u.role === 'admin' ? `(${t.statsAdminsCount})` : ''}
-                          </div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                            {u.email} · {u.provider} · {LANG_LABELS[u.language] || u.language}
+                {filteredUsers.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                    {t.statsEmptyList}
+                  </div>
+                ) : (
+                  <div
+                    ref={usersScrollRef}
+                    className="p-3 flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth"
+                  >
+                    {filteredUsers.map((u) => (
+                      <div
+                        key={u.id}
+                        className="shrink-0 snap-start w-[235px] sm:w-[250px] rounded-xl border border-black/10 dark:border-white/15 bg-white/55 dark:bg-white/[0.04] p-3 flex flex-col justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-8 h-8 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-bold flex items-center justify-center shrink-0">
+                            {u.displayName.charAt(0).toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-black dark:text-white truncate">
+                              {u.displayName} {u.role === 'admin' ? `(${t.statsAdminsCount})` : ''}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                              {u.email}
+                            </div>
                           </div>
                         </div>
-                        <div className="text-end shrink-0">
-                          <div className="text-xs font-mono tabular-nums text-black dark:text-white">
-                            {fmtNum(u.historyCount)}
-                          </div>
-                          <div className="text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                            {formatDateShort(u.createdAt, locale)}
-                          </div>
+                        <div className="pt-2 border-t border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          <span className="truncate">
+                            {u.provider} · {LANG_LABELS[u.language] || u.language}
+                          </span>
+                          <span className="font-mono text-black dark:text-white shrink-0">
+                            {fmtNum(u.historyCount)} · {formatDateShort(u.createdAt, locale)}
+                          </span>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
 
