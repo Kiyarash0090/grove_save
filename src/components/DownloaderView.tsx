@@ -18,11 +18,13 @@ import {
   Link2,
   Loader2,
   Music,
+  Package,
   Pause,
   Play,
   RefreshCw,
   Search,
   Send,
+  Star,
   Terminal,
   Trash2,
   Volume2,
@@ -30,6 +32,19 @@ import {
 } from 'lucide-react';
 import type { TranslationDict } from '../i18n';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
+import { useMusicPlayer, type MusicTrack } from '../contexts/MusicPlayerContext';
+import { LottieIcon } from './LottieIcon';
+import {
+  LOTTIE_ANALYZING_ORBIT,
+  LOTTIE_DOWNLOAD_PULSE,
+  LOTTIE_EMPTY_MEDIA,
+  LOTTIE_SUCCESS_CHECK,
+} from '../utils/lottieAnimations';
+import {
+  AnimeProgressNumber,
+  AnimeProgressRing,
+  AnimeStaggerStrip,
+} from './AnimeVisuals';
 
 export interface MediaAudioTrack {
   formatId: string;
@@ -46,7 +61,48 @@ export interface MediaSubtitleTrack {
   isAuto: boolean;
 }
 
-export type ProviderGlow = 'default' | 'red' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'aparat';
+export interface GooglePlayAppVersion {
+  versionId: string;
+  versionName: string;
+  versionCode: string;
+  fileType: 'APK' | 'XAPK';
+  availableFormats?: Array<'APK' | 'XAPK'>;
+  sizeBytes: number | null;
+  sizeLabel?: string | null;
+  minAndroid?: string | null;
+  arch?: string | null;
+  releaseDate?: string | null;
+  tag?: string | null;
+  whatsNew?: string | null;
+}
+
+export interface GooglePlayAppInfo {
+  packageId: string;
+  developer: string;
+  category?: string | null;
+  rating?: string | null;
+  ratingCount?: string | null;
+  contentRating?: string | null;
+  price?: string | null;
+  summary?: string | null;
+  updatedAt?: string | null;
+  minAndroid?: string | null;
+  targetSdk?: string | null;
+  abi?: string | null;
+  downloadsLabel?: string | null;
+  storeUrl: string;
+}
+
+export type ProviderGlow =
+  | 'default'
+  | 'red'
+  | 'ytmusic'
+  | 'instagram'
+  | 'tiktok'
+  | 'x'
+  | 'pinterest'
+  | 'aparat'
+  | 'googleplay';
 
 export interface MediaMetadata {
   url: string;
@@ -64,6 +120,8 @@ export interface MediaMetadata {
   itemCount?: number;
   qualities: string[];
   qualitySizes?: Record<string, number>;
+  appInfo?: GooglePlayAppInfo;
+  apkVersions?: GooglePlayAppVersion[];
   engineMode?: 'live' | 'preview';
   audioTracks?: MediaAudioTrack[];
   manualSubtitles?: MediaSubtitleTrack[];
@@ -177,6 +235,18 @@ export function isYouTubeShortsUrlString(raw: string): boolean {
   }
 }
 
+export function isYouTubeMusicUrlString(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return false;
+  try {
+    const parsed = new URL(lower.startsWith('http') ? lower : `https://${lower}`);
+    const h = parsed.hostname;
+    return h === 'music.youtube.com' || h.endsWith('.music.youtube.com');
+  } catch {
+    return /music\.youtube\.com/.test(lower);
+  }
+}
+
 export function isYouTubeUrlString(raw: string): boolean {
   const lower = raw.trim().toLowerCase();
   if (!lower) return false;
@@ -285,6 +355,38 @@ export function isAparatUrlString(raw: string): boolean {
   } catch {
     return /(?:^|[\s/])(?:www\.|m\.)?aparat\.com(?:\/|$)/i.test(lower);
   }
+}
+
+export function isGooglePlayUrlString(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^market:\/\/details\?/i.test(trimmed)) return true;
+  const embedded = trimmed.match(/https?:\/\/\S+/i);
+  const candidate = (embedded ? embedded[0] : trimmed).replace(/[.,!?)\]'"»]+$/, '');
+  const lower = candidate.toLowerCase();
+  try {
+    const parsed = new URL(lower.startsWith('http') ? lower : `https://${lower}`);
+    const h = parsed.hostname;
+    if (h === 'play.app.goo.gl') return true;
+    return (h === 'play.google.com' || h.endsWith('.play.google.com')) && parsed.pathname.startsWith('/store/apps');
+  } catch {
+    return /play\.google\.com\/store\/apps|play\.app\.goo\.gl/.test(lower);
+  }
+}
+
+function formatHistoryQualityBadge(quality: string, t: TranslationDict): string {
+  const vcMatch = quality.match(/^vc:([0-9]+):(apk|xapk)$/i);
+  if (vcMatch) {
+    return `${vcMatch[2].toUpperCase()} · #${vcMatch[1]}`;
+  }
+  const latestMatch = quality.match(/^latest:(apk|xapk)$/i);
+  if (latestMatch) {
+    return latestMatch[1].toUpperCase();
+  }
+  if (/^aptoide:[0-9]+$/i.test(quality)) {
+    return 'APK';
+  }
+  return t.qualityLabels[quality]?.label || quality;
 }
 
 const TECHNICAL_ERROR_RE =
@@ -452,6 +554,13 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   isActiveTab = true,
   onDownloadStateChange,
 }) => {
+  const {
+    currentTrack: activeMusicTrack,
+    isPlaying: isMusicPlaying,
+    playTrack: playMusicTrack,
+    togglePlayPause: toggleMusicPlayPause,
+    removeFromQueue: removeMusicFromQueue,
+  } = useMusicPlayer();
   const [urlInput, setUrlInput] = useState(externalUrlRequest?.url || '');
   const [selectedQuality, setSelectedQuality] = useState(defaultQuality);
   const [inspecting, setInspecting] = useState(false);
@@ -489,6 +598,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const [resumeStartSeconds, setResumeStartSeconds] = useState<number>(0);
   const [isMainPlayerFullscreen, setIsMainPlayerFullscreen] = useState(false);
   const [isHistoryPlayerFullscreen, setIsHistoryPlayerFullscreen] = useState(false);
+  const [showAllApkVersions, setShowAllApkVersions] = useState(false);
+  const [expandedWhatsNewCode, setExpandedWhatsNewCode] = useState<string | null>(null);
 
   const lastInspectedRef = useRef<string>('');
   const pollTimerRef = useRef<number | null>(null);
@@ -631,19 +742,25 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   };
 
   const providerGlow: ProviderGlow =
-    isYouTubeUrlString(urlInput) || media?.providerGlow === 'red'
-      ? 'red'
-      : isInstagramUrlString(urlInput) || media?.providerGlow === 'instagram'
-        ? 'instagram'
-        : isTikTokUrlString(urlInput) || media?.providerGlow === 'tiktok'
-          ? 'tiktok'
-          : isXUrlString(urlInput) || media?.providerGlow === 'x'
-            ? 'x'
-            : isPinterestUrlString(urlInput) || media?.providerGlow === 'pinterest'
-              ? 'pinterest'
-              : isAparatUrlString(urlInput) || media?.providerGlow === 'aparat'
-                ? 'aparat'
-                : 'default';
+    isYouTubeMusicUrlString(urlInput) ||
+    media?.providerGlow === 'ytmusic' ||
+    (media ? isYouTubeMusicUrlString(media.url) : false)
+      ? 'ytmusic'
+      : isYouTubeUrlString(urlInput) || media?.providerGlow === 'red'
+        ? 'red'
+        : isInstagramUrlString(urlInput) || media?.providerGlow === 'instagram'
+          ? 'instagram'
+          : isTikTokUrlString(urlInput) || media?.providerGlow === 'tiktok'
+            ? 'tiktok'
+            : isXUrlString(urlInput) || media?.providerGlow === 'x'
+              ? 'x'
+              : isPinterestUrlString(urlInput) || media?.providerGlow === 'pinterest'
+                ? 'pinterest'
+                : isAparatUrlString(urlInput) || media?.providerGlow === 'aparat'
+                  ? 'aparat'
+                  : isGooglePlayUrlString(urlInput) || media?.providerGlow === 'googleplay'
+                    ? 'googleplay'
+                    : 'default';
 
   useEffect(() => {
     onProviderGlowChange(providerGlow);
@@ -695,8 +812,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const inspectUrl = async (targetRaw: string, force = false) => {
     const trimmed = targetRaw.trim();
     if (!trimmed) return;
-    const embeddedMatch = trimmed.match(/https?:\/\/\S+/i);
-    let normalized = (embeddedMatch ? embeddedMatch[0] : trimmed).replace(/[.,!?)\]'"»]+$/, '');
+    const marketMatch = trimmed.match(/market:\/\/details\?([^\s]+)/i);
+    const preNormalized = marketMatch
+      ? `https://play.google.com/store/apps/details?${marketMatch[1].replace(/[.,!?)\]'"»]+$/, '')}`
+      : trimmed;
+    const embeddedMatch = preNormalized.match(/https?:\/\/\S+/i);
+    let normalized = (embeddedMatch ? embeddedMatch[0] : preNormalized).replace(/[.,!?)\]'"»]+$/, '');
     if (!/^https?:\/\//i.test(normalized)) {
       normalized = `https://${normalized}`;
     }
@@ -707,7 +828,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         return;
       }
       normalized = check.toString();
-      if (embeddedMatch && normalized !== urlInput) {
+      if ((embeddedMatch || marketMatch) && normalized !== urlInput) {
         setUrlInput(normalized);
       }
     } catch {
@@ -738,6 +859,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     setSelectedSubtitle(null);
     setSubFilter('');
     setShowAutoSubs(false);
+    setShowAllApkVersions(false);
+    setExpandedWhatsNewCode(null);
     playbackPositionRef.current = 0;
     setResumeStartSeconds(0);
 
@@ -762,10 +885,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         setSelectedAudioFormatId(defaultTrack ? defaultTrack.formatId : '');
         setShowAutoSubs(manualSubtitles.length === 0 && autoSubtitles.length > 0);
         const rawQualities = Array.isArray(data.qualities) ? (data.qualities as string[]) : [];
+        const isYtMusic = isYouTubeMusicUrlString(normalized);
         const isDirectAudioOnly =
           data.mediaKind === 'audio' ||
           (rawQualities.length === 1 && rawQualities[0] === 'audio');
-        if (isDirectAudioOnly) {
+        if (isDirectAudioOnly || isYtMusic) {
           setAudioOnlyMode(true);
         }
         const filteredQualities = isDirectAudioOnly
@@ -784,8 +908,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 ) as Array<[string, number]>
               )
             : undefined;
-        const nextGlow: ProviderGlow =
-          data.providerGlow === 'red'
+        const nextGlow: ProviderGlow = isYtMusic
+          ? 'ytmusic'
+          : data.providerGlow === 'red'
             ? 'red'
             : data.providerGlow === 'instagram'
               ? 'instagram'
@@ -797,7 +922,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     ? 'pinterest'
                     : data.providerGlow === 'aparat'
                       ? 'aparat'
-                      : 'default';
+                      : data.providerGlow === 'googleplay'
+                        ? 'googleplay'
+                        : 'default';
         const safeThumb = sanitizePreviewImageUrl(data.thumbnail);
         const rawPreviewImages: unknown[] = Array.isArray(data.previewImages) ? data.previewImages : [];
         const previewSeen = new Set<string>();
@@ -813,6 +940,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         if (!resolvedHasVideo && data.mediaKind === 'image' && previewImages.length === 0 && safeThumb) {
           previewImages.push(safeThumb);
         }
+        const apkVersions: GooglePlayAppVersion[] | undefined = Array.isArray(data.apkVersions)
+          ? (data.apkVersions as GooglePlayAppVersion[])
+          : undefined;
+        const appInfo: GooglePlayAppInfo | undefined =
+          data.appInfo && typeof data.appInfo === 'object' ? (data.appInfo as GooglePlayAppInfo) : undefined;
         setSelectedQuality((prev) => (normalizedQualities.includes(prev) ? prev : normalizedQualities[0]));
         setMedia({
           url: normalized,
@@ -830,12 +962,14 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           itemCount: typeof data.itemCount === 'number' ? data.itemCount : undefined,
           qualities: normalizedQualities,
           qualitySizes,
+          appInfo,
+          apkVersions,
           engineMode: data.engineMode,
           audioTracks,
           manualSubtitles,
           autoSubtitles,
         });
-        if (!resolvedHasVideo && (previewImages.length > 0 || safeThumb)) {
+        if (data.mediaKind !== 'app' && !resolvedHasVideo && (previewImages.length > 0 || safeThumb)) {
           setShowPlayer(true);
         }
       }
@@ -859,7 +993,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       stopPolling();
       return;
     }
-    if (!/https?:\/\/[^\s.]+\.[^\s]+/i.test(trimmed)) return;
+    if (!/https?:\/\/[^\s.]+\.[^\s]+/i.test(trimmed) && !/^market:\/\/details\?/i.test(trimmed)) return;
     if (lastInspectedRef.current === trimmed) return;
     const timer = setTimeout(() => {
       inspectUrl(trimmed);
@@ -1305,13 +1439,74 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     onPopBackOverlay?.();
   };
 
+  const buildHistoryMusicTrack = (entry: SavedItem, directAudioUrl?: string | null): MusicTrack => ({
+    id: entry.id,
+    url: entry.url,
+    title: entry.title,
+    artist: entry.author || t.recentSaves,
+    artwork: resolveHistoryThumbSrc(entry, apiBase),
+    youtubeId: extractClientYouTubeId(entry.url),
+    directAudioUrl: directAudioUrl || null,
+    jobId: entry.jobId || null,
+    source: 'history',
+  });
+
+  const isSavedItemLikelyAudio = (entry: SavedItem): boolean => {
+    const mime = (entry.mimeType || '').toLowerCase();
+    const nameOrUrl = (entry.fileName || entry.url).toLowerCase();
+    return (
+      mime.startsWith('audio/') ||
+      /\.(mp3|m4a|ogg|opus|wav|flac|aac)(\?|$|#)/i.test(nameOrUrl) ||
+      entry.quality === 'audio'
+    );
+  };
+
   const handleHistoryPlay = async (item: SavedItem) => {
+    if (activeMusicTrack?.id === item.id) {
+      toggleMusicPlayPause();
+      return;
+    }
+
+    const buildAudioQueueImmediate = (currentItemDirectUrl?: string | null): MusicTrack[] => {
+      return history
+        .filter(
+          (entry) =>
+            entry.id === item.id ||
+            (!isHistoryItemNonPlayable(entry) && isSavedItemLikelyAudio(entry))
+        )
+        .map((entry) => {
+          if (entry.id === item.id) {
+            return buildHistoryMusicTrack(entry, currentItemDirectUrl);
+          }
+          const siblingDirect = entry.fileId
+            ? `${apiBase}/api/download/${encodeURIComponent(entry.fileId)}?inline=1`
+            : null;
+          return buildHistoryMusicTrack(entry, siblingDirect);
+        });
+    };
+
+    if (!isHistoryItemNonPlayable(item) && isSavedItemLikelyAudio(item)) {
+      if (historyPlayer) {
+        closeHistoryPlayer();
+      }
+      const directAudioUrl = item.fileId
+        ? `${apiBase}/api/download/${encodeURIComponent(item.fileId)}?inline=1`
+        : null;
+      playMusicTrack(
+        buildHistoryMusicTrack(item, directAudioUrl),
+        buildAudioQueueImmediate(directAudioUrl),
+        { expand: false }
+      );
+      return;
+    }
+
     if (historyPlayer?.item.id === item.id && !historyPlayer.error) {
       closeHistoryPlayer();
       return;
     }
 
-    if (!historyPlayer) {
+    const hadInlinePlayer = Boolean(historyPlayer);
+    if (!hadInlinePlayer) {
       onPushBackOverlay?.(() => setHistoryPlayer(null));
     }
 
@@ -1409,6 +1604,26 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         return 'video';
       };
 
+      const detectedKind = classifyPlayableKind();
+      const buildAudioQueue = (currentItemDirectUrl?: string | null): MusicTrack[] => {
+        const audioSiblings = history
+          .filter(
+            (entry) =>
+              entry.id === item.id ||
+              (!isHistoryItemNonPlayable(entry) && isSavedItemLikelyAudio(entry))
+          )
+          .map((entry) => {
+            if (entry.id === item.id) {
+              return buildHistoryMusicTrack(entry, currentItemDirectUrl);
+            }
+            const siblingDirect = entry.fileId
+              ? `${apiBase}/api/download/${encodeURIComponent(entry.fileId)}?inline=1`
+              : null;
+            return buildHistoryMusicTrack(entry, siblingDirect);
+          });
+        return audioSiblings;
+      };
+
       if (resolvedFileId || localJobReadyPath) {
         const streamUrl = resolvedFileId
           ? `${apiBase}/api/download/${encodeURIComponent(resolvedFileId)}?inline=1`
@@ -1434,10 +1649,23 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           return;
         }
 
+        if (detectedKind === 'audio') {
+          setHistoryPlayer(null);
+          if (!hadInlinePlayer) {
+            onPopBackOverlay?.();
+          }
+          playMusicTrack(
+            buildHistoryMusicTrack(item, streamUrl),
+            buildAudioQueue(streamUrl),
+            { expand: false }
+          );
+          return;
+        }
+
         setHistoryPlayer({
           item,
           src: streamUrl,
-          kind: classifyPlayableKind(),
+          kind: detectedKind,
           fromTelegram: Boolean(resolvedFileId),
           loading: false,
           error: null,
@@ -1445,7 +1673,6 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         return;
       }
 
-      const detectedKind = classifyPlayableKind();
       if (detectedKind === 'image') {
         setHistoryPlayer({
           item,
@@ -1455,6 +1682,19 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           loading: false,
           error: null,
         });
+        return;
+      }
+
+      if (detectedKind === 'audio') {
+        setHistoryPlayer(null);
+        if (!hadInlinePlayer) {
+          onPopBackOverlay?.();
+        }
+        playMusicTrack(
+          buildHistoryMusicTrack(item, null),
+          buildAudioQueue(null),
+          { expand: false }
+        );
         return;
       }
 
@@ -1468,7 +1708,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       setHistoryPlayer({
         item,
         src: fallbackUrl,
-        kind: detectedKind === 'audio' ? 'audio' : 'video',
+        kind: 'video',
         fromTelegram: false,
         loading: false,
         error: null,
@@ -1488,6 +1728,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const handleHistoryDelete = (item: SavedItem) => {
     if (historyPlayer?.item.id === item.id) {
       closeHistoryPlayer();
+    }
+    if (activeMusicTrack?.source === 'history' && activeMusicTrack.id !== item.id) {
+      removeMusicFromQueue(item.id);
     }
     onDeleteHistoryItem?.(item.id);
   };
@@ -1510,14 +1753,20 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     isXUrlString(urlInput) ||
     isPinterestUrlString(urlInput);
 
+  const isGooglePlayApp = Boolean(media?.mediaKind === 'app' && media.appInfo);
+  const isYouTubeMusicTrack = Boolean(
+    media && (media.providerGlow === 'ytmusic' || isYouTubeMusicUrlString(media.url))
+  );
   const availableQualities = (media?.qualities || ['2160p', '1080p', '720p', '480p', '360p']).filter(
     (q) => q !== 'audio' && q !== 'best'
   );
-  const effectiveDownloadQuality = audioOnlyMode
-    ? 'audio'
-    : isSocialMedia || availableQualities.length === 0
-      ? 'best'
-      : selectedQuality;
+  const effectiveDownloadQuality = isGooglePlayApp
+    ? selectedQuality
+    : audioOnlyMode
+      ? 'audio'
+      : isSocialMedia || availableQualities.length === 0
+        ? 'best'
+        : selectedQuality;
   const isBusy = jobStage === 'downloading' || jobStage === 'processing';
 
   return (
@@ -1533,24 +1782,28 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </p>
         </div>
 
-        {/* Link Input Card with Dynamic White / Red / Instagram Neon Aura */}
+        {/* Link Input Card with Dynamic White / Red / YTMusic / Instagram Neon Aura */}
         <form onSubmit={handleSubmitInspect} className="relative">
           <div
             aria-hidden="true"
             className={`absolute -inset-2 rounded-3xl blur-2xl transition-all duration-500 pointer-events-none ${
               providerGlow === 'red'
                 ? 'bg-red-600/35 dark:bg-red-600/45 opacity-100 scale-[1.01]'
-                : providerGlow === 'instagram'
-                  ? 'bg-gradient-to-r from-[#f58529]/45 via-[#dd2a7b]/50 to-[#8134af]/45 dark:from-[#f58529]/50 dark:via-[#dd2a7b]/55 dark:to-[#8134af]/50 opacity-100 scale-[1.01]'
-                  : providerGlow === 'tiktok'
-                    ? 'bg-gradient-to-r from-[#25f4ee]/45 via-[#fe2c55]/50 to-[#25f4ee]/45 dark:from-[#25f4ee]/50 dark:via-[#fe2c55]/55 dark:to-[#25f4ee]/50 opacity-100 scale-[1.01]'
-                    : providerGlow === 'x'
-                      ? 'bg-gradient-to-r from-[#1da1f2]/45 via-[#00b4d8]/50 to-[#1da1f2]/45 dark:from-[#1da1f2]/50 dark:via-[#00b4d8]/55 dark:to-[#1da1f2]/50 opacity-100 scale-[1.01]'
-                      : providerGlow === 'pinterest'
-                        ? 'bg-gradient-to-r from-[#e60023]/45 via-[#bd081c]/50 to-[#ff4d5a]/45 dark:from-[#e60023]/50 dark:via-[#bd081c]/55 dark:to-[#ff4d5a]/50 opacity-100 scale-[1.01]'
-                        : providerGlow === 'aparat'
-                          ? 'bg-gradient-to-r from-[#ed145b]/45 via-[#ff3b7f]/50 to-[#ed145b]/45 dark:from-[#ed145b]/50 dark:via-[#ff3b7f]/55 dark:to-[#ed145b]/50 opacity-100 scale-[1.01]'
-                          : 'bg-black/5 dark:bg-white/20 opacity-85'
+                : providerGlow === 'ytmusic'
+                  ? 'bg-gradient-to-r from-rose-600/45 via-red-500/50 to-pink-500/45 dark:from-rose-600/50 dark:via-red-500/55 dark:to-pink-500/50 opacity-100 scale-[1.01]'
+                  : providerGlow === 'instagram'
+                    ? 'bg-gradient-to-r from-[#f58529]/45 via-[#dd2a7b]/50 to-[#8134af]/45 dark:from-[#f58529]/50 dark:via-[#dd2a7b]/55 dark:to-[#8134af]/50 opacity-100 scale-[1.01]'
+                    : providerGlow === 'tiktok'
+                      ? 'bg-gradient-to-r from-[#25f4ee]/45 via-[#fe2c55]/50 to-[#25f4ee]/45 dark:from-[#25f4ee]/50 dark:via-[#fe2c55]/55 dark:to-[#25f4ee]/50 opacity-100 scale-[1.01]'
+                      : providerGlow === 'x'
+                        ? 'bg-gradient-to-r from-[#1da1f2]/45 via-[#00b4d8]/50 to-[#1da1f2]/45 dark:from-[#1da1f2]/50 dark:via-[#00b4d8]/55 dark:to-[#1da1f2]/50 opacity-100 scale-[1.01]'
+                        : providerGlow === 'pinterest'
+                          ? 'bg-gradient-to-r from-[#e60023]/45 via-[#bd081c]/50 to-[#ff4d5a]/45 dark:from-[#e60023]/50 dark:via-[#bd081c]/55 dark:to-[#ff4d5a]/50 opacity-100 scale-[1.01]'
+                          : providerGlow === 'aparat'
+                            ? 'bg-gradient-to-r from-[#ed145b]/45 via-[#ff3b7f]/50 to-[#ed145b]/45 dark:from-[#ed145b]/50 dark:via-[#ff3b7f]/55 dark:to-[#ed145b]/50 opacity-100 scale-[1.01]'
+                            : providerGlow === 'googleplay'
+                              ? 'bg-gradient-to-r from-[#01875f]/45 via-[#10b981]/50 to-[#06b6d4]/45 dark:from-[#01875f]/50 dark:via-[#10b981]/55 dark:to-[#06b6d4]/50 opacity-100 scale-[1.01]'
+                              : 'bg-black/5 dark:bg-white/20 opacity-85'
             }`}
           />
 
@@ -1558,28 +1811,32 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             className={`relative rounded-2xl p-3 backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.06] border border-white/75 dark:border-white/15 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] transition-all duration-300 ${
               providerGlow === 'red'
                 ? 'neon-red-box'
-                : providerGlow === 'instagram'
-                  ? 'neon-instagram-box'
-                  : providerGlow === 'tiktok'
-                    ? 'neon-tiktok-box'
-                    : providerGlow === 'x'
-                      ? 'neon-x-box'
-                      : providerGlow === 'pinterest'
-                        ? 'neon-pinterest-box'
-                        : providerGlow === 'aparat'
-                          ? 'neon-aparat-box'
-                          : 'neon-white-box'
+                : providerGlow === 'ytmusic'
+                  ? 'neon-ytmusic-box'
+                  : providerGlow === 'instagram'
+                    ? 'neon-instagram-box'
+                    : providerGlow === 'tiktok'
+                      ? 'neon-tiktok-box'
+                      : providerGlow === 'x'
+                        ? 'neon-x-box'
+                        : providerGlow === 'pinterest'
+                          ? 'neon-pinterest-box'
+                          : providerGlow === 'aparat'
+                            ? 'neon-aparat-box'
+                            : providerGlow === 'googleplay'
+                              ? 'neon-googleplay-box'
+                              : 'neon-white-box'
             }`}
           >
             <div className="flex items-center gap-2">
               <input
                 type="url"
-                dir="ltr"
+                dir={urlInput ? 'ltr' : t.dir}
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder={t.linkPlaceholder}
                 aria-label={t.linkPlaceholder}
-                className="flex-1 min-w-0 min-h-[48px] px-3 bg-transparent text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none"
+                className="flex-1 min-w-0 min-h-[48px] px-3 bg-transparent text-left text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none"
               />
 
               {urlInput ? (
@@ -1609,7 +1866,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 className="min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 {inspecting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-4 h-4" />
                 ) : (
                   <Search className="w-4 h-4" />
                 )}
@@ -1620,14 +1877,16 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         </form>
 
         {/* Subtle theme-matched monochrome supported platform icons */}
-        <div
-          aria-label="YouTube, Instagram, TikTok, X, Pinterest, Aparat"
-          className="flex items-center justify-center gap-3 pt-0.5 text-black/35 dark:text-white/35 select-none"
+        <AnimeStaggerStrip
+          triggerKey={providerGlow}
+          className="flex items-center justify-center gap-2.5 sm:gap-3 pt-0.5 text-black/35 dark:text-white/35 select-none"
         >
           <span
+            data-anime-item
             title="YouTube"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
-              isYouTubeUrlString(urlInput) || media?.providerGlow === 'red'
+              (isYouTubeUrlString(urlInput) && !isYouTubeMusicUrlString(urlInput)) ||
+              (media?.providerGlow === 'red' && !isYouTubeMusicTrack)
                 ? 'text-red-500 scale-110'
                 : 'hover:text-red-500 dark:hover:text-red-400'
             }`}
@@ -1643,6 +1902,30 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
           <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
           <span
+            data-anime-item
+            title="YouTube Music"
+            className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
+              isYouTubeMusicUrlString(urlInput) || isYouTubeMusicTrack
+                ? 'text-rose-500 scale-110'
+                : 'hover:text-rose-500 dark:hover:text-rose-400'
+            }`}
+          >
+            <svg
+              className="w-4 h-4 transition-transform duration-200"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                clipRule="evenodd"
+                d="M12 1.25A10.75 10.75 0 1 0 12 22.75A10.75 10.75 0 1 0 12 1.25ZM12 5.25A6.75 6.75 0 1 0 12 18.75A6.75 6.75 0 1 0 12 5.25ZM12 6.55A5.45 5.45 0 1 0 12 17.45A5.45 5.45 0 1 0 12 6.55ZM10.1 8.85L15.65 12L10.1 15.15V8.85Z"
+              />
+            </svg>
+          </span>
+          <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
+          <span
+            data-anime-item
             title="Instagram"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
               isInstagramUrlString(urlInput) || media?.providerGlow === 'instagram'
@@ -1667,6 +1950,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
           <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
           <span
+            data-anime-item
             title="TikTok"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
               isTikTokUrlString(urlInput)
@@ -1685,6 +1969,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
           <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
           <span
+            data-anime-item
             title="X"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
               isXUrlString(urlInput)
@@ -1703,6 +1988,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
           <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
           <span
+            data-anime-item
             title="Pinterest"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
               isPinterestUrlString(urlInput) || media?.providerGlow === 'pinterest'
@@ -1721,6 +2007,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
           <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
           <span
+            data-anime-item
             title="Aparat"
             className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
               isAparatUrlString(urlInput) || media?.providerGlow === 'aparat'
@@ -1744,7 +2031,26 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               />
             </svg>
           </span>
-        </div>
+          <span className="w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true" />
+          <span
+            data-anime-item
+            title="Google Play"
+            className={`inline-flex items-center transition-colors duration-200 cursor-pointer ${
+              isGooglePlayUrlString(urlInput) || media?.providerGlow === 'googleplay'
+                ? 'text-emerald-500 scale-110'
+                : 'hover:text-emerald-500 dark:hover:text-emerald-400'
+            }`}
+          >
+            <svg
+              className="w-3.5 h-3.5 transition-transform duration-200"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M3.61 1.814L13.793 12 3.61 22.186a.996.996 0 0 1-.61-.92V2.734a1 1 0 0 1 .61-.92zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.493-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
+            </svg>
+          </span>
+        </AnimeStaggerStrip>
 
         {errorMsg && (
           <motion.div
@@ -1828,6 +2134,318 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 isMainPlayerFullscreen ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
               }`}
             >
+              {isGooglePlayApp && media.appInfo ? (
+                <div className="space-y-3">
+                  <div className="flex items-start gap-3.5 sm:gap-4">
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/15 shrink-0 flex items-center justify-center shadow-sm">
+                      {media.thumbnail && !imgFailed ? (
+                        <img
+                          src={media.thumbnail}
+                          alt={media.title}
+                          referrerPolicy="no-referrer"
+                          onError={() => setImgFailed(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Package className="w-7 h-7 text-emerald-500" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <h2 className="text-base sm:text-lg font-bold text-black dark:text-white line-clamp-2 leading-snug">
+                        {media.title}
+                      </h2>
+
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+                        <span className="font-medium text-emerald-600 dark:text-emerald-400 truncate max-w-[200px]">
+                          {media.appInfo.developer}
+                        </span>
+                        {media.appInfo.category && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{media.appInfo.category}</span>
+                          </>
+                        )}
+                        {media.appInfo.rating && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
+                              <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                              <span>{media.appInfo.rating}</span>
+                            </span>
+                          </>
+                        )}
+                        {media.appInfo.price && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{media.appInfo.price}</span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span dir="ltr" className="font-mono truncate max-w-full">
+                          {media.appInfo.packageId}
+                        </span>
+                        {media.appInfo.minAndroid && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{media.appInfo.minAndroid}</span>
+                          </>
+                        )}
+                        {media.appInfo.abi && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span dir="ltr" className="font-mono">
+                              {media.appInfo.abi}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {media.appInfo.summary && (
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed line-clamp-3">
+                      {media.appInfo.summary}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {galleryImages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowPlayer((v) => !v)}
+                        className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition active:scale-[0.98] ${
+                          showPlayer
+                            ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white/75 dark:bg-white/[0.06] text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
+                        }`}
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>
+                          {showPlayer
+                            ? t.googlePlayHideScreenshots
+                            : `${t.googlePlayViewScreenshots} (${galleryImages.length})`}
+                        </span>
+                      </button>
+                    )}
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {jobStage === 'ready' ? t.readyInApp : t.readyToSave}
+                    </span>
+                  </div>
+                </div>
+              ) : isYouTubeMusicTrack ? (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlayer(false);
+                        const ytId = extractClientYouTubeId(media.url);
+                        const trackId = ytId || media.url;
+                        if (activeMusicTrack?.id === trackId) {
+                          toggleMusicPlayPause();
+                        } else {
+                          playMusicTrack(
+                            {
+                              id: trackId,
+                              url: media.url,
+                              title: media.title,
+                              artist: media.author || 'YouTube Music',
+                              artwork: media.thumbnail || null,
+                              durationSeconds: media.durationSeconds,
+                              youtubeId: ytId,
+                              audioFormatId: selectedAudioFormatId || null,
+                              source: 'youtube_music',
+                            },
+                            undefined,
+                            { expand: true }
+                          );
+                        }
+                      }}
+                      aria-label={t.musicListenAudio}
+                      className="group relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-rose-500/30 dark:border-rose-400/30 shadow-[0_8px_24px_rgba(225,29,72,0.2)] shrink-0 flex items-center justify-center cursor-pointer"
+                    >
+                      {media.thumbnail && !imgFailed ? (
+                        <img
+                          src={media.thumbnail}
+                          alt={media.title}
+                          referrerPolicy="no-referrer"
+                          onError={() => setImgFailed(true)}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-rose-600 to-red-700 text-white">
+                          <Music className="w-8 h-8" />
+                        </div>
+                      )}
+                      <span className="absolute inset-0 bg-black/25 group-hover:bg-black/45 transition flex items-center justify-center">
+                        <span className="w-10 h-10 rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/40 transition-transform group-hover:scale-110">
+                          {activeMusicTrack?.id === (extractClientYouTubeId(media.url) || media.url) &&
+                          isMusicPlaying ? (
+                            <Pause className="w-4 h-4 fill-current" />
+                          ) : (
+                            <Play className="w-4 h-4 fill-current ms-0.5" />
+                          )}
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                        <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <path
+                            fillRule="evenodd"
+                            clipRule="evenodd"
+                            d="M12 1.25A10.75 10.75 0 1 0 12 22.75A10.75 10.75 0 1 0 12 1.25ZM12 5.25A6.75 6.75 0 1 0 12 18.75A6.75 6.75 0 1 0 12 5.25ZM12 6.55A5.45 5.45 0 1 0 12 17.45A5.45 5.45 0 1 0 12 6.55ZM10.1 8.85L15.65 12L10.1 15.15V8.85Z"
+                          />
+                        </svg>
+                        <span>{t.youtubeMusicDedicatedLabel}</span>
+                      </div>
+
+                      <div>
+                        <h2 className="text-base sm:text-lg font-bold text-black dark:text-white line-clamp-2 leading-snug">
+                          {media.title}
+                        </h2>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 mt-1">
+                          <span className="font-medium text-rose-600 dark:text-rose-400 truncate max-w-[190px]">
+                            {media.author}
+                          </span>
+                          {formatDuration(media.durationSeconds) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                {formatDuration(media.durationSeconds)}
+                              </span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span className="text-zinc-500 dark:text-zinc-400">
+                            {jobStage === 'ready' ? t.readyInApp : t.readyToSave}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowPlayer(false);
+                            const ytId = extractClientYouTubeId(media.url);
+                            playMusicTrack(
+                              {
+                                id: ytId || media.url,
+                                url: media.url,
+                                title: media.title,
+                                artist: media.author || 'YouTube Music',
+                                artwork: media.thumbnail || null,
+                                durationSeconds: media.durationSeconds,
+                                youtubeId: ytId,
+                                audioFormatId: selectedAudioFormatId || null,
+                                source: 'youtube_music',
+                              },
+                              undefined,
+                              { expand: true }
+                            );
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm shadow-rose-600/30 hover:brightness-110 transition active:scale-[0.98] cursor-pointer"
+                        >
+                          <Music className="w-3.5 h-3.5" />
+                          <span>{t.musicListenAudio}</span>
+                        </button>
+
+                        {media.hasVideo !== false && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlayerError(null);
+                              setUseYoutubeEmbed(false);
+                              setShowPlayer((v) => !v);
+                            }}
+                            className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition active:scale-[0.98] cursor-pointer ${
+                              showPlayer
+                                ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                                : 'bg-white/75 dark:bg-white/[0.06] text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
+                            }`}
+                          >
+                            <Film className="w-3.5 h-3.5" />
+                            <span>{showPlayer ? t.hidePlayer : t.youtubeMusicVideoTab}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {media.hasVideo !== false && (
+                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/10 dark:border-white/15">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setAudioOnlyMode(true);
+                          if (readyJob && readyJob.quality !== 'audio') {
+                            setJobStage('idle');
+                            setReadyJob(null);
+                            setSavedConfirmed(false);
+                          }
+                        }}
+                        className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer ${
+                          audioOnlyMode
+                            ? 'bg-gradient-to-r from-rose-600 to-red-500 text-white shadow-sm shadow-rose-600/30'
+                            : 'text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
+                        }`}
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>{t.youtubeMusicAudioTab}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setAudioOnlyMode(false);
+                          if (readyJob && readyJob.quality === 'audio') {
+                            setJobStage('idle');
+                            setReadyJob(null);
+                            setSavedConfirmed(false);
+                          }
+                        }}
+                        className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 transition disabled:opacity-60 cursor-pointer ${
+                          !audioOnlyMode
+                            ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                            : 'text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
+                        }`}
+                      >
+                        <Film className="w-3.5 h-3.5" />
+                        <span>{t.youtubeMusicVideoTab}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {audioOnlyMode && (
+                    <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.07] dark:bg-rose-500/[0.1] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shrink-0">
+                          <Music className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-black dark:text-white truncate">
+                            {t.qualityLabels.audio?.label || 'Audio'} · {t.qualityLabels.audio?.sub || 'MP3 320k'}
+                          </div>
+                          <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
+                            {t.youtubeMusicAudioFormatNote}
+                          </div>
+                        </div>
+                      </div>
+                      {media.qualitySizes?.audio && media.qualitySizes.audio > 0 && (
+                        <span className="text-xs font-mono font-bold tabular-nums text-rose-600 dark:text-rose-400 shrink-0">
+                          {formatBytes(media.qualitySizes.audio)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
               <div className="flex items-start gap-4">
                 {canTogglePreview ? (
                   <button
@@ -1950,42 +2568,74 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     </div>
                   </div>
 
-                  {canTogglePreview && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPlayerError(null);
-                        setUseYoutubeEmbed(false);
-                        setShowPlayer((v) => !v);
-                      }}
-                      className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition active:scale-[0.98] ${
-                        showPlayer
-                          ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
-                          : 'bg-white dark:bg-black text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
-                      }`}
-                    >
-                      {media.hasVideo === false ? (
-                        <ImageIcon className="w-3.5 h-3.5" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {media.hasVideo === false
-                          ? showPlayer
-                            ? hasMultiImages
-                              ? `${t.hidePhotos} (${galleryImages.length})`
-                              : t.hideImage
-                            : hasMultiImages
-                              ? `${t.viewPhotos} (${galleryImages.length})`
-                              : t.viewImage
-                          : showPlayer
-                            ? t.hidePlayer
-                            : t.watchOnline}
-                      </span>
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canTogglePreview && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlayerError(null);
+                          setUseYoutubeEmbed(false);
+                          setShowPlayer((v) => !v);
+                        }}
+                        className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition active:scale-[0.98] ${
+                          showPlayer
+                            ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                            : 'bg-white dark:bg-black text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
+                        }`}
+                      >
+                        {media.hasVideo === false ? (
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {media.hasVideo === false
+                            ? showPlayer
+                              ? hasMultiImages
+                                ? `${t.hidePhotos} (${galleryImages.length})`
+                                : t.hideImage
+                              : hasMultiImages
+                                ? `${t.viewPhotos} (${galleryImages.length})`
+                                : t.viewImage
+                            : showPlayer
+                              ? t.hidePlayer
+                              : t.watchOnline}
+                        </span>
+                      </button>
+                    )}
+
+                    {(isDirectAudio || audioOnlyMode || /music\.youtube\.com/i.test(media.url)) && !isDirectFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPlayer(false);
+                          const ytId = extractClientYouTubeId(media.url);
+                          playMusicTrack(
+                            {
+                              id: ytId || media.url,
+                              url: media.url,
+                              title: media.title,
+                              artist: media.author || 'Audio',
+                              artwork: media.thumbnail || null,
+                              durationSeconds: media.durationSeconds,
+                              youtubeId: ytId,
+                              audioFormatId: selectedAudioFormatId || null,
+                              source: /music\.youtube\.com/i.test(media.url) ? 'youtube_music' : 'downloader',
+                            },
+                            undefined,
+                            { expand: true }
+                          );
+                        }}
+                        className="min-h-[40px] px-3.5 rounded-xl border border-rose-500/35 bg-rose-500/12 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-2 hover:bg-rose-500/20 transition active:scale-[0.98] cursor-pointer"
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>{t.musicListenAudio}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
+              )}
 
               {/* Mixed carousel Video / Photos switcher */}
               {showPlayer && isMixedCarousel && (
@@ -2027,12 +2677,10 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     if (galleryImages.length <= 1) return;
                     if (e.key === 'ArrowLeft') {
                       e.preventDefault();
-                      if (t.dir === 'rtl') goNextPage();
-                      else goPrevPage();
+                      goPrevPage();
                     } else if (e.key === 'ArrowRight') {
                       e.preventDefault();
-                      if (t.dir === 'rtl') goPrevPage();
-                      else goNextPage();
+                      goNextPage();
                     }
                   }}
                   onTouchStart={(e) => {
@@ -2045,13 +2693,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     const endX = e.changedTouches[0]?.clientX ?? startX;
                     const dx = endX - startX;
                     if (Math.abs(dx) < 40) return;
-                    if (t.dir === 'rtl') {
-                      if (dx > 0) goNextPage();
-                      else goPrevPage();
-                    } else {
-                      if (dx < 0) goNextPage();
-                      else goPrevPage();
-                    }
+                    if (dx < 0) goNextPage();
+                    else goPrevPage();
                   }}
                   className="space-y-2.5 focus:outline-none"
                 >
@@ -2084,8 +2727,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
                         <button
                           type="button"
-                          onClick={t.dir === 'rtl' ? goNextPage : goPrevPage}
-                          aria-label={t.dir === 'rtl' ? t.nextPage : t.previousPage}
+                          onClick={goPrevPage}
+                          aria-label={t.previousPage}
                           className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md flex items-center justify-center transition active:scale-95"
                         >
                           <ChevronLeft className="w-5 h-5" />
@@ -2093,8 +2736,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
                         <button
                           type="button"
-                          onClick={t.dir === 'rtl' ? goPrevPage : goNextPage}
-                          aria-label={t.dir === 'rtl' ? t.previousPage : t.nextPage}
+                          onClick={goNextPage}
+                          aria-label={t.nextPage}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md flex items-center justify-center transition active:scale-95"
                         >
                           <ChevronRight className="w-5 h-5" />
@@ -2111,11 +2754,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           onClick={goPrevPage}
                           className="min-h-[38px] px-3 rounded-xl border border-black/15 dark:border-white/20 bg-white dark:bg-black text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:border-black/40 dark:hover:border-white/40 transition active:scale-[0.98]"
                         >
-                          {t.dir === 'rtl' ? (
-                            <ChevronRight className="w-4 h-4" />
-                          ) : (
-                            <ChevronLeft className="w-4 h-4" />
-                          )}
+                          <ChevronLeft className="w-4 h-4" />
                           <span>{t.previousPage}</span>
                         </button>
 
@@ -2129,11 +2768,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           className="min-h-[38px] px-3 rounded-xl border border-black/15 dark:border-white/20 bg-white dark:bg-black text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:border-black/40 dark:hover:border-white/40 transition active:scale-[0.98]"
                         >
                           <span>{t.nextPage}</span>
-                          {t.dir === 'rtl' ? (
-                            <ChevronLeft className="w-4 h-4" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4" />
-                          )}
+                          <ChevronRight className="w-4 h-4" />
                         </button>
                       </div>
 
@@ -2332,8 +2967,143 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 );
               })()}
 
-              {/* Quality Selection (Video Resolutions Only - hidden for Social media direct downloads) */}
-              {!isSocialMedia && availableQualities.length > 0 && (
+              {/* Downloadable APK Versions Selector (Google Play Apps) */}
+              {isGooglePlayApp && media.apkVersions && media.apkVersions.length > 0 && (() => {
+                const versions = media.apkVersions;
+                const visibleVersions = showAllApkVersions ? versions : versions.slice(0, 6);
+                return (
+                  <div className="space-y-2.5 pt-1 border-t border-black/10 dark:border-white/10">
+                    <div className="flex items-center justify-between gap-2 pt-2">
+                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                        {t.googlePlayVersionsSection} ({versions.length})
+                      </span>
+                      {versions.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllApkVersions((v) => !v)}
+                          className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                        >
+                          {showAllApkVersions ? t.googlePlayShowLessVersions : t.googlePlayShowAllVersions}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2 max-h-[340px] overflow-y-auto overscroll-contain pe-1">
+                      {visibleVersions.map((ver) => {
+                        const isAptoide = ver.versionId.startsWith('aptoide:');
+                        const formats = ver.availableFormats && ver.availableFormats.length > 0
+                          ? ver.availableFormats
+                          : [ver.fileType];
+                        const apkToken = isAptoide ? ver.versionId : `vc:${ver.versionCode}:apk`;
+                        const xapkToken = `vc:${ver.versionCode}:xapk`;
+                        const isApkSelected = selectedQuality === apkToken;
+                        const isXapkSelected = selectedQuality === xapkToken;
+                        const isSelectedRow = isApkSelected || isXapkSelected;
+                        const sizeDisplay =
+                          ver.sizeBytes && ver.sizeBytes > 0
+                            ? formatBytes(ver.sizeBytes)
+                            : ver.sizeLabel || '—';
+                        const isNotesOpen = expandedWhatsNewCode === ver.versionCode;
+
+                        return (
+                          <div
+                            key={ver.versionId}
+                            className={`rounded-xl border transition ${
+                              isSelectedRow
+                                ? 'bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/45 shadow-sm'
+                                : 'bg-white/55 dark:bg-white/[0.03] border-black/10 dark:border-white/12 hover:border-black/25 dark:hover:border-white/25'
+                            }`}
+                          >
+                            <div className="p-2.5 sm:p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleQualitySelect(apkToken)}
+                                className="flex-1 min-w-0 text-start space-y-1 disabled:opacity-60"
+                              >
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                  <span dir="ltr" className="text-xs sm:text-sm font-bold font-mono tabular-nums text-black dark:text-white">
+                                    v{ver.versionName}
+                                  </span>
+                                  {ver.versionCode && (
+                                    <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                                      ({ver.versionCode})
+                                    </span>
+                                  )}
+                                  {ver.tag && (
+                                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                      · {ver.tag}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                                  <span className="font-mono tabular-nums">{sizeDisplay}</span>
+                                  {ver.minAndroid && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{ver.minAndroid}</span>
+                                    </>
+                                  )}
+                                  {ver.releaseDate && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{ver.releaseDate}</span>
+                                    </>
+                                  )}
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {ver.whatsNew && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedWhatsNewCode((curr) =>
+                                        curr === ver.versionCode ? null : ver.versionCode
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg border border-black/10 dark:border-white/15 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 transition"
+                                  >
+                                    {t.googlePlayReleaseNotes}
+                                  </button>
+                                )}
+                                {formats.map((fmt) => {
+                                  const token = fmt === 'XAPK' ? xapkToken : apkToken;
+                                  const activeFmt = selectedQuality === token;
+                                  return (
+                                    <button
+                                      key={fmt}
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleQualitySelect(token)}
+                                      className={`min-h-[34px] min-w-[52px] px-2.5 rounded-lg border text-[11px] font-bold font-mono transition active:scale-95 disabled:opacity-60 ${
+                                        activeFmt
+                                          ? 'bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-500 dark:border-emerald-500 shadow-sm'
+                                          : 'bg-white dark:bg-black/60 text-black dark:text-white border-black/15 dark:border-white/20 hover:border-emerald-500/50'
+                                      }`}
+                                    >
+                                      {fmt}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {ver.whatsNew && isNotesOpen && (
+                              <div className="px-3 pb-3 pt-1 border-t border-black/5 dark:border-white/10 text-[11px] text-zinc-600 dark:text-zinc-300 whitespace-pre-line leading-relaxed">
+                                {ver.whatsNew}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Quality Selection (Video Resolutions Only - hidden for Social media, Google Play apps, & YouTube Music audio mode) */}
+              {!isGooglePlayApp && !isSocialMedia && (!isYouTubeMusicTrack || !audioOnlyMode) && availableQualities.length > 0 && (
               <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                   {t.selectQuality}
@@ -2374,7 +3144,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               )}
 
               {/* Sectioned Audio Tracks & Audio-Only (MP3) Mode */}
-              {(media.hasVideo !== false || (media.audioTracks && media.audioTracks.length > 0)) && (
+              {!isGooglePlayApp &&
+                (!isYouTubeMusicTrack || (media.audioTracks && media.audioTracks.length > 0)) &&
+                (media.hasVideo !== false || (media.audioTracks && media.audioTracks.length > 0)) && (
               <div className="space-y-2.5 pt-1 border-t border-black/10 dark:border-white/10">
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
@@ -2387,29 +3159,31 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => {
-                      setAudioOnlyMode((prev) => !prev);
-                      if (readyJob) {
-                        setJobStage('idle');
-                        setReadyJob(null);
-                        setSavedConfirmed(false);
-                      }
-                    }}
-                    className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-60 ${
-                      audioOnlyMode
-                        ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
-                        : 'bg-white dark:bg-black text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
-                    }`}
-                  >
-                    <Music className="w-3.5 h-3.5" />
-                    <span>{t.audioOnlyLabel}</span>
-                  </button>
+                  {!isYouTubeMusicTrack && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setAudioOnlyMode((prev) => !prev);
+                        if (readyJob) {
+                          setJobStage('idle');
+                          setReadyJob(null);
+                          setSavedConfirmed(false);
+                        }
+                      }}
+                      className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-60 ${
+                        audioOnlyMode
+                          ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
+                          : 'bg-white dark:bg-black text-black dark:text-white border-black/15 dark:border-white/20 hover:border-black/40 dark:hover:border-white/40'
+                      }`}
+                    >
+                      <Music className="w-3.5 h-3.5" />
+                      <span>{t.audioOnlyLabel}</span>
+                    </button>
+                  )}
                 </div>
 
-                {audioOnlyMode && (
+                {audioOnlyMode && !isYouTubeMusicTrack && (
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                     {t.audioOnlyDesc}
                   </p>
@@ -2650,23 +3424,27 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     className={`w-full min-h-[54px] px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition active:scale-[0.98] ${
                       providerGlow === 'red'
                         ? 'bg-red-600 text-white shadow-[0_0_28px_rgba(220,38,38,0.45)] hover:bg-red-500'
-                        : providerGlow === 'instagram'
-                          ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white shadow-[0_0_28px_rgba(221,42,123,0.45)] hover:brightness-110'
-                          : providerGlow === 'tiktok'
-                            ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee] text-black dark:text-white shadow-[0_0_28px_rgba(37,244,238,0.45)] hover:brightness-110'
-                            : providerGlow === 'x'
-                              ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
-                              : providerGlow === 'pinterest'
-                                ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
-                                : providerGlow === 'aparat'
-                                  ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
-                                  : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.35)] hover:opacity-90'
+                        : providerGlow === 'ytmusic'
+                          ? 'bg-gradient-to-r from-rose-600 via-red-500 to-rose-500 text-white shadow-[0_0_28px_rgba(225,29,72,0.48)] hover:brightness-110'
+                          : providerGlow === 'instagram'
+                            ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white shadow-[0_0_28px_rgba(221,42,123,0.45)] hover:brightness-110'
+                            : providerGlow === 'tiktok'
+                              ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee] text-black dark:text-white shadow-[0_0_28px_rgba(37,244,238,0.45)] hover:brightness-110'
+                              : providerGlow === 'x'
+                                ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
+                                : providerGlow === 'pinterest'
+                                  ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
+                                  : providerGlow === 'aparat'
+                                    ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
+                                    : providerGlow === 'googleplay'
+                                      ? 'bg-gradient-to-r from-[#01875f] via-[#10b981] to-[#06b6d4] text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] hover:brightness-110'
+                                      : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.35)] hover:opacity-90'
                     }`}
                   >
                     {savedConfirmed ? (
-                      <Check className="w-5 h-5" />
+                      <LottieIcon animationData={LOTTIE_SUCCESS_CHECK} loop={false} className="w-5 h-5 shrink-0" />
                     ) : (
-                      <ArrowDownToLine className="w-5 h-5" />
+                      <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-5 h-5 shrink-0" />
                     )}
                     <span>
                       {savedConfirmed ? t.savedToDevice : t.saveFromSite}
@@ -2691,31 +3469,48 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       className={`flex-1 min-w-0 min-h-[54px] px-3.5 sm:px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-base flex items-center justify-center gap-2 sm:gap-2.5 text-center leading-snug transition active:scale-[0.98] disabled:opacity-80 ${
                         providerGlow === 'red'
                           ? 'bg-red-600 text-white shadow-[0_0_28px_rgba(220,38,38,0.45)] hover:bg-red-500'
-                          : providerGlow === 'instagram'
-                            ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white shadow-[0_0_28px_rgba(221,42,123,0.45)] hover:brightness-110'
-                            : providerGlow === 'tiktok'
-                              ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee] text-black dark:text-white shadow-[0_0_28px_rgba(37,244,238,0.45)] hover:brightness-110'
-                              : providerGlow === 'x'
-                                ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
-                                : providerGlow === 'pinterest'
-                                  ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
-                                  : providerGlow === 'aparat'
-                                    ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
-                                    : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.3)] hover:opacity-90'
+                          : providerGlow === 'ytmusic'
+                            ? 'bg-gradient-to-r from-rose-600 via-red-500 to-rose-500 text-white shadow-[0_0_28px_rgba(225,29,72,0.48)] hover:brightness-110'
+                            : providerGlow === 'instagram'
+                              ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white shadow-[0_0_28px_rgba(221,42,123,0.45)] hover:brightness-110'
+                              : providerGlow === 'tiktok'
+                                ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee] text-black dark:text-white shadow-[0_0_28px_rgba(37,244,238,0.45)] hover:brightness-110'
+                                : providerGlow === 'x'
+                                  ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2] text-white shadow-[0_0_28px_rgba(29,161,242,0.45)] hover:brightness-110'
+                                  : providerGlow === 'pinterest'
+                                    ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a] text-white shadow-[0_0_28px_rgba(230,0,35,0.45)] hover:brightness-110'
+                                    : providerGlow === 'aparat'
+                                      ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49] text-white shadow-[0_0_28px_rgba(237,20,91,0.45)] hover:brightness-110'
+                                      : providerGlow === 'googleplay'
+                                        ? 'bg-gradient-to-r from-[#01875f] via-[#10b981] to-[#06b6d4] text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] hover:brightness-110'
+                                        : 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_24px_rgba(255,255,255,0.3)] hover:opacity-90'
                       }`}
                     >
                       {isBusy ? (
                         <>
-                          <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin shrink-0" />
+                          <AnimeProgressRing progress={jobProgress} size={28} strokeWidth={2.5} className="shrink-0">
+                            <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-4 h-4" />
+                          </AnimeProgressRing>
                           <span className="font-mono tabular-nums whitespace-normal break-words">
                             {jobStage === 'processing' ? t.processingMedia : t.downloadingToApp}{' '}
-                            {jobProgress}%{jobBytes > 0 ? ` · ${formatBytes(jobBytes)}` : ''}
+                            <AnimeProgressNumber value={jobProgress} />
+                            {jobBytes > 0 ? ` · ${formatBytes(jobBytes)}` : ''}
                           </span>
                         </>
                       ) : (
                         <>
-                          <CloudDownload className="w-5 h-5 shrink-0" />
-                          <span className="whitespace-normal break-words">{t.prepareDownload}</span>
+                          {isYouTubeMusicTrack && audioOnlyMode ? (
+                            <Music className="w-5 h-5 shrink-0" />
+                          ) : (
+                            <CloudDownload className="w-5 h-5 shrink-0" />
+                          )}
+                          <span className="whitespace-normal break-words">
+                            {isGooglePlayApp
+                              ? t.googlePlayPrepareApk
+                              : isYouTubeMusicTrack && audioOnlyMode
+                                ? t.youtubeMusicPrepareAudio
+                                : t.prepareDownload}
+                          </span>
                         </>
                       )}
                     </button>
@@ -2763,17 +3558,21 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       className={`h-full rounded-full ${
                         providerGlow === 'red'
                           ? 'bg-red-500'
-                          : providerGlow === 'instagram'
-                            ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af]'
-                            : providerGlow === 'tiktok'
-                              ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee]'
-                              : providerGlow === 'x'
-                                ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2]'
-                                : providerGlow === 'pinterest'
-                                  ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a]'
-                                  : providerGlow === 'aparat'
-                                    ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49]'
-                                    : 'bg-black dark:bg-white'
+                          : providerGlow === 'ytmusic'
+                            ? 'bg-gradient-to-r from-rose-600 via-red-500 to-pink-500'
+                            : providerGlow === 'instagram'
+                              ? 'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af]'
+                              : providerGlow === 'tiktok'
+                                ? 'bg-gradient-to-r from-[#25f4ee] via-[#fe2c55] to-[#25f4ee]'
+                                : providerGlow === 'x'
+                                  ? 'bg-gradient-to-r from-[#1da1f2] via-[#00b4d8] to-[#1da1f2]'
+                                  : providerGlow === 'pinterest'
+                                    ? 'bg-gradient-to-r from-[#e60023] via-[#bd081c] to-[#ff4d5a]'
+                                    : providerGlow === 'aparat'
+                                      ? 'bg-gradient-to-r from-[#ed145b] via-[#ff2e73] to-[#c80b49]'
+                                      : providerGlow === 'googleplay'
+                                        ? 'bg-gradient-to-r from-[#01875f] via-[#10b981] to-[#06b6d4]'
+                                        : 'bg-black dark:bg-white'
                       }`}
                     />
                   </div>
@@ -3066,8 +3865,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
 
           {history.length === 0 ? (
             <div className="py-10 text-center space-y-2">
-              <div className="w-11 h-11 rounded-2xl bg-black/5 dark:bg-white/10 mx-auto flex items-center justify-center text-zinc-500 dark:text-zinc-400">
-                <ArrowDownToLine className="w-5 h-5" />
+              <div className="w-12 h-12 rounded-2xl bg-black/5 dark:bg-white/10 mx-auto flex items-center justify-center text-zinc-500 dark:text-zinc-400">
+                <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-9 h-9" />
               </div>
               <div className="text-sm font-semibold text-black dark:text-white">
                 {t.emptySavesTitle}
@@ -3079,7 +3878,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           ) : (
             <div className="divide-y divide-black/10 dark:divide-white/10 max-h-[312px] overflow-y-auto overscroll-contain pe-1">
               {history.map((item) => {
-                const isPlayingThis = historyPlayer?.item.id === item.id;
+                const isPlayingThis =
+                  historyPlayer?.item.id === item.id || activeMusicTrack?.id === item.id;
                 const isPlayable = !isHistoryItemNonPlayable(item);
                 return (
                   <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2 sm:gap-3">
@@ -3093,7 +3893,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         {item.title}
                       </div>
                       <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
-                        <span>{t.qualityLabels[item.quality]?.label || item.quality}</span>
+                        <span>{formatHistoryQualityBadge(item.quality, t)}</span>
                         <span aria-hidden="true">·</span>
                         <span>{formatBytes(item.sizeBytes)}</span>
                         <span aria-hidden="true">·</span>
@@ -3113,38 +3913,13 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                               : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
                           }`}
                         >
-                          <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                          {activeMusicTrack?.id === item.id && isMusicPlaying ? (
+                            <Pause className="w-4 h-4 fill-current" />
+                          ) : (
+                            <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                          )}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void handleHistoryCopyLink(item)}
-                        disabled={copyingHistoryId === item.id}
-                        aria-label={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
-                        title={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
-                        className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition disabled:opacity-60 ${
-                          copiedHistoryId === item.id
-                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                            : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
-                        }`}
-                      >
-                        {copyingHistoryId === item.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : copiedHistoryId === item.id ? (
-                          <Check className="w-4 h-4" />
-                        ) : (
-                          <Link2 className="w-4 h-4" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleHistoryDownload(item)}
-                        aria-label={t.reDownload}
-                        title={t.reDownload}
-                        className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
-                      >
-                        <ArrowDownToLine className="w-4 h-4" />
-                      </button>
                       <button
                         type="button"
                         onClick={() => handleHistoryDelete(item)}

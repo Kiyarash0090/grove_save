@@ -232,7 +232,7 @@ function ensureDataDir(): void {
 type DownloadFileExt = string;
 
 const DIRECT_FILE_EXTENSION_RE =
-  /\.(mp4|mkv|webm|mov|avi|m4v|flv|wmv|3gp|ts|mp3|m4a|ogg|opus|wav|flac|aac|wma|png|jpe?g|webp|gif|avif|svg|bmp|ico|tiff?|heic|heif|zip|rar|7z|tar|gz|bz2|xz|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|xml|yaml|yml|epub|apk|ipa|exe|msi|dmg|iso|deb|rpm|torrent|srt|vtt|ass|lrc|bin|dat)$/i;
+  /\.(mp4|mkv|webm|mov|avi|m4v|flv|wmv|3gp|ts|mp3|m4a|ogg|opus|wav|flac|aac|wma|png|jpe?g|webp|gif|avif|svg|bmp|ico|tiff?|heic|heif|zip|rar|7z|tar|gz|bz2|xz|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|xml|yaml|yml|epub|apk|xapk|apkm|ipa|exe|msi|dmg|iso|deb|rpm|torrent|srt|vtt|ass|lrc|bin|dat)$/i;
 
 const SCRIPT_OR_PAGE_EXTENSIONS = new Set([
   'php',
@@ -371,6 +371,9 @@ function getMimeTypeForExt(ext: DownloadFileExt): string {
       return 'application/epub+zip';
     case 'apk':
       return 'application/vnd.android.package-archive';
+    case 'xapk':
+    case 'apkm':
+      return 'application/octet-stream';
     case 'exe':
       return 'application/vnd.microsoft.portable-executable';
     case 'msi':
@@ -518,7 +521,7 @@ function inferExtFromMimeAndPath(
     ct === 'application/force-download' ||
     ct === 'application/download' ||
     ct === 'application/x-download';
-  const isZipContainerExt = new Set(['apk', 'docx', 'xlsx', 'pptx', 'epub', 'ipa', 'jar', 'xpi']);
+  const isZipContainerExt = new Set(['apk', 'xapk', 'apkm', 'docx', 'xlsx', 'pptx', 'epub', 'ipa', 'jar', 'xpi']);
 
   if (cdExt && (isGenericMime || (ct === 'application/zip' && isZipContainerExt.has(cdExt)) || !mimeExt)) {
     return cdExt;
@@ -904,6 +907,7 @@ type AnalyticsPlatform =
   | 'x'
   | 'pinterest'
   | 'aparat'
+  | 'google_play'
   | 'telegram'
   | 'other';
 
@@ -934,6 +938,9 @@ function detectMediaPlatformFromUrl(rawUrl: string | null | undefined): Analytic
   }
   if (lower.includes('aparat.com')) {
     return 'aparat';
+  }
+  if (lower.includes('play.google.com/store/apps') || lower.includes('play.app.goo.gl') || lower.startsWith('market://')) {
+    return 'google_play';
   }
   if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.dog/')) {
     return 'telegram';
@@ -3716,6 +3723,17 @@ function isKnownMediaHost(host: string): boolean {
     'm.aparat.com',
     'asset.aparat.com',
     'cdn.asset.aparat.com',
+    'play.google.com',
+    'play.app.goo.gl',
+    'play-lh.googleusercontent.com',
+    'apkpure.net',
+    'd.apkpure.net',
+    'tapi.pureapk.com',
+    'data.winudf.com',
+    'image.winudf.com',
+    'image-eo.winudf.com',
+    'ws75.aptoide.com',
+    'pool.apk.aptoide.com',
   ];
   return allowed.some((d) => host === d || host.endsWith(`.${d}`));
 }
@@ -3739,6 +3757,10 @@ function isTikTokUrl(parsed: URL): boolean {
 function extractCleanHttpUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  const marketMatch = trimmed.match(/market:\/\/details\?([^\s]+)/i);
+  if (marketMatch) {
+    return `https://play.google.com/store/apps/details?${marketMatch[1].replace(/[.,!?)\]'"]+$/, '')}`;
+  }
   const embedded = trimmed.match(/https?:\/\/\S+/i);
   if (!embedded) return trimmed;
   return embedded[0].replace(/[.,!?)\]'"]+$/, '');
@@ -3976,7 +3998,8 @@ function maybeProxySocialThumbnail(rawUrl: string | undefined | null, parsedPage
     isTikTokUrl(parsedPageUrl) ||
     isXUrl(parsedPageUrl) ||
     isPinterestUrl(parsedPageUrl) ||
-    isAparatUrl(parsedPageUrl)
+    isAparatUrl(parsedPageUrl) ||
+    isGooglePlayUrl(parsedPageUrl)
   ) {
     return `/api/media/thumbnail?url=${encodeURIComponent(rawUrl)}`;
   }
@@ -6481,6 +6504,691 @@ function selectAparatVariant(resolved: AparatResolvedMedia, requestedQuality: st
   const atOrBelow = variants.find((v) => v.height <= targetH);
   if (atOrBelow) return atOrBelow;
   return variants[variants.length - 1];
+}
+
+// ============================================================================
+// Google Play Store Metadata & Multi-Version APK/XAPK Resolver
+// ============================================================================
+
+const ANDROID_PACKAGE_ID_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const GOOGLE_PLAY_VERSION_TOKEN_RE = /^(?:vc:[0-9]{1,12}:(?:apk|xapk)|latest:(?:apk|xapk)|aptoide:[0-9]{1,14})$/i;
+
+function isGooglePlayUrl(parsed: URL): boolean {
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'play.app.goo.gl') return true;
+  if (host === 'play.google.com' || host.endsWith('.play.google.com')) {
+    return parsed.pathname.toLowerCase().startsWith('/store/apps');
+  }
+  return false;
+}
+
+function extractGooglePlayPackageId(parsed: URL): string | null {
+  const paramId = parsed.searchParams.get('id')?.trim() || '';
+  if (paramId && paramId.length <= 150 && ANDROID_PACKAGE_ID_RE.test(paramId)) {
+    return paramId;
+  }
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const tail = parts[parts.length - 1]?.trim() || '';
+  if (tail && tail.length <= 150 && ANDROID_PACKAGE_ID_RE.test(tail)) {
+    return tail;
+  }
+  return null;
+}
+
+interface GooglePlayApkVersion {
+  versionId: string;
+  versionName: string;
+  versionCode: string;
+  fileType: 'APK' | 'XAPK';
+  availableFormats: Array<'APK' | 'XAPK'>;
+  sizeBytes: number | null;
+  sizeLabel: string | null;
+  minAndroid: string | null;
+  arch: string | null;
+  releaseDate: string | null;
+  tag: string | null;
+  whatsNew: string | null;
+  downloadCandidates: string[];
+}
+
+interface GooglePlayAppInfo {
+  packageId: string;
+  developer: string;
+  category: string | null;
+  rating: string | null;
+  ratingCount: string | null;
+  contentRating: string | null;
+  price: string | null;
+  summary: string | null;
+  updatedAt: string | null;
+  minAndroid: string | null;
+  targetSdk: string | null;
+  abi: string | null;
+  downloadsLabel: string | null;
+  storeUrl: string;
+}
+
+interface GooglePlayResolvedApp {
+  packageId: string;
+  title: string;
+  author: string;
+  iconUrl: string | null;
+  screenshots: string[];
+  appInfo: GooglePlayAppInfo;
+  versions: GooglePlayApkVersion[];
+}
+
+const googlePlayResolveCache = new Map<string, { data: GooglePlayResolvedApp; expiresAt: number }>();
+
+function decodeBasicHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+function parseHumanByteSize(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^([\d.,]+)\s*(B|KB|MB|GB|K|M|G)$/i);
+  if (!match) return null;
+  const val = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(val) || val <= 0) return null;
+  const unit = match[2].toUpperCase();
+  if (unit === 'B') return Math.round(val);
+  if (unit === 'KB' || unit === 'K') return Math.round(val * 1024);
+  if (unit === 'MB' || unit === 'M') return Math.round(val * 1024 * 1024);
+  if (unit === 'GB' || unit === 'G') return Math.round(val * 1024 * 1024 * 1024);
+  return null;
+}
+
+function androidSdkToVersionLabel(rawSdk: string | number | null | undefined): string | null {
+  const sdk = Number(rawSdk);
+  if (!Number.isFinite(sdk) || sdk <= 0) return null;
+  const map: Record<number, string> = {
+    16: 'Android 4.1+',
+    19: 'Android 4.4+',
+    21: 'Android 5.0+',
+    22: 'Android 5.1+',
+    23: 'Android 6.0+',
+    24: 'Android 7.0+',
+    25: 'Android 7.1+',
+    26: 'Android 8.0+',
+    27: 'Android 8.1+',
+    28: 'Android 9.0+',
+    29: 'Android 10+',
+    30: 'Android 11+',
+    31: 'Android 12+',
+    32: 'Android 12L+',
+    33: 'Android 13+',
+    34: 'Android 14+',
+    35: 'Android 15+',
+    36: 'Android 16+',
+  };
+  return map[sdk] || `API ${sdk}+`;
+}
+
+function formatCompactCountLabel(raw: string | number | null | undefined): string | null {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.round(num));
+}
+
+async function fetchTextWithAppProxy(
+  remoteUrl: string,
+  headers: Record<string, string>,
+  timeoutMs = 10000,
+  maxBytes = 3 * 1024 * 1024
+): Promise<{ statusCode: number; finalUrl: string; body: string }> {
+  const resp = await openHttpRequestWithRedirects(remoteUrl, headers, timeoutMs, undefined, 0, 'GET');
+  try {
+    const body = await new Promise<string>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      resp.stream.on('data', (chunk: Buffer) => {
+        total += chunk.byteLength;
+        if (total <= maxBytes) {
+          chunks.push(chunk);
+        } else {
+          resp.stream.destroy();
+          resolve(Buffer.concat(chunks).toString('utf8'));
+        }
+      });
+      resp.stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      resp.stream.on('error', reject);
+    });
+    return { statusCode: resp.statusCode, finalUrl: resp.finalUrl, body };
+  } catch (err) {
+    resp.abort();
+    throw err;
+  }
+}
+
+async function resolveGooglePlayApp(rawParsed: URL, forceRefresh = false): Promise<GooglePlayResolvedApp> {
+  const resolved = rawParsed.hostname.toLowerCase() === 'play.app.goo.gl'
+    ? await resolveShortRedirectUrl(rawParsed)
+    : rawParsed;
+  const packageId = extractGooglePlayPackageId(resolved);
+  if (!packageId) {
+    throw new Error('Could not find a valid Android package ID in this Google Play URL.');
+  }
+
+  const cacheKey = packageId;
+  if (!forceRefresh) {
+    const cached = googlePlayResolveCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    if (cached) googlePlayResolveCache.delete(cacheKey);
+  } else {
+    googlePlayResolveCache.delete(cacheKey);
+  }
+
+  const canonicalStoreUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(packageId)}&hl=en&gl=us`;
+  const browserUa =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+  const fetchPlayStoreHtml = async () => {
+    const r = await fetchTextWithAppProxy(
+      canonicalStoreUrl,
+      {
+        'User-Agent': browserUa,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      10000,
+      2.5 * 1024 * 1024
+    );
+    if (r.statusCode >= 400 || !r.body) {
+      throw new Error(`Play Store HTTP ${r.statusCode}`);
+    }
+    return r.body;
+  };
+
+  const fetchApkPureDetail = async () => {
+    const r = await fetchTextWithAppProxy(
+      `https://tapi.pureapk.com/v3/get_app_detail?package_name=${encodeURIComponent(packageId)}`,
+      {
+        'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7 Build/TQ3A.230901.001) APKPure/3.19.99',
+        'Ual-Access-Businessid': 'projecta',
+        'Ual-Access-ProjectA': '{}',
+        Accept: 'application/json',
+      },
+      9000,
+      1.5 * 1024 * 1024
+    );
+    if (r.statusCode >= 400 || !r.body) return null;
+    const json = JSON.parse(r.body) as { retcode?: number; app_detail?: Record<string, any> };
+    return json?.app_detail || null;
+  };
+
+  const fetchApkPureVersionsHtml = async () => {
+    const r = await fetchTextWithAppProxy(
+      `https://apkpure.net/app/${encodeURIComponent(packageId)}/versions`,
+      {
+        'User-Agent': 'curl/8.5.0',
+        Accept: 'text/html,*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      10000,
+      2 * 1024 * 1024
+    );
+    if (r.statusCode >= 400 || !r.body || r.body.includes('gcaptcha.eo.gtimg.com')) {
+      return '';
+    }
+    return r.body;
+  };
+
+  const fetchAptoideVersions = async () => {
+    const r = await fetchTextWithAppProxy(
+      `https://ws75.aptoide.com/api/7/app/getVersions?package_name=${encodeURIComponent(packageId)}&limit=20`,
+      { 'User-Agent': browserUa, Accept: 'application/json' },
+      7000,
+      1024 * 1024
+    );
+    if (r.statusCode >= 400 || !r.body) return [] as any[];
+    const json = JSON.parse(r.body) as { list?: any[] };
+    return Array.isArray(json?.list) ? json.list : [];
+  };
+
+  const [playRes, detailRes, versionsHtmlRes] = await Promise.allSettled([
+    fetchPlayStoreHtml(),
+    fetchApkPureDetail(),
+    fetchApkPureVersionsHtml(),
+  ]);
+
+  const playHtml = playRes.status === 'fulfilled' ? playRes.value : '';
+  const apkDetail = detailRes.status === 'fulfilled' ? detailRes.value : null;
+  const versionsHtml = versionsHtmlRes.status === 'fulfilled' ? versionsHtmlRes.value : '';
+
+  // 1. Parse Google Play ld+json & screenshots
+  let playTitle = '';
+  let playAuthor = '';
+  let playIcon: string | null = null;
+  let playSummary: string | null = null;
+  let playCategory: string | null = null;
+  let playRating: string | null = null;
+  let playRatingCount: string | null = null;
+  let playContentRating: string | null = null;
+  let playPrice: string | null = null;
+  const playScreenshots: string[] = [];
+
+  if (playHtml) {
+    const ldBlocks = [...playHtml.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
+    for (const m of ldBlocks) {
+      try {
+        const ld = JSON.parse(m[1]) as Record<string, any>;
+        if (ld['@type'] === 'SoftwareApplication' || ld.name) {
+          if (typeof ld.name === 'string') playTitle = decodeBasicHtmlEntities(ld.name.trim());
+          if (typeof ld.description === 'string') {
+            playSummary = decodeBasicHtmlEntities(ld.description).replace(/\s+/g, ' ').trim().slice(0, 420);
+          }
+          if (typeof ld.applicationCategory === 'string') {
+            playCategory = ld.applicationCategory
+              .replace(/^GAME_/, '')
+              .replace(/_/g, ' ')
+              .toLowerCase()
+              .replace(/\b\w/g, (c) => c.toUpperCase());
+          }
+          if (typeof ld.image === 'string' && /^https?:\/\//i.test(ld.image)) {
+            playIcon = ld.image.trim();
+          }
+          if (typeof ld.contentRating === 'string') playContentRating = ld.contentRating.trim();
+          if (ld.author && typeof ld.author.name === 'string') {
+            playAuthor = decodeBasicHtmlEntities(ld.author.name.trim());
+          }
+          if (ld.aggregateRating) {
+            const rv = Number(ld.aggregateRating.ratingValue);
+            if (Number.isFinite(rv) && rv > 0) playRating = rv.toFixed(1);
+            const rc = formatCompactCountLabel(ld.aggregateRating.ratingCount);
+            if (rc) playRatingCount = rc;
+          }
+          if (Array.isArray(ld.offers) && ld.offers[0]) {
+            const p = ld.offers[0].price;
+            playPrice = p === '0' || p === 0 ? 'Free' : typeof p === 'string' && p ? `${p} ${ld.offers[0].priceCurrency || ''}`.trim() : 'Free';
+          }
+          break;
+        }
+      } catch {
+        // Ignore malformed ld+json block
+      }
+    }
+
+    if (!playTitle) {
+      const ogT = playHtml.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1];
+      if (ogT) playTitle = decodeBasicHtmlEntities(ogT.replace(/\s*-\s*Apps on Google Play$/i, '').trim());
+    }
+    if (!playIcon) {
+      const ogI = playHtml.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
+      if (ogI && /^https?:\/\//i.test(ogI)) playIcon = ogI.trim();
+    }
+
+    // Collect distinct high-res Play Store screenshots from actual screenshot <img> tags
+    const iconBase = playIcon ? playIcon.split('=')[0] : '';
+    const seenBases = new Set<string>();
+    const addPlayScreenshot = (base: string) => {
+      if (!base || (iconBase && base === iconBase) || seenBases.has(base)) return;
+      seenBases.add(base);
+      playScreenshots.push(`${base}=w1080-rw`);
+    };
+
+    const imgTags = [...playHtml.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+    for (const tag of imgTags) {
+      const urlMatch = tag.match(/(?:src|srcset)=["'](https:\/\/play-lh\.googleusercontent\.com\/[A-Za-z0-9_-]{24,})=([^"'\s>]+)/i);
+      if (!urlMatch) continue;
+      const base = urlMatch[1];
+      const suffix = urlMatch[2];
+      const isAltScreenshot = /alt=["'][^"']*screenshot/i.test(tag);
+      const dimMatch = suffix.match(/w(\d+)-h(\d+)/i);
+      const isLargeWh = dimMatch ? (Number(dimMatch[1]) >= 200 || Number(dimMatch[2]) >= 200) : false;
+      if (!isAltScreenshot && !isLargeWh) continue;
+      addPlayScreenshot(base);
+      if (playScreenshots.length >= 16) break;
+    }
+
+    if (playScreenshots.length === 0) {
+      const sizedPlayImgs = [
+        ...playHtml.matchAll(/https:\/\/play-lh\.googleusercontent\.com\/([A-Za-z0-9_-]{24,})=w(\d{3,4})-h(\d{3,4})[^"'\s\\<>]*/g),
+      ];
+      for (const m of sizedPlayImgs) {
+        if (Number(m[2]) < 200 && Number(m[3]) < 200) continue;
+        addPlayScreenshot(`https://play-lh.googleusercontent.com/${m[1]}`);
+        if (playScreenshots.length >= 16) break;
+      }
+    }
+  }
+
+  // 2. Parse APKPure detail + screenshots
+  const pureTitle = typeof apkDetail?.title === 'string' ? apkDetail.title.trim() : '';
+  const pureAuthor = typeof apkDetail?.developer === 'string' ? apkDetail.developer.trim() : '';
+  const pureIcon =
+    typeof apkDetail?.icon?.original?.url === 'string'
+      ? apkDetail.icon.original.url
+      : typeof apkDetail?.icon?.thumbnail?.url === 'string'
+        ? apkDetail.icon.thumbnail.url
+        : null;
+  const pureSummary =
+    typeof apkDetail?.description_short === 'string' && apkDetail.description_short.trim()
+      ? apkDetail.description_short.trim().slice(0, 420)
+      : null;
+  const pureCategory = typeof apkDetail?.category_name === 'string' ? apkDetail.category_name.trim() : null;
+  const pureRating =
+    typeof apkDetail?.review_stars === 'number' && apkDetail.review_stars > 0
+      ? apkDetail.review_stars.toFixed(1)
+      : null;
+  const pureAbi = Array.isArray(apkDetail?.native_code) && apkDetail.native_code.length > 0
+    ? apkDetail.native_code.map((x: unknown) => String(x).trim()).filter(Boolean).join(', ')
+    : null;
+  const pureMinAndroid = androidSdkToVersionLabel(apkDetail?.sdk_version);
+  const pureTargetSdk = apkDetail?.target_sdk_version ? `API ${apkDetail.target_sdk_version}` : null;
+  const pureDownloads = formatCompactCountLabel(apkDetail?.download_count);
+  const pureUpdated =
+    typeof apkDetail?.update_date === 'string' && apkDetail.update_date.length >= 10
+      ? apkDetail.update_date.slice(0, 10)
+      : null;
+
+  const pureScreenshots: string[] = [];
+  if (Array.isArray(apkDetail?.screenshots)) {
+    for (const ss of apkDetail.screenshots) {
+      const u = ss?.original?.url || ss?.thumbnail?.url;
+      if (typeof u === 'string' && /^https?:\/\//i.test(u)) {
+        pureScreenshots.push(u);
+      }
+      if (pureScreenshots.length >= 12) break;
+    }
+  }
+
+  // 3. Parse APKPure multi-version history list
+  const versions: GooglePlayApkVersion[] = [];
+  const seenVersionCodes = new Set<string>();
+
+  if (versionsHtml) {
+    const liMatches = [...versionsHtml.matchAll(/<li\s+class="version dt-version-item"([\s\S]*?)<\/li>/gi)];
+    for (const m of liMatches) {
+      const fullLi = m[0];
+      const verName = fullLi.match(/data-dt-version="([^"]+)"/i)?.[1]?.trim() || '';
+      const verCode = fullLi.match(/data-dt-version-code="([^"]+)"/i)?.[1]?.trim() || '';
+      if (!verName || !/^\d{1,12}$/.test(verCode) || seenVersionCodes.has(verCode)) continue;
+      seenVersionCodes.add(verCode);
+
+      const typeTags = [...fullLi.matchAll(/data-tag="(APK|XAPK)"/gi)].map((t) => t[1].toUpperCase() as 'APK' | 'XAPK');
+      const uniqueTypes: Array<'APK' | 'XAPK'> = [];
+      for (const t of typeTags) {
+        if (!uniqueTypes.includes(t)) uniqueTypes.push(t);
+      }
+      const hasXapkTag = uniqueTypes.includes('XAPK');
+      // Always prioritize standalone APK option first while also offering XAPK if it's an XAPK bundle
+      const availableFormats: Array<'APK' | 'XAPK'> = hasXapkTag ? ['APK', 'XAPK'] : ['APK'];
+      const primaryType: 'APK' | 'XAPK' = 'APK';
+
+      const tagBadge =
+        fullLi.match(/<span class="apk-version-tag[^"]*">([^<]+)<\/span>/i)?.[1]?.trim() || null;
+
+      const addInfoHtml = fullLi.match(/<div class="additional-info">([\s\S]*?)<\/div>\s*<\/div>/i)?.[1] || '';
+      const infoSpans = [...addInfoHtml.matchAll(/<span>([^<]*)<\/span>/gi)]
+        .map((s) => decodeBasicHtmlEntities(s[1]).trim())
+        .filter(Boolean);
+
+      let releaseDate: string | null = null;
+      let sizeLabel: string | null = null;
+      let sizeBytes: number | null = null;
+      let minAndroid: string | null = null;
+
+      for (const sp of infoSpans) {
+        if (!sizeBytes && /\b(?:KB|MB|GB|B)\b/i.test(sp)) {
+          sizeLabel = sp;
+          sizeBytes = parseHumanByteSize(sp);
+        } else if (!minAndroid && /^Android\s+/i.test(sp)) {
+          minAndroid = sp;
+        } else if (!releaseDate && /[A-Za-z]{3}\s+\d{1,2},\s+\d{4}|\d{4}-\d{2}-\d{2}/.test(sp)) {
+          releaseDate = sp;
+        }
+      }
+
+      const whatsNewHtml =
+        fullLi.match(/<div class="content">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<\/li>/i)?.[1] || '';
+      let whatsNew: string | null = null;
+      if (whatsNewHtml) {
+        const cleaned = decodeBasicHtmlEntities(
+          whatsNewHtml
+            .replace(/<p class="version-date">[\s\S]*?<\/p>/gi, '')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/p>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+        )
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        if (cleaned) whatsNew = cleaned.slice(0, 500);
+      }
+
+      versions.push({
+        versionId: `vc:${verCode}:${primaryType.toLowerCase()}`,
+        versionName: decodeBasicHtmlEntities(verName),
+        versionCode: verCode,
+        fileType: primaryType,
+        availableFormats,
+        sizeBytes,
+        sizeLabel,
+        minAndroid: minAndroid || pureMinAndroid,
+        arch: pureAbi,
+        releaseDate,
+        tag: tagBadge,
+        whatsNew,
+        downloadCandidates: [
+          `https://d.apkpure.net/b/APK/${encodeURIComponent(packageId)}?versionCode=${encodeURIComponent(verCode)}`,
+          ...(hasXapkTag
+            ? [`https://d.apkpure.net/b/XAPK/${encodeURIComponent(packageId)}?versionCode=${encodeURIComponent(verCode)}`]
+            : []),
+        ],
+      });
+
+      if (versions.length >= 25) break;
+    }
+  }
+
+  // Merge exact latest asset from tapi.pureapk.com if missing or to enrich first item
+  if (apkDetail?.version_code && /^\d{1,12}$/.test(String(apkDetail.version_code))) {
+    const latestVc = String(apkDetail.version_code).trim();
+    const latestVerName = String(apkDetail.version_name || latestVc).trim();
+    const assetType = String(apkDetail.asset?.type || 'APK').toUpperCase() === 'XAPK' ? 'XAPK' : 'APK';
+    const assetSize = Number(apkDetail.asset?.size || 0) || null;
+    const assetUrl = typeof apkDetail.asset?.url === 'string' ? apkDetail.asset.url.trim() : '';
+
+    const existing = versions.find((v) => v.versionCode === latestVc);
+    if (existing) {
+      if (!existing.sizeBytes && assetSize) {
+        existing.sizeBytes = assetSize;
+      }
+      if (!existing.minAndroid && pureMinAndroid) existing.minAndroid = pureMinAndroid;
+      if (!existing.arch && pureAbi) existing.arch = pureAbi;
+      if (assetType === 'XAPK' && !existing.availableFormats.includes('XAPK')) {
+        existing.availableFormats.push('XAPK');
+      }
+    } else {
+      versions.unshift({
+        versionId: `vc:${latestVc}:apk`,
+        versionName: latestVerName,
+        versionCode: latestVc,
+        fileType: 'APK',
+        availableFormats: assetType === 'XAPK' ? ['APK', 'XAPK'] : ['APK'],
+        sizeBytes: assetSize,
+        sizeLabel: assetSize ? `${(assetSize / (1024 * 1024)).toFixed(1)} MB` : null,
+        minAndroid: pureMinAndroid,
+        arch: pureAbi,
+        releaseDate: pureUpdated,
+        tag: 'Latest',
+        whatsNew:
+          typeof apkDetail.whatsnew === 'string' && apkDetail.whatsnew.trim()
+            ? decodeBasicHtmlEntities(apkDetail.whatsnew.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).trim().slice(0, 500)
+            : null,
+        downloadCandidates: [
+          `https://d.apkpure.net/b/APK/${encodeURIComponent(packageId)}?versionCode=${encodeURIComponent(latestVc)}`,
+          ...(assetUrl ? [assetUrl] : []),
+          ...(assetType === 'XAPK'
+            ? [`https://d.apkpure.net/b/XAPK/${encodeURIComponent(packageId)}?versionCode=${encodeURIComponent(latestVc)}`]
+            : []),
+        ],
+      });
+    }
+  }
+
+  // Fallback to Aptoide versions if APKPure yielded none
+  if (versions.length === 0) {
+    try {
+      const aptoideList = await fetchAptoideVersions();
+      for (const item of aptoideList) {
+        const verId = Number(item?.id || 0);
+        const verName = String(item?.file?.vername || '').trim();
+        const verCode = String(item?.file?.vercode || '').trim();
+        const dlPath = String(item?.file?.path || '').trim();
+        if (!verId || !verName || !dlPath || !/^https?:\/\//i.test(dlPath)) continue;
+        const sizeBytes = Number(item?.file?.filesize || 0) || null;
+        versions.push({
+          versionId: `aptoide:${verId}`,
+          versionName: verName,
+          versionCode: verCode || String(verId),
+          fileType: 'APK',
+          availableFormats: ['APK'],
+          sizeBytes,
+          sizeLabel: sizeBytes ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB` : null,
+          minAndroid: androidSdkToVersionLabel(item?.file?.sdk),
+          arch: null,
+          releaseDate: typeof item?.added === 'string' ? item.added.slice(0, 10) : null,
+          tag: versions.length === 0 ? 'Latest' : null,
+          whatsNew: null,
+          downloadCandidates: [dlPath],
+        });
+        if (versions.length >= 20) break;
+      }
+    } catch {
+      // ignore fallback errors
+    }
+  }
+
+  const finalTitle = playTitle || pureTitle;
+  if (!finalTitle && versions.length === 0) {
+    throw new Error('App not found on Google Play or no downloadable APK versions are available.');
+  }
+  if (versions.length === 0) {
+    throw new Error('No downloadable APK versions were found for this app (it may be paid or unavailable).');
+  }
+
+  const finalScreenshots = playScreenshots.length > 0 ? playScreenshots : pureScreenshots;
+  const resolvedApp: GooglePlayResolvedApp = {
+    packageId,
+    title: finalTitle || packageId,
+    author: playAuthor || pureAuthor || packageId,
+    iconUrl: playIcon || pureIcon,
+    screenshots: finalScreenshots,
+    appInfo: {
+      packageId,
+      developer: playAuthor || pureAuthor || packageId,
+      category: playCategory || pureCategory,
+      rating: playRating || pureRating,
+      ratingCount: playRatingCount,
+      contentRating: playContentRating,
+      price: playPrice || 'Free',
+      summary: playSummary || pureSummary,
+      updatedAt: versions[0]?.releaseDate || pureUpdated,
+      minAndroid: versions[0]?.minAndroid || pureMinAndroid,
+      targetSdk: pureTargetSdk,
+      abi: pureAbi,
+      downloadsLabel: pureDownloads,
+      storeUrl: canonicalStoreUrl,
+    },
+    versions,
+  };
+
+  setBoundedCache(
+    googlePlayResolveCache,
+    cacheKey,
+    { data: resolvedApp, expiresAt: Date.now() + 5 * 60 * 1000 },
+    120
+  );
+  return resolvedApp;
+}
+
+async function resolveGooglePlayVersionDownloadTarget(
+  parsed: URL,
+  requestedToken: string
+): Promise<{
+  app: GooglePlayResolvedApp;
+  version: GooglePlayApkVersion | null;
+  requestedFormat: 'APK' | 'XAPK';
+  candidates: string[];
+}> {
+  const app = await resolveGooglePlayApp(parsed);
+  const cleanToken = requestedToken.trim().toLowerCase();
+
+  if (cleanToken.startsWith('aptoide:')) {
+    const matched = app.versions.find((v) => v.versionId.toLowerCase() === cleanToken);
+    if (!matched) throw new Error('Requested APK version was not found.');
+    return {
+      app,
+      version: matched,
+      requestedFormat: 'APK',
+      candidates: matched.downloadCandidates,
+    };
+  }
+
+  const vcMatch = cleanToken.match(/^vc:([0-9]{1,12}):(apk|xapk)$/i);
+  if (vcMatch) {
+    const vc = vcMatch[1];
+    const fmt = vcMatch[2].toUpperCase() as 'APK' | 'XAPK';
+    const matched = app.versions.find((v) => v.versionCode === vc) || null;
+    const primaryUrl = `https://d.apkpure.net/b/${fmt}/${encodeURIComponent(app.packageId)}?versionCode=${encodeURIComponent(vc)}`;
+    const fallbackUrl =
+      fmt === 'APK'
+        ? `https://d.apkpure.net/b/XAPK/${encodeURIComponent(app.packageId)}?versionCode=${encodeURIComponent(vc)}`
+        : `https://d.apkpure.net/b/APK/${encodeURIComponent(app.packageId)}?versionCode=${encodeURIComponent(vc)}`;
+    const extra = matched?.downloadCandidates.filter((u) => u !== primaryUrl && u !== fallbackUrl) || [];
+    return {
+      app,
+      version: matched,
+      requestedFormat: fmt,
+      candidates: [primaryUrl, fallbackUrl, ...extra],
+    };
+  }
+
+  const latestMatch = cleanToken.match(/^latest:(apk|xapk)$/i);
+  const defaultFmt: 'APK' | 'XAPK' = latestMatch ? (latestMatch[1].toUpperCase() as 'APK' | 'XAPK') : 'APK';
+  const first = app.versions[0];
+  if (!first) throw new Error('No downloadable APK versions are available for this app.');
+  if (first.versionId.startsWith('aptoide:')) {
+    return { app, version: first, requestedFormat: 'APK', candidates: first.downloadCandidates };
+  }
+  const primaryUrl = `https://d.apkpure.net/b/${defaultFmt}/${encodeURIComponent(app.packageId)}?versionCode=${encodeURIComponent(first.versionCode)}`;
+  const altFmt = defaultFmt === 'APK' ? 'XAPK' : 'APK';
+  const fallbackUrl = `https://d.apkpure.net/b/${altFmt}/${encodeURIComponent(app.packageId)}?versionCode=${encodeURIComponent(first.versionCode)}`;
+  return {
+    app,
+    version: first,
+    requestedFormat: defaultFmt,
+    candidates: [primaryUrl, fallbackUrl, ...first.downloadCandidates.filter((u) => u !== primaryUrl && u !== fallbackUrl)],
+  };
+}
+
+async function looksLikeApkArchiveFile(filePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat || stat.size < 16 * 1024) return false;
+    const fh = await fs.promises.open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(4);
+      const { bytesRead } = await fh.read(buf, 0, 4, 0);
+      if (bytesRead < 4) return false;
+      // APK/XAPK are ZIP containers starting with "PK" (0x50 0x4B)
+      return buf[0] === 0x50 && buf[1] === 0x4b;
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 async function downloadRemoteUrlToFile(
@@ -11438,6 +12146,7 @@ function normalizeDownloadQuality(raw: unknown): string {
   if (typeof raw !== 'string') return '1080p';
   const trimmed = raw.trim().toLowerCase();
   if (trimmed === 'best' || trimmed === 'audio') return trimmed;
+  if (GOOGLE_PLAY_VERSION_TOKEN_RE.test(trimmed)) return trimmed;
   const match = trimmed.match(/^(\d{3,4})p$/);
   if (match) {
     const h = Number(match[1]);
@@ -13141,6 +13850,7 @@ async function startServer() {
       'x',
       'pinterest',
       'aparat',
+      'google_play',
       'telegram',
       'other',
     ];
@@ -15233,6 +15943,15 @@ async function startServer() {
           }
         }
 
+        if (!result && isGooglePlayUrl(parsed)) {
+          try {
+            const gpInfo = await resolveGooglePlayApp(parsed);
+            await tryFetchCandidate(gpInfo.iconUrl || gpInfo.screenshots[0] || null);
+          } catch {
+            // fall through
+          }
+        }
+
         if (!result && !ytId && !parseTelegramPostUrl(parsed)) {
           const runner = await getYtDlpRunner();
           if (runner) {
@@ -15976,6 +16695,48 @@ async function startServer() {
       }
     }
 
+    if (isGooglePlayUrl(parsed)) {
+      try {
+        const gpApp = await resolveGooglePlayApp(parsed);
+        const proxiedIcon = maybeProxySocialThumbnail(gpApp.iconUrl, parsed);
+        const previewImages = gpApp.screenshots
+          .map((u) => maybeProxySocialThumbnail(u, parsed))
+          .filter((u): u is string => Boolean(u));
+        const qualitySizes: Record<string, number> = {};
+        for (const ver of gpApp.versions) {
+          if (ver.sizeBytes && ver.sizeBytes > 0) {
+            qualitySizes[ver.versionId] = ver.sizeBytes;
+          }
+        }
+        res.json({
+          title: gpApp.title,
+          author: gpApp.author,
+          durationSeconds: null,
+          thumbnail: proxiedIcon || previewImages[0] || null,
+          previewImages,
+          providerGlow: 'googleplay',
+          mediaKind: 'app',
+          hasVideo: false,
+          fileExt: gpApp.versions[0]?.fileType.toLowerCase() || 'apk',
+          mimeType: 'application/vnd.android.package-archive',
+          qualities: gpApp.versions.map((v) => v.versionId),
+          qualitySizes,
+          appInfo: gpApp.appInfo,
+          apkVersions: gpApp.versions.map(({ downloadCandidates: _omit, ...publicVer }) => publicVer),
+          engineMode: 'live',
+          audioTracks: [],
+          manualSubtitles: [],
+          autoSubtitles: [],
+        });
+        return;
+      } catch (gpErr) {
+        res.status(422).json({
+          error: gpErr instanceof Error ? gpErr.message : 'Could not fetch Google Play app details.',
+        });
+        return;
+      }
+    }
+
     type DirectProbeResult = {
       statusCode: number;
       finalUrl: string;
@@ -16125,6 +16886,7 @@ async function startServer() {
       isXUrl(parsed) ||
       isPinterestUrl(parsed) ||
       isAparatUrl(parsed) ||
+      isGooglePlayUrl(parsed) ||
       Boolean(parseTelegramPostUrl(parsed));
 
     let preProbed: DirectProbeResult | null = null;
@@ -17547,6 +18309,81 @@ async function startServer() {
           progressStart: 50,
           progressEnd: 99,
         });
+        return;
+      }
+
+      if (isGooglePlayUrl(parsed)) {
+        const { app, version, requestedFormat, candidates } = await resolveGooglePlayVersionDownloadTarget(
+          parsed,
+          job.quality
+        );
+        let downloadedOk = false;
+        let lastGpErr: Error | null = null;
+        for (const candidateUrl of candidates) {
+          if (job.cancelled) throw new Error('Download cancelled');
+          let tempArchivePath = '';
+          try {
+            const probe = await openHttpRequestWithRedirects(
+              candidateUrl,
+              { 'User-Agent': 'curl/8.5.0', Accept: '*/*' },
+              15000,
+              abortController.signal,
+              0,
+              'GET'
+            );
+            const finalUrl = probe.finalUrl || candidateUrl;
+            const ct = String(probe.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+            const cd = String(probe.headers['content-disposition'] || '');
+            probe.stream.destroy();
+            if (probe.statusCode >= 400 || ct.includes('text/html')) {
+              continue;
+            }
+            let finalPathName = '/';
+            let queryFileName = '';
+            try {
+              const u = new URL(finalUrl);
+              finalPathName = u.pathname;
+              queryFileName = u.searchParams.get('filename') || '';
+            } catch {}
+            const inferredExt =
+              extractFilenameExtension(queryFileName) ||
+              inferExtFromMimeAndPath(ct, finalPathName, requestedFormat === 'XAPK' ? 'xapk' : 'apk', cd);
+            const safeExt: DownloadFileExt =
+              inferredExt === 'xapk' || finalPathName.toLowerCase().includes('/xapk/') ? 'xapk' : 'apk';
+
+            tempArchivePath = path.join(workDir, `app_pkg.${safeExt}`);
+            const { sizeBytes } = await downloadUrlFastToFile(finalUrl, tempArchivePath, {
+              concurrency: 6,
+              headers: { 'User-Agent': 'curl/8.5.0' },
+              timeoutMs: 180000,
+              signal: abortController.signal,
+              onProgress: (dl, tot) => updateDlProgress(dl, tot, 48),
+            });
+            if (sizeBytes > 16 * 1024 && (await looksLikeApkArchiveFile(tempArchivePath))) {
+              const verLabel = version?.versionName ? `v${version.versionName}` : '';
+              const cleanName = buildSavedFileName(app.title, verLabel || 'apk', safeExt);
+              await uploadTmpFileToLockedTelegramChannel(job, tempArchivePath, {
+                ext: safeExt,
+                mimeType: getMimeTypeForExt(safeExt),
+                fileName: cleanName,
+                progressStart: 50,
+                progressEnd: 99,
+              });
+              downloadedOk = true;
+              break;
+            }
+            await fs.promises.rm(tempArchivePath, { force: true }).catch(() => {});
+          } catch (err) {
+            if (job.cancelled || isFatalTelegramUploadError(err)) throw err;
+            lastGpErr = err instanceof Error ? err : new Error(String(err));
+            if (tempArchivePath) {
+              await fs.promises.rm(tempArchivePath, { force: true }).catch(() => {});
+            }
+          }
+        }
+        if (!downloadedOk) {
+          throw lastGpErr || new Error('Could not download this APK version. Try another version.');
+        }
         return;
       }
 
@@ -19139,6 +19976,94 @@ async function startServer() {
         }
       }
 
+      if (isGooglePlayUrl(parsed)) {
+        const abortController = new AbortController();
+        const unregisterAbort = registerJobCancel(job, () => abortController.abort());
+        try {
+          const { app, version, requestedFormat, candidates } = await resolveGooglePlayVersionDownloadTarget(
+            parsed,
+            job.quality
+          );
+          let downloadedOk = false;
+          let lastGpErr: Error | null = null;
+          for (const candidateUrl of candidates) {
+            if (job.cancelled) throw new Error('Download cancelled');
+            try {
+              const probe = await openHttpRequestWithRedirects(
+                candidateUrl,
+                { 'User-Agent': 'curl/8.5.0', Accept: '*/*' },
+                15000,
+                abortController.signal,
+                0,
+                'GET'
+              );
+              const finalUrl = probe.finalUrl || candidateUrl;
+              const ct = String(probe.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+              const cd = String(probe.headers['content-disposition'] || '');
+              probe.stream.destroy();
+              if (probe.statusCode >= 400 || ct.includes('text/html')) {
+                continue;
+              }
+              let finalPathName = '/';
+              let queryFileName = '';
+              try {
+                const u = new URL(finalUrl);
+                finalPathName = u.pathname;
+                queryFileName = u.searchParams.get('filename') || '';
+              } catch {}
+              const inferredExt =
+                extractFilenameExtension(queryFileName) ||
+                inferExtFromMimeAndPath(ct, finalPathName, requestedFormat === 'XAPK' ? 'xapk' : 'apk', cd);
+              const safeExt: DownloadFileExt =
+                inferredExt === 'xapk' || finalPathName.toLowerCase().includes('/xapk/') ? 'xapk' : 'apk';
+
+              const finalPath = path.resolve(CACHE_DIR, `${job.id}.${safeExt}`);
+              if (!finalPath.startsWith(CACHE_DIR + path.sep)) {
+                throw new Error('Invalid cache path.');
+              }
+              const verLabel = version?.versionName ? `v${version.versionName}` : 'apk';
+              job.filePath = finalPath;
+              job.ext = safeExt;
+              job.mimeType = getMimeTypeForExt(safeExt);
+              job.fileName = buildSavedFileName(app.title, verLabel, safeExt);
+              job.contentDisposition = buildContentDisposition(app.title, verLabel, safeExt);
+
+              const { sizeBytes } = await downloadUrlFastToFile(finalUrl, finalPath, {
+                concurrency: 6,
+                headers: { 'User-Agent': 'curl/8.5.0' },
+                timeoutMs: 180000,
+                signal: abortController.signal,
+                onProgress: (dl, tot) => {
+                  job.downloadedBytes = dl;
+                  if (tot > 0) {
+                    job.totalBytes = tot;
+                    job.progress = Math.min(96, Math.max(6, Math.round((dl / tot) * 96)));
+                  } else {
+                    job.progress = Math.min(92, 6 + Math.floor(Math.log2(1 + dl / (512 * 1024)) * 8));
+                  }
+                },
+              });
+              if (sizeBytes > 16 * 1024 && (await looksLikeApkArchiveFile(finalPath))) {
+                await finalizeJobFile(job);
+                downloadedOk = true;
+                break;
+              }
+              await fs.promises.rm(finalPath, { force: true }).catch(() => {});
+            } catch (err) {
+              if (job.cancelled) throw err;
+              lastGpErr = err instanceof Error ? err : new Error(String(err));
+              await fs.promises.rm(job.filePath, { force: true }).catch(() => {});
+            }
+          }
+          if (!downloadedOk) {
+            throw lastGpErr || new Error('Could not download this APK version. Try another version.');
+          }
+          return;
+        } finally {
+          unregisterAbort();
+        }
+      }
+
       const tryDirectHttpToCache = async (): Promise<boolean> => {
         const abortController = new AbortController();
         const unregisterAbort = registerJobCancel(job, () => abortController.abort());
@@ -19240,7 +20165,8 @@ async function startServer() {
         isTikTokUrl(parsed) ||
         isXUrl(parsed) ||
         isPinterestUrl(parsed) ||
-        isAparatUrl(parsed);
+        isAparatUrl(parsed) ||
+        isGooglePlayUrl(parsed);
 
       if (!isSocialOrYtDlpPlatform) {
         try {
@@ -19812,13 +20738,23 @@ async function startServer() {
       return;
     }
 
-    const quality =
-      (isInstagramUrl(parsed) || isTikTokUrl(parsed) || isXUrl(parsed) || isPinterestUrl(parsed)) && rawQuality !== 'audio'
+    const isGp = isGooglePlayUrl(parsed);
+    const quality = isGp
+      ? GOOGLE_PLAY_VERSION_TOKEN_RE.test(rawQuality)
+        ? rawQuality
+        : 'latest:apk'
+      : (isInstagramUrl(parsed) || isTikTokUrl(parsed) || isXUrl(parsed) || isPinterestUrl(parsed)) && rawQuality !== 'audio'
         ? 'best'
         : rawQuality;
     const id = crypto.randomUUID();
-    const isAudio = quality === 'audio';
-    const ext = isAudio ? 'mp3' : 'mp4';
+    const isAudio = !isGp && quality === 'audio';
+    const ext = isGp
+      ? quality.endsWith(':xapk')
+        ? 'xapk'
+        : 'apk'
+      : isAudio
+        ? 'mp3'
+        : 'mp4';
     const filePath = path.resolve(CACHE_DIR, `${id}.${ext}`);
     if (!filePath.startsWith(CACHE_DIR + path.sep)) {
       res.status(400).json({ error: 'Invalid cache path.' });
@@ -19832,13 +20768,13 @@ async function startServer() {
       quality,
       audioFormatId,
       ext,
-      mimeType: isAudio ? 'audio/mpeg' : 'video/mp4',
+      mimeType: isGp ? getMimeTypeForExt(ext) : isAudio ? 'audio/mpeg' : 'video/mp4',
       status: 'downloading',
       progress: 4,
       downloadedBytes: 0,
       totalBytes: null,
       filePath,
-      contentDisposition: buildContentDisposition(rawTitle, quality, ext),
+      contentDisposition: buildContentDisposition(rawTitle, isGp ? 'apk' : quality, ext),
       createdAt: Date.now(),
       ownerUserId: req.authUser?.id ?? null,
       author: rawAuthor,
@@ -20058,7 +20994,8 @@ async function startServer() {
     baseEnv: NodeJS.ProcessEnv,
     req: Request,
     res: Response,
-    startSeconds = 0
+    startSeconds = 0,
+    audioOnly = false
   ): Promise<void> {
     const safeStart =
       Number.isFinite(startSeconds) && startSeconds > 0 && startSeconds < 86400
@@ -20097,13 +21034,17 @@ async function startServer() {
       ffArgs.push('-i', inp.url);
     }
 
+    const hasOnlyAudio =
+      audioOnly || inputs.every((inp) => !inp.vcodec || inp.vcodec.toLowerCase() === 'none');
     const primaryVcodec = (inputs[0]?.vcodec || '').toLowerCase();
     const primaryExt = (inputs[0]?.ext || '').toLowerCase();
     const needsVideoTranscode =
       ['mpeg4', 'msmpeg4', 'divx', 'xvid', 'wmv', 'flv', 'vp6', 'h263'].some((c) => primaryVcodec.includes(c)) ||
       ['avi', 'wmv', 'flv'].includes(primaryExt);
 
-    if (needsVideoTranscode) {
+    if (hasOnlyAudio) {
+      ffArgs.push('-vn');
+    } else if (needsVideoTranscode) {
       ffArgs.push('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p');
     } else {
       ffArgs.push('-c:v', 'copy');
@@ -20113,7 +21054,7 @@ async function startServer() {
       '-c:a',
       'aac',
       '-b:a',
-      '160k',
+      hasOnlyAudio ? '192k' : '160k',
       ...(safeStart > 0 ? ['-avoid_negative_ts', 'make_zero'] : []),
       '-movflags',
       'frag_keyframe+empty_moov+default_base_moof',
@@ -20172,7 +21113,7 @@ async function startServer() {
         if (!committed) {
           committed = true;
           res.status(200);
-          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader('Content-Type', hasOnlyAudio ? 'audio/mp4' : 'video/mp4');
           res.setHeader('Accept-Ranges', 'none');
           res.setHeader('Cache-Control', 'no-store');
         }
@@ -20218,6 +21159,7 @@ async function startServer() {
   app.get('/api/media/stream', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const rawUrl = extractCleanHttpUrl(typeof req.query.url === 'string' ? req.query.url : '');
     const rawQuality = typeof req.query.quality === 'string' ? req.query.quality.trim() : '720p';
+    const audioOnlyMode = rawQuality === 'audio' || req.query.audio === '1';
     const quality = rawQuality === 'audio' ? '360p' : normalizeDownloadQuality(rawQuality);
     const audioFormatId = validateAudioFormatId(req.query.audioFormatId);
     const requestedJobId = typeof req.query.jobId === 'string' ? req.query.jobId.trim() : '';
@@ -20237,7 +21179,7 @@ async function startServer() {
       recordActivityEvent({
         eventType: 'stream',
         platform: detectMediaPlatformFromUrl(parsed.toString()),
-        quality,
+        quality: audioOnlyMode ? 'audio' : quality,
         userId: req.authUser?.id ?? null,
       });
     }
@@ -20255,16 +21197,20 @@ async function startServer() {
     const matchingJob =
       startSeconds === 0
         ? (requestedJobId && /^[0-9a-f-]{36}$/i.test(requestedJobId) ? downloadJobs.get(requestedJobId) : undefined) ||
-          Array.from(downloadJobs.values()).find(
-            (j) =>
-              j.status === 'ready' &&
-              j.ext === 'mp4' &&
-              j.url === parsed.toString() &&
-              j.quality === quality &&
-              (j.audioFormatId || '') === (audioFormatId || '')
-          )
+          Array.from(downloadJobs.values()).find((j) => {
+            if (j.status !== 'ready' || j.url !== parsed.toString()) return false;
+            if ((j.audioFormatId || '') !== (audioFormatId || '')) return false;
+            if (audioOnlyMode) {
+              return (j.ext === 'mp3' || j.ext === 'm4a') && j.quality === 'audio';
+            }
+            return j.ext === 'mp4' && j.quality === quality;
+          })
         : undefined;
-    if (matchingJob && matchingJob.status === 'ready' && matchingJob.ext === 'mp4') {
+    if (
+      matchingJob &&
+      matchingJob.status === 'ready' &&
+      (audioOnlyMode ? matchingJob.ext === 'mp3' || matchingJob.ext === 'm4a' : matchingJob.ext === 'mp4')
+    ) {
       if (matchingJob.telegramFileId) {
         const stored = lookupTelegramFile(matchingJob.telegramFileId);
         if (stored) {
@@ -20274,7 +21220,10 @@ async function startServer() {
       }
       const resolvedFile = path.resolve(matchingJob.filePath);
       if (resolvedFile.startsWith(CACHE_DIR + path.sep) && fs.existsSync(resolvedFile)) {
-        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader(
+          'Content-Type',
+          matchingJob.ext === 'mp3' ? 'audio/mpeg' : matchingJob.ext === 'm4a' ? 'audio/mp4' : 'video/mp4'
+        );
         res.setHeader('Content-Disposition', 'inline');
         res.sendFile(resolvedFile);
         return;
@@ -20291,12 +21240,19 @@ async function startServer() {
         ? lookupTelegramFile(persistedJobFileId)
         : (db
             .prepare(
-              `SELECT * FROM telegram_files
-               WHERE source_url = ? AND quality = ? AND deleted_at IS NULL
-                 AND (mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%' OR file_name LIKE '%.mp4' OR file_name LIKE '%.mp3')
-               ORDER BY created_at DESC LIMIT 1`
+              audioOnlyMode
+                ? `SELECT * FROM telegram_files
+                   WHERE source_url = ? AND quality = 'audio' AND deleted_at IS NULL
+                     AND (mime_type LIKE 'audio/%' OR file_name LIKE '%.mp3' OR file_name LIKE '%.m4a')
+                   ORDER BY created_at DESC LIMIT 1`
+                : `SELECT * FROM telegram_files
+                   WHERE source_url = ? AND quality = ? AND deleted_at IS NULL
+                     AND (mime_type LIKE 'video/%' OR mime_type LIKE 'audio/%' OR file_name LIKE '%.mp4' OR file_name LIKE '%.mp3')
+                   ORDER BY created_at DESC LIMIT 1`
             )
-            .get(parsed.toString(), rawQuality) as TelegramFileRow | undefined) ?? null;
+            .get(...(audioOnlyMode ? [parsed.toString()] : [parsed.toString(), rawQuality])) as
+            | TelegramFileRow
+            | undefined) ?? null;
       if (persistedRow) {
         await streamTelegramFile(persistedRow, req, res, true);
         return;
@@ -20506,7 +21462,7 @@ async function startServer() {
         const cfgFingerprint = ytId
           ? getYouTubeConfigFingerprint()
           : `${adminConfig.xray.enabled}:${adminConfig.xray.activeProfileId || ''}:${adminConfig.potProvider.enabled}:${Boolean(adminConfig.youtubeCookies)}`;
-        const cacheKey = `${streamTargetUrl}::${targetH}::${audioFormatId || ''}::${cfgFingerprint}`;
+        const cacheKey = `${streamTargetUrl}::${audioOnlyMode ? 'audio' : targetH}::${audioFormatId || ''}::${cfgFingerprint}`;
 
         let resolvedEntry = streamResolveCache.get(cacheKey);
         if (resolvedEntry && resolvedEntry.expiresAt < Date.now()) {
@@ -20531,14 +21487,31 @@ async function startServer() {
             }
           }
           if (cachedRaw && cachedRaw.expiresAt > Date.now()) {
-            const fromRaw = resolveYouTubeStreamFromRawInfo(
-              cachedRaw.info,
-              targetH,
-              audioFormatId,
-              buildUpstreamHeaders,
-              extractCookieHeaderFromYtDlp,
-              isManifestOrIncompatibleFormat
-            );
+            let fromRaw: ResolvedStreamEntry | null = null;
+            if (audioOnlyMode) {
+              const audioSpec = resolveYouTubeAudioFromRawInfo(
+                cachedRaw.info,
+                audioFormatId,
+                buildUpstreamHeaders,
+                extractCookieHeaderFromYtDlp
+              );
+              if (audioSpec) {
+                fromRaw = {
+                  mode: isManifestOrIncompatibleFormat(audioSpec) ? 'ffmpeg' : 'proxy',
+                  inputs: [audioSpec],
+                  expiresAt: Date.now() + 4 * 60 * 1000,
+                };
+              }
+            } else {
+              fromRaw = resolveYouTubeStreamFromRawInfo(
+                cachedRaw.info,
+                targetH,
+                audioFormatId,
+                buildUpstreamHeaders,
+                extractCookieHeaderFromYtDlp,
+                isManifestOrIncompatibleFormat
+              );
+            }
             if (fromRaw) {
               setBoundedCache(streamResolveCache, cacheKey, fromRaw, 100);
               resolvedEntry = fromRaw;
@@ -20585,14 +21558,31 @@ async function startServer() {
                     youtubeRawInfoInflight.delete(rawKey);
                   }
                 }
-                const fromRaw = resolveYouTubeStreamFromRawInfo(
-                  entry,
-                  targetH,
-                  audioFormatId,
-                  buildUpstreamHeaders,
-                  extractCookieHeaderFromYtDlp,
-                  isManifestOrIncompatibleFormat
-                );
+                let fromRaw: ResolvedStreamEntry | null = null;
+                if (audioOnlyMode) {
+                  const audioSpec = resolveYouTubeAudioFromRawInfo(
+                    entry,
+                    audioFormatId,
+                    buildUpstreamHeaders,
+                    extractCookieHeaderFromYtDlp
+                  );
+                  if (audioSpec) {
+                    fromRaw = {
+                      mode: isManifestOrIncompatibleFormat(audioSpec) ? 'ffmpeg' : 'proxy',
+                      inputs: [audioSpec],
+                      expiresAt: Date.now() + 4 * 60 * 1000,
+                    };
+                  }
+                } else {
+                  fromRaw = resolveYouTubeStreamFromRawInfo(
+                    entry,
+                    targetH,
+                    audioFormatId,
+                    buildUpstreamHeaders,
+                    extractCookieHeaderFromYtDlp,
+                    isManifestOrIncompatibleFormat
+                  );
+                }
                 if (fromRaw) {
                   setBoundedCache(streamResolveCache, cacheKey, fromRaw, 100);
                   return fromRaw;
@@ -20606,11 +21596,13 @@ async function startServer() {
                 throw new Error('No playable stream URL found for this media.');
               }
 
-              const formatSelector = buildYtDlpVideoFormatSelector(targetH, {
-                audioFid: audioFormatId,
-                isTikTok,
-                forStream: true,
-              });
+              const formatSelector = audioOnlyMode
+                ? 'bestaudio[acodec^=mp4a][protocol!*=m3u8]/bestaudio[ext=m4a][protocol!*=m3u8]/bestaudio[protocol!*=m3u8]/bestaudio/best'
+                : buildYtDlpVideoFormatSelector(targetH, {
+                    audioFid: audioFormatId,
+                    isTikTok,
+                    forStream: true,
+                  });
 
               const args = insertBeforeDoubleDash(
                 buildYtDlpArgs(
@@ -20713,7 +21705,7 @@ async function startServer() {
         if (resolvedEntry.mode === 'proxy' && resolvedEntry.inputs[0]) {
           try {
             if (startSeconds > 0) {
-              await spawnFfmpegStream([resolvedEntry.inputs[0]], env, req, res, startSeconds);
+              await spawnFfmpegStream([resolvedEntry.inputs[0]], env, req, res, startSeconds, audioOnlyMode);
               return;
             }
             await proxyRemoteMediaWithRange(resolvedEntry.inputs[0].url, req, res, resolvedEntry.inputs[0].headers);
@@ -20728,7 +21720,7 @@ async function startServer() {
         }
         if (resolvedEntry.mode === 'ffmpeg' && resolvedEntry.inputs.length > 0) {
           try {
-            await spawnFfmpegStream(resolvedEntry.inputs, env, req, res, startSeconds);
+            await spawnFfmpegStream(resolvedEntry.inputs, env, req, res, startSeconds, audioOnlyMode);
             return;
           } catch (ffErr) {
             if (!req.destroyed && !res.writableEnded) {
@@ -21553,13 +22545,17 @@ async function startServer() {
 
   type YouTubePageCursorState = {
     kind: 'feed' | 'search' | 'related' | 'channel';
+    mode?: 'youtube' | 'music';
     hl: string;
     sources: YouTubeContinuationSource[];
     seenIds: Set<string>;
     category?: string;
-    filter?: 'all' | 'videos' | 'shorts' | 'live';
+    filter?: 'all' | 'videos' | 'shorts' | 'live' | 'songs';
     videoId?: string;
     fallbackBatchIdx?: number;
+    pendingItems?: YouTubeDiscoverItem[];
+    browseSeeds?: string[];
+    fallbackQueries?: string[];
     expiresAt: number;
   };
 
@@ -21569,11 +22565,14 @@ async function startServer() {
 
   function saveYouTubePageCursor(state: Omit<YouTubePageCursorState, 'expiresAt'>): string | null {
     const hasActiveSource = state.sources.some((s) => Boolean(s.token));
+    const hasPending = Array.isArray(state.pendingItems) && state.pendingItems.length > 0;
+    const hasBrowseSeeds = Array.isArray(state.browseSeeds) && state.browseSeeds.length > 0;
+    const hasFallbackQueries = Array.isArray(state.fallbackQueries) && state.fallbackQueries.length > 0;
     const hasMoreFallback =
       state.kind === 'feed' &&
       (state.category === 'all' || state.category === 'trending') &&
-      (state.fallbackBatchIdx ?? 0) < 4;
-    if (!hasActiveSource && !hasMoreFallback) return null;
+      (state.fallbackBatchIdx ?? 0) < 8;
+    if (!hasActiveSource && !hasPending && !hasBrowseSeeds && !hasFallbackQueries && !hasMoreFallback) return null;
 
     const now = Date.now();
     for (const [k, v] of youtubePageCursorCache) {
@@ -21905,6 +22904,487 @@ async function startServer() {
       throw new Error(`YouTube InnerTube ${endpoint} returned HTTP ${res.status}`);
     }
     return JSON.parse(res.text) as Record<string, unknown>;
+  }
+
+  async function callYouTubeMusicInnerTubeJson(
+    endpoint: 'browse' | 'search' | 'next',
+    payload: Record<string, unknown>,
+    hl = 'en'
+  ): Promise<Record<string, unknown>> {
+    const normalizedHl = hl === 'fa' || hl === 'ru' || hl === 'zh' ? hl : 'en';
+    const res = await fetchUpstreamTextViaXray(`https://music.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://music.youtube.com',
+        Referer: 'https://music.youtube.com/',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20251120.01.00',
+            hl: normalizedHl,
+            gl: 'US',
+          },
+        },
+        ...payload,
+      }),
+      timeoutMs: 12000,
+    });
+    if (res.status >= 400) {
+      throw new Error(`YouTube Music InnerTube ${endpoint} returned HTTP ${res.status}`);
+    }
+    return JSON.parse(res.text) as Record<string, unknown>;
+  }
+
+  function extractYtInitialDataFromHtml(html: string): Record<string, unknown> | null {
+    if (!html) return null;
+    const markers = ['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = '];
+    for (const marker of markers) {
+      const idx = html.indexOf(marker);
+      if (idx < 0) continue;
+      const start = html.indexOf('{', idx + marker.length);
+      if (start < 0) continue;
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      for (let i = start; i < html.length; i++) {
+        const ch = html[i];
+        if (inStr) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === '\\') {
+            escaped = true;
+          } else if (ch === '"') {
+            inStr = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inStr = true;
+        } else if (ch === '{') {
+          depth += 1;
+        } else if (ch === '}') {
+          depth -= 1;
+          if (depth === 0) {
+            try {
+              return JSON.parse(html.slice(start, i + 1)) as Record<string, unknown>;
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async function fetchYouTubeSearchJsonFallback(
+    query: string,
+    params?: string,
+    hl = 'en'
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { query };
+    if (params) payload.params = params;
+    try {
+      return await callInnerTubeJson('search', payload, hl);
+    } catch {
+      const normalizedHl = hl === 'fa' || hl === 'ru' || hl === 'zh' ? hl : 'en';
+      const spPart = params ? `&sp=${encodeURIComponent(decodeURIComponent(params))}` : '';
+      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${spPart}&hl=${encodeURIComponent(normalizedHl)}`;
+      const res = await fetchUpstreamTextViaXray(url, {
+        headers: {
+          'Accept-Language': `${normalizedHl},en;q=0.9`,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        timeoutMs: 14000,
+      });
+      if (res.status >= 400) {
+        throw new Error(`YouTube HTML search returned HTTP ${res.status}`);
+      }
+      const parsed = extractYtInitialDataFromHtml(res.text);
+      if (!parsed) {
+        throw new Error('Could not parse YouTube search results.');
+      }
+      return parsed;
+    }
+  }
+
+  async function fetchYouTubeWatchHtmlData(videoId: string, hl = 'en'): Promise<Record<string, unknown> | null> {
+    try {
+      const normalizedHl = hl === 'fa' || hl === 'ru' || hl === 'zh' ? hl : 'en';
+      const url = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=${encodeURIComponent(normalizedHl)}`;
+      const res = await fetchUpstreamTextViaXray(url, {
+        headers: {
+          'Accept-Language': `${normalizedHl},en;q=0.9`,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        timeoutMs: 14000,
+      });
+      if (res.status >= 400) return null;
+      return extractYtInitialDataFromHtml(res.text);
+    } catch {
+      return null;
+    }
+  }
+
+  function collectBrowseIdsFromMusicRoot(root: unknown, maxIds = 18): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== 'object' || out.length >= maxIds) return;
+      if (Array.isArray(node)) {
+        for (const el of node) {
+          visit(el);
+          if (out.length >= maxIds) break;
+        }
+        return;
+      }
+      const obj = node as Record<string, unknown>;
+      const bid = obj.browseId;
+      if (
+        typeof bid === 'string' &&
+        (/^(?:VL|MPREb_)[a-zA-Z0-9_-]{6,}$/.test(bid)) &&
+        !seen.has(bid)
+      ) {
+        seen.add(bid);
+        out.push(bid);
+      }
+      for (const k of Object.keys(obj)) {
+        visit(obj[k]);
+        if (out.length >= maxIds) break;
+      }
+    };
+    visit(root);
+    return out;
+  }
+
+  function collectChannelSeedsFromItems(items: YouTubeDiscoverItem[], maxIds = 10): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (it.channelId && /^UC[a-zA-Z0-9_-]{10,40}$/.test(it.channelId) && !seen.has(it.channelId)) {
+        seen.add(it.channelId);
+        out.push(it.channelId);
+        if (out.length >= maxIds) break;
+      }
+    }
+    return out;
+  }
+
+  function upgradeYouTubeMusicThumbUrl(raw: string | null | undefined, fallbackId: string): string {
+    if (raw && typeof raw === 'string') {
+      const upgraded = raw
+        .trim()
+        .replace(/=w\d+-h\d+[^"'\s]*/i, '=w544-h544-l90-rj')
+        .replace(/=s\d+[^"'\s]*/i, '=s544-l90-rj');
+      const proxied = proxyYtImgUrl(upgraded);
+      if (proxied) return proxied;
+    }
+    return `/api/media/thumbnail?url=${encodeURIComponent(`https://i.ytimg.com/vi/${fallbackId}/hqdefault.jpg`)}`;
+  }
+
+  function extractYouTubeMusicItemsFromInnerTube(root: unknown, maxItems = 40): YouTubeDiscoverItem[] {
+    const items: YouTubeDiscoverItem[] = [];
+    const seen = new Set<string>();
+
+    const pushTrack = (item: YouTubeDiscoverItem | null) => {
+      if (!item || !/^[a-zA-Z0-9_-]{11}$/.test(item.id) || seen.has(item.id)) return;
+      if (!item.title) return;
+      seen.add(item.id);
+      items.push(item);
+    };
+
+    const pickMusicThumb = (obj: unknown, fallbackId: string): string => {
+      const thumbs = (
+        obj as {
+          musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> } };
+        } | undefined
+      )?.musicThumbnailRenderer?.thumbnail?.thumbnails;
+      if (Array.isArray(thumbs) && thumbs.length > 0) {
+        let bestUrl = '';
+        let bestWidth = -1;
+        for (const t of thumbs) {
+          const u = typeof t?.url === 'string' ? t.url : '';
+          const w = typeof t?.width === 'number' ? t.width : 0;
+          if (u && w >= bestWidth) {
+            bestUrl = u;
+            bestWidth = w;
+          }
+        }
+        return upgradeYouTubeMusicThumbUrl(bestUrl, fallbackId);
+      }
+      return upgradeYouTubeMusicThumbUrl(null, fallbackId);
+    };
+
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== 'object' || items.length >= maxItems) return;
+      if (Array.isArray(node)) {
+        for (const el of node) {
+          visit(el);
+          if (items.length >= maxItems) break;
+        }
+        return;
+      }
+
+      const obj = node as Record<string, unknown>;
+
+      const mrl = obj.musicResponsiveListItemRenderer as Record<string, unknown> | undefined;
+      if (mrl && typeof mrl === 'object') {
+        const flexCols = Array.isArray(mrl.flexColumns) ? mrl.flexColumns : [];
+        const col0 = (flexCols[0] as { musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: Array<Record<string, unknown>> } } } | undefined)
+          ?.musicResponsiveListItemFlexColumnRenderer?.text;
+        const col1 = (flexCols[1] as { musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: Array<Record<string, unknown>> } } } | undefined)
+          ?.musicResponsiveListItemFlexColumnRenderer?.text;
+        const col2 = (flexCols[2] as { musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: Array<Record<string, unknown>> } } } | undefined)
+          ?.musicResponsiveListItemFlexColumnRenderer?.text;
+
+        const playEndpoint = (
+          mrl.overlay as {
+            musicItemThumbnailOverlayRenderer?: {
+              content?: {
+                musicPlayButtonRenderer?: {
+                  playNavigationEndpoint?: { watchEndpoint?: { videoId?: string } };
+                };
+              };
+            };
+          } | undefined
+        )?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint;
+
+        const firstRunNav = (
+          col0?.runs?.[0]?.navigationEndpoint as { watchEndpoint?: { videoId?: string } } | undefined
+        )?.watchEndpoint;
+        const playlistVideoId = (mrl.playlistItemData as { videoId?: string } | undefined)?.videoId;
+        const videoId =
+          (typeof playEndpoint?.videoId === 'string' && playEndpoint.videoId) ||
+          (typeof firstRunNav?.videoId === 'string' && firstRunNav.videoId) ||
+          (typeof playlistVideoId === 'string' && playlistVideoId) ||
+          null;
+
+        if (videoId) {
+          const title = extractTextField(col0);
+          const col1Runs = Array.isArray(col1?.runs) ? col1.runs : [];
+          let artistName = '';
+          let artistId: string | null = null;
+          let albumName = '';
+          let durationText: string | null = null;
+
+          for (const run of col1Runs) {
+            const txt = typeof run?.text === 'string' ? run.text.trim() : '';
+            if (!txt || txt === '•' || txt === '·' || txt === '&' || txt === ',') continue;
+            const browse = (
+              run?.navigationEndpoint as {
+                browseEndpoint?: {
+                  browseId?: string;
+                  browseEndpointContextSupportedConfigs?: {
+                    browseEndpointContextMusicConfig?: { pageType?: string };
+                  };
+                };
+              } | undefined
+            )?.browseEndpoint;
+            const pageType = browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType || '';
+            const bId = typeof browse?.browseId === 'string' ? browse.browseId : '';
+            if (!artistId && bId && /^UC[a-zA-Z0-9_-]{10,}$/.test(bId) && (pageType.includes('ARTIST') || !pageType)) {
+              artistId = bId;
+              artistName = txt;
+              continue;
+            }
+            if (pageType.includes('ALBUM')) {
+              if (!albumName) albumName = txt;
+              continue;
+            }
+            if (!durationText && /^\d{1,3}(?::\d{1,2}){1,2}$/.test(txt)) {
+              durationText = txt;
+              continue;
+            }
+            if (!artistName && !/^(?:song|video|ep|single|album)$/i.test(txt)) {
+              artistName = txt;
+            }
+          }
+
+          const playsText = extractTextField(col2) || null;
+          const secondaryStat = [albumName, playsText].filter(Boolean).join(' · ') || null;
+
+          pushTrack({
+            id: videoId,
+            url: `https://music.youtube.com/watch?v=${videoId}`,
+            title,
+            channelId: artistId,
+            channelName: artistName || 'YouTube Music',
+            channelAvatar: null,
+            channelVerified: false,
+            durationText,
+            durationSeconds: parseDurationTextToSeconds(durationText),
+            viewCountText: secondaryStat,
+            publishedText: null,
+            thumbnail: pickMusicThumb(mrl.thumbnail, videoId),
+            isShort: false,
+            isLive: false,
+          });
+        }
+      }
+
+      const twoRow = obj.musicTwoRowItemRenderer as Record<string, unknown> | undefined;
+      if (twoRow && typeof twoRow === 'object') {
+        const navWatch = (
+          twoRow.navigationEndpoint as { watchEndpoint?: { videoId?: string } } | undefined
+        )?.watchEndpoint;
+        const overlayWatch = (
+          twoRow.thumbnailOverlay as {
+            musicItemThumbnailOverlayRenderer?: {
+              content?: {
+                musicPlayButtonRenderer?: {
+                  playNavigationEndpoint?: { watchEndpoint?: { videoId?: string } };
+                };
+              };
+            };
+          } | undefined
+        )?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint;
+
+        const videoId =
+          (typeof navWatch?.videoId === 'string' && navWatch.videoId) ||
+          (typeof overlayWatch?.videoId === 'string' && overlayWatch.videoId) ||
+          null;
+
+        if (videoId) {
+          const title = extractTextField(twoRow.title);
+          const subtitleRuns = Array.isArray((twoRow.subtitle as { runs?: Array<Record<string, unknown>> } | undefined)?.runs)
+            ? (twoRow.subtitle as { runs: Array<Record<string, unknown>> }).runs
+            : [];
+          let artistName = '';
+          let artistId: string | null = null;
+          const extraParts: string[] = [];
+
+          for (const run of subtitleRuns) {
+            const txt = typeof run?.text === 'string' ? run.text.trim() : '';
+            if (!txt || txt === '•' || txt === '·' || txt === '&' || txt === ',') continue;
+            const bId = (
+              run?.navigationEndpoint as { browseEndpoint?: { browseId?: string } } | undefined
+            )?.browseEndpoint?.browseId;
+            if (!artistId && typeof bId === 'string' && /^UC[a-zA-Z0-9_-]{10,}$/.test(bId)) {
+              artistId = bId;
+              artistName = txt;
+              continue;
+            }
+            if (/^(?:song|video)$/i.test(txt)) continue;
+            if (!artistName) {
+              artistName = txt;
+            } else {
+              extraParts.push(txt);
+            }
+          }
+
+          pushTrack({
+            id: videoId,
+            url: `https://music.youtube.com/watch?v=${videoId}`,
+            title,
+            channelId: artistId,
+            channelName: artistName || 'YouTube Music',
+            channelAvatar: null,
+            channelVerified: false,
+            durationText: null,
+            durationSeconds: null,
+            viewCountText: extraParts.join(' · ') || null,
+            publishedText: null,
+            thumbnail: pickMusicThumb(twoRow.thumbnailRenderer, videoId),
+            isShort: false,
+            isLive: false,
+          });
+        }
+      }
+
+      for (const key of Object.keys(obj)) {
+        visit(obj[key]);
+        if (items.length >= maxItems) break;
+      }
+    };
+
+    visit(root);
+    return items;
+  }
+
+  function extractYouTubeMusicArtistsFromSearch(root: unknown, maxArtists = 4): YouTubeChannelSummary[] {
+    const out: YouTubeChannelSummary[] = [];
+    const seen = new Set<string>();
+
+    const visit = (node: unknown) => {
+      if (!node || typeof node !== 'object' || out.length >= maxArtists) return;
+      if (Array.isArray(node)) {
+        for (const el of node) {
+          visit(el);
+          if (out.length >= maxArtists) break;
+        }
+        return;
+      }
+      const obj = node as Record<string, unknown>;
+      const mrl = obj.musicResponsiveListItemRenderer as Record<string, unknown> | undefined;
+      if (mrl) {
+        const browse = (
+          mrl.navigationEndpoint as {
+            browseEndpoint?: {
+              browseId?: string;
+              browseEndpointContextSupportedConfigs?: {
+                browseEndpointContextMusicConfig?: { pageType?: string };
+              };
+            };
+          } | undefined
+        )?.browseEndpoint;
+        const cid = typeof browse?.browseId === 'string' ? browse.browseId : '';
+        const pageType = browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType || '';
+        if (cid && /^UC[a-zA-Z0-9_-]{10,}$/.test(cid) && pageType.includes('ARTIST') && !seen.has(cid)) {
+          seen.add(cid);
+          const flexCols = Array.isArray(mrl.flexColumns) ? mrl.flexColumns : [];
+          const name = extractTextField(
+            (flexCols[0] as { musicResponsiveListItemFlexColumnRenderer?: { text?: unknown } } | undefined)
+              ?.musicResponsiveListItemFlexColumnRenderer?.text
+          );
+          const sub = extractTextField(
+            (flexCols[1] as { musicResponsiveListItemFlexColumnRenderer?: { text?: unknown } } | undefined)
+              ?.musicResponsiveListItemFlexColumnRenderer?.text
+          );
+          const thumbs = (
+            mrl.thumbnail as {
+              musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } };
+            } | undefined
+          )?.musicThumbnailRenderer?.thumbnail?.thumbnails;
+          const rawAvatar = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url || thumbs[0]?.url : null;
+          if (name) {
+            out.push({
+              channelId: cid,
+              channelName: name,
+              channelHandle: null,
+              channelAvatar: proxyYtImgUrl(rawAvatar),
+              channelVerified: true,
+              subscriberCountText: sub || null,
+            });
+          }
+        }
+      }
+      for (const key of Object.keys(obj)) {
+        visit(obj[key]);
+        if (out.length >= maxArtists) break;
+      }
+    };
+
+    visit(root);
+    return out;
+  }
+
+  function extractMusicContinuationToken(root: unknown): string | null {
+    if (!root || typeof root !== 'object') return null;
+    const cc = (root as { continuationContents?: Record<string, unknown> }).continuationContents;
+    const shelfCont = (
+      cc?.musicShelfContinuation as { continuations?: Array<{ nextContinuationData?: { continuation?: string } }> } | undefined
+    )?.continuations?.[0]?.nextContinuationData?.continuation;
+    if (typeof shelfCont === 'string' && shelfCont.trim()) return shelfCont.trim();
+    const secCont = (
+      cc?.sectionListContinuation as { continuations?: Array<{ nextContinuationData?: { continuation?: string } }> } | undefined
+    )?.continuations?.[0]?.nextContinuationData?.continuation;
+    if (typeof secCont === 'string' && secCont.trim()) return secCont.trim();
+    return extractContinuationTokenFromInnerTube(root);
   }
 
   function hasVerifiedBadge(badges: unknown): boolean {
@@ -22491,24 +23971,40 @@ async function startServer() {
   }
 
   app.get('/api/youtube/feed', requireAuth, async (req: Request, res: Response) => {
+    const modeRaw = typeof req.query.mode === 'string' ? req.query.mode.trim().toLowerCase() : 'youtube';
+    const mode: 'youtube' | 'music' = modeRaw === 'music' ? 'music' : 'youtube';
     const categoryRaw = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
     const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
     const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
     const bypassCache = req.query.refresh === '1';
     const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
 
-    const validCategories = new Set([
-      'all',
-      'trending',
-      'music',
-      'gaming',
-      'tech',
-      'news',
-      'sports',
-      'learning',
-      'movies',
-      'persian',
-    ]);
+    const validCategories =
+      mode === 'music'
+        ? new Set([
+            'all',
+            'trending',
+            'persian',
+            'pop',
+            'hiphop',
+            'electronic',
+            'rock',
+            'lofi',
+            'classical',
+            'music',
+          ])
+        : new Set([
+            'all',
+            'trending',
+            'music',
+            'gaming',
+            'tech',
+            'news',
+            'sports',
+            'learning',
+            'movies',
+            'persian',
+          ]);
     const category = validCategories.has(categoryRaw) ? categoryRaw : 'all';
 
     if (cursorRaw) {
@@ -22523,30 +24019,58 @@ async function startServer() {
       }
 
       try {
+        const PAGE_SIZE = 24;
+        const isMusicCursor = state.mode === 'music';
         const nextSources: YouTubeContinuationSource[] = state.sources.map((s) => ({ ...s }));
-        const collectedLists: YouTubeDiscoverItem[][] = [];
+        const workingSeen = new Set(state.seenIds);
+        const remainingBrowseSeeds = [...(state.browseSeeds || [])];
+        const remainingFallbackQueries = [...(state.fallbackQueries || [])];
+        const collectedPool: YouTubeDiscoverItem[] = [];
+        const poolIds = new Set<string>();
 
-        const activeIndices = nextSources
-          .map((s, idx) => (s.token ? idx : -1))
-          .filter((idx) => idx >= 0);
+        const pushToPool = (list: YouTubeDiscoverItem[]) => {
+          for (const it of list) {
+            if (!it || !it.id || workingSeen.has(it.id) || poolIds.has(it.id)) continue;
+            poolIds.add(it.id);
+            collectedPool.push(it);
+          }
+        };
 
-        if (activeIndices.length > 0) {
+        // 1. Drain buffered overflow items from previous browse/search responses first
+        if (Array.isArray(state.pendingItems) && state.pendingItems.length > 0) {
+          pushToPool(state.pendingItems);
+        }
+
+        // 2. Advance active continuation sources if needed
+        for (let hop = 0; hop < 2 && collectedPool.length < PAGE_SIZE; hop++) {
+          const activeIndices = nextSources
+            .map((s, idx) => (s.token ? idx : -1))
+            .filter((idx) => idx >= 0);
+          if (activeIndices.length === 0) break;
+
           const settled = await Promise.allSettled(
             activeIndices.map(async (idx) => {
               const src = nextSources[idx];
-              const data = await callInnerTubeJson(src.endpoint, { continuation: src.token }, state.hl);
-              const extracted = extractYouTubeItemsFromInnerTube(data, 28, src.channelFallback);
-              const nextTok = extractContinuationTokenFromInnerTube(data);
+              const prevTok = src.token;
+              const data = isMusicCursor
+                ? await callYouTubeMusicInnerTubeJson(src.endpoint === 'browse' ? 'browse' : 'search', { continuation: prevTok }, state.hl)
+                : await callInnerTubeJson(src.endpoint, { continuation: prevTok }, state.hl);
+              const extracted = isMusicCursor
+                ? extractYouTubeMusicItemsFromInnerTube(data, 40)
+                : extractYouTubeItemsFromInnerTube(data, 40, src.channelFallback);
+              const rawNextTok = isMusicCursor
+                ? extractMusicContinuationToken(data)
+                : extractContinuationTokenFromInnerTube(data);
+              const nextTok = rawNextTok && rawNextTok !== prevTok ? rawNextTok : null;
               return { idx, extracted, nextTok };
             })
           );
 
+          const hopLists: YouTubeDiscoverItem[][] = [];
           for (const s of settled) {
             if (s.status === 'fulfilled') {
               nextSources[s.value.idx].token = s.value.nextTok;
-              collectedLists.push(s.value.extracted);
-            } else {
-              // Stop retrying a failing continuation token
+              hopLists.push(s.value.extracted);
             }
           }
           for (const idx of activeIndices) {
@@ -22555,42 +24079,87 @@ async function startServer() {
               nextSources[idx].token = null;
             }
           }
+
+          if (hopLists.length > 0) {
+            const mergedHop =
+              hopLists.length > 1 ? interleaveYouTubeLists(hopLists, 48) : hopLists[0] || [];
+            pushToPool(mergedHop);
+          }
         }
 
-        let items =
-          collectedLists.length > 1
-            ? interleaveYouTubeLists(collectedLists, 28)
-            : collectedLists[0] || [];
-        items = items.filter((it) => !state.seenIds.has(it.id));
+        // 3. Pull from browseSeeds (channels for YT, albums/playlists for YT Music — always HTTP 200)
+        while (collectedPool.length < 16 && remainingBrowseSeeds.length > 0) {
+          const batchIds = remainingBrowseSeeds.splice(0, 2);
+          const browseSettled = await Promise.allSettled(
+            batchIds.map(async (bid) => {
+              if (isMusicCursor) {
+                const data = await callYouTubeMusicInnerTubeJson('browse', { browseId: bid }, state.hl);
+                const list = extractYouTubeMusicItemsFromInnerTube(data, 40);
+                const tok = extractMusicContinuationToken(data);
+                return { list, tok, endpoint: 'browse' as const };
+              }
+              const isTopicHub =
+                bid === 'UC-9-kyTW8ZkZNDHQJ6FgpwQ' ||
+                bid === 'UCYfdidRxbB8Qhf0Nx7ioOYw' ||
+                bid === 'UCEgdi0XIXXZ-qJOFPf4JSKw' ||
+                bid === 'UCtFRv9O2AHqOZjjynzrv-xg' ||
+                bid === 'UCOpNcN46UbXVtpKMrmU4Abg' ||
+                bid === 'UClgRkhTL3_hImCAmdLfDE4g' ||
+                bid === 'UC4R8DWoMoI7CAwX8_LjQHig';
+              const payload = isTopicHub ? { browseId: bid } : { browseId: bid, params: 'EgZ2aWRlb3PyBgQKAjoA' };
+              const data = await callInnerTubeJson('browse', payload, state.hl);
+              const list = extractYouTubeItemsFromInnerTube(data, 45);
+              const tok = extractContinuationTokenFromInnerTube(data);
+              return { list, tok, endpoint: 'browse' as const };
+            })
+          );
+          const lists: YouTubeDiscoverItem[][] = [];
+          for (const r of browseSettled) {
+            if (r.status === 'fulfilled') {
+              lists.push(r.value.list);
+              if (r.value.tok && nextSources.length < 6) {
+                nextSources.push({ endpoint: r.value.endpoint, token: r.value.tok });
+              }
+            }
+          }
+          if (lists.length > 0) {
+            pushToPool(lists.length > 1 ? interleaveYouTubeLists(lists, 48) : lists[0]);
+          }
+        }
 
+        // 4. Category fallback queries or home/trending extra batches (uses HTML /results fallback if InnerTube search is 403)
         let nextBatchIdx = state.fallbackBatchIdx ?? 0;
-        if (items.length < 8 && (state.category === 'all' || state.category === 'trending') && nextBatchIdx < 4) {
-          const extraBatches =
-            state.hl === 'fa'
-              ? [
-                  ['ولاگ و سفر فارسی یوتیوب', 'آموزش برنامه نویسی و هوش مصنوعی', 'آهنگ و اجرای زنده فارسی'],
-                  ['کمدی و سرگرمی فارسی', 'آشپزی و سبک زندگی فارسی', 'نقد فیلم و سریال فارسی'],
-                  ['گیمپلی و استریم فارسی', 'تکنولوژی و گجت جدید', 'مستند طبیعت و تاریخ'],
-                  ['پادکست گفتگو فارسی', 'ورزش و فوتبال خلاصه بازی', 'موسیقی بی کلام و آرامش بخش'],
-                ]
-              : [
-                  ['ai engineering coding tutorial', 'indie game gameplay 2026', 'lofi chill beats live'],
-                  ['nature documentary 4k uhd', 'acoustic live music session', 'street food travel vlog'],
-                  ['space astronomy explained', 'cinema behind the scenes', 'football basketball highlights'],
-                  ['minimalist architecture tour', 'electronic synth performance', 'science experiment deep dive'],
-                ];
-          const batch = extraBatches[nextBatchIdx] || extraBatches[0];
-          nextBatchIdx += 1;
+        const runFeedSearchBatch = async (queries: string[]) => {
           const fbSettled = await Promise.allSettled(
-            batch.map(async (q) => {
-              const data = await callInnerTubeJson('search', { query: q, params: 'EgIQAQ%3D%3D' }, state.hl);
+            queries.map(async (q) => {
+              if (isMusicCursor) {
+                try {
+                  const data = await callYouTubeMusicInnerTubeJson(
+                    'search',
+                    { query: q, params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D' },
+                    state.hl
+                  );
+                  const list = extractYouTubeMusicItemsFromInnerTube(data, 18);
+                  const tok = extractMusicContinuationToken(data);
+                  return { list, tok };
+                } catch {
+                  const htmlData = await fetchYouTubeSearchJsonFallback(`${q} official audio`, undefined, state.hl);
+                  const list = extractYouTubeItemsFromInnerTube(htmlData, 18).map((it) => ({
+                    ...it,
+                    url: `https://music.youtube.com/watch?v=${it.id}`,
+                    isShort: false,
+                  }));
+                  return { list, tok: null };
+                }
+              }
+              const data = await fetchYouTubeSearchJsonFallback(q, 'EgIQAQ%3D%3D', state.hl);
               const searchRoot =
                 (
                   data.contents as {
                     twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
                   } | undefined
                 )?.twoColumnSearchResultsRenderer?.primaryContents || data;
-              const list = extractYouTubeItemsFromInnerTube(data, 12);
+              const list = extractYouTubeItemsFromInnerTube(data, 20);
               const tok = extractContinuationTokenFromInnerTube(searchRoot);
               return { list, tok };
             })
@@ -22604,25 +24173,96 @@ async function startServer() {
               }
             }
           }
-          const extraItems = interleaveYouTubeLists(fbLists, 24).filter(
-            (it) => !state.seenIds.has(it.id) && !items.some((x) => x.id === it.id)
-          );
-          items = [...items, ...extraItems].slice(0, 28);
+          if (fbLists.length > 0) {
+            pushToPool(interleaveYouTubeLists(fbLists, 40));
+          }
+        };
+
+        if (collectedPool.length < 14 && remainingFallbackQueries.length > 0) {
+          const qBatch = remainingFallbackQueries.splice(0, 2);
+          await runFeedSearchBatch(qBatch);
         }
 
-        const nextSeen = new Set(state.seenIds);
+        if (collectedPool.length < 14 && (state.category === 'all' || state.category === 'trending') && nextBatchIdx < 8) {
+          const extraBatches = isMusicCursor
+            ? state.hl === 'fa'
+              ? [
+                  ['آهنگ پاپ فارسی جدید', 'آهنگ رپ فارسی جدید', 'آهنگ سنتی و آرامش بخش فارسی'],
+                  ['آهنگ شاد فارسی 2026', 'بهترین آهنگ های فارسی', 'موزیک بی کلام و لوفای'],
+                  ['آهنگ خارجی ترند 2026', 'آهنگ الکترونیک و کلاب', 'موزیک راک و آلترناتیو'],
+                  ['موزیک پیانو و کلاسیک', 'آهنگ انگلیسی عاشقانه', 'بیت و ریمیکس جدید'],
+                  ['آهنگ غمگین فارسی جدید', 'بهترین ریمیکس های فارسی', 'موزیک هیپ هاپ خارجی'],
+                  ['آهنگ جدید شادمهر و محسن یگانه', 'آهنگ ورزشی و باشگاهی', 'موزیک جاز و بلوز'],
+                  ['بهترین آهنگ های نوستالژی فارسی', 'آهنگ سینت ویو و دیپ هاوس', 'آهنگ آرامش شبانه'],
+                  ['تک آهنگ های پرطرفدار جهانی', 'موزیک فیلم و ساندترک', 'آهنگ آکوستیک و گیتار'],
+                ]
+              : [
+                  ['top hits songs 2026', 'indie pop chill hits', 'electronic house mix'],
+                  ['hip hop rap hits 2026', 'lofi chill beats study', 'rock classic anthems'],
+                  ['acoustic indie folk', 'synthwave midnight drive', 'r&b soul favorites'],
+                  ['jazz instrumental relax', 'latin pop hits', 'classical piano masterpieces'],
+                  ['ambient deep focus music', 'alternative rock 2026', 'funk soul groove'],
+                  ['chillstep electronic session', 'country acoustic hits', 'afrobeats top songs'],
+                  ['metal rock essentials', 'bossanova jazz cafe', 'soundtrack epic orchestra'],
+                  ['dream pop shoegaze', 'future bass mix', 'solo guitar instrumental'],
+                ]
+            : state.hl === 'fa'
+              ? [
+                  ['ولاگ و سفر فارسی یوتیوب', 'آموزش برنامه نویسی و هوش مصنوعی', 'آهنگ و اجرای زنده فارسی'],
+                  ['کمدی و سرگرمی فارسی', 'آشپزی و سبک زندگی فارسی', 'نقد فیلم و سریال فارسی'],
+                  ['گیمپلی و استریم فارسی', 'تکنولوژی و گجت جدید', 'مستند طبیعت و تاریخ'],
+                  ['پادکست گفتگو فارسی', 'ورزش و فوتبال خلاصه بازی', 'موسیقی بی کلام و آرامش بخش'],
+                  ['آموزش عکاسی و تدوین ویدیو', 'بررسی خودرو و ماشین فارسی', 'داستان و کتاب صوتی فارسی'],
+                  ['نجوم و فضا مستند فارسی', 'نقد بازی ویدیویی فارسی', 'ولاگ زندگی روزمره فارسی'],
+                  ['ترفند کامپیوتر و نرم افزار', 'مستند حیات وحش فارسی', 'کنسرت و موسیقی زنده'],
+                  ['آشپزی غذاهای ایرانی', 'تاریخ جهان مستند فارسی', 'تمرین و بدنسازی فارسی'],
+                ]
+              : [
+                  ['ai engineering coding tutorial', 'indie game gameplay 2026', 'lofi chill beats live'],
+                  ['nature documentary 4k uhd', 'acoustic live music session', 'street food travel vlog'],
+                  ['space astronomy explained', 'cinema behind the scenes', 'football basketball highlights'],
+                  ['minimalist architecture tour', 'electronic synth performance', 'science experiment deep dive'],
+                  ['cybersecurity tech deep dive', 'retro gaming speedrun', 'wildlife ocean 4k documentary'],
+                  ['mechanical keyboard custom build', 'jazz quartet live studio', 'world geography explained'],
+                  ['film cinematography breakdown', 'motorsport racing highlights', 'diy electronics engineering'],
+                  ['tokyo night walk 4k', 'guitar fingerstyle cover', 'physics quantum explained'],
+                ];
+          const batch = extraBatches[nextBatchIdx] || extraBatches[0];
+          nextBatchIdx += 1;
+          await runFeedSearchBatch(batch);
+        }
+
+        const items = collectedPool.slice(0, PAGE_SIZE);
+        const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 96);
+
+        // Discover additional channel seeds from newly fetched YouTube items if running low
+        if (!isMusicCursor && remainingBrowseSeeds.length < 4 && nextSources.every((s) => !s.token)) {
+          const extraChannelSeeds = collectChannelSeedsFromItems(items, 4).filter(
+            (cid) => !remainingBrowseSeeds.includes(cid)
+          );
+          remainingBrowseSeeds.push(...extraChannelSeeds);
+        }
+
+        const nextSeen = new Set(workingSeen);
         for (const it of items) {
           nextSeen.add(it.id);
         }
 
-        const nextCursor = saveYouTubePageCursor({
-          kind: 'feed',
-          hl: state.hl,
-          sources: nextSources,
-          seenIds: nextSeen,
-          category: state.category,
-          fallbackBatchIdx: nextBatchIdx,
-        });
+        const nextCursor =
+          items.length > 0
+            ? saveYouTubePageCursor({
+                kind: 'feed',
+                mode: state.mode || mode,
+                hl: state.hl,
+                sources: nextSources,
+                seenIds: nextSeen,
+                category: state.category,
+                fallbackBatchIdx: nextBatchIdx,
+                pendingItems: nextPending,
+                browseSeeds: remainingBrowseSeeds,
+                fallbackQueries: remainingFallbackQueries,
+              })
+            : null;
 
         res.json({
           items,
@@ -22637,7 +24277,7 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${category}::${hl}`;
+    const cacheKey = `${mode}::${category}::${hl}`;
 
     if (!bypassCache) {
       const cached = youtubeFeedCache.get(cacheKey);
@@ -22650,18 +24290,27 @@ async function startServer() {
     }
 
     try {
-      let items: YouTubeDiscoverItem[] = [];
+      const PAGE_SIZE = 24;
+      let poolItems: YouTubeDiscoverItem[] = [];
       const sources: YouTubeContinuationSource[] = [];
+      const browseSeeds: string[] = [];
+      const fallbackQueries: string[] = [];
 
-      const fetchBrowseWithCont = async (browseId: string, limit = 24) => {
+      const pushBrowseSeeds = (ids: string[]) => {
+        for (const id of ids) {
+          if (id && !browseSeeds.includes(id)) browseSeeds.push(id);
+        }
+      };
+
+      const fetchBrowseWithCont = async (browseId: string, limit = 80) => {
         const data = await callInnerTubeJson('browse', { browseId }, hl);
         return {
           items: extractYouTubeItemsFromInnerTube(data, limit),
           token: extractContinuationTokenFromInnerTube(data),
         };
       };
-      const fetchSearchWithCont = async (query: string, limit = 16, lang = hl) => {
-        const data = await callInnerTubeJson('search', { query, params: 'EgIQAQ%3D%3D' }, lang);
+      const fetchSearchWithCont = async (query: string, limit = 24, lang = hl) => {
+        const data = await fetchYouTubeSearchJsonFallback(query, 'EgIQAQ%3D%3D', lang);
         const searchRoot =
           (
             data.contents as {
@@ -22674,85 +24323,220 @@ async function startServer() {
         };
       };
 
-      if (category === 'music') {
-        const r = await fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 28).catch(() => null);
+      if (mode === 'music') {
+        const SONGS_PARAM = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+        const fetchMusicSearchWithCont = async (query: string, limit = 24, lang = hl) => {
+          try {
+            const data = await callYouTubeMusicInnerTubeJson('search', { query, params: SONGS_PARAM }, lang);
+            return {
+              items: extractYouTubeMusicItemsFromInnerTube(data, limit),
+              token: extractMusicContinuationToken(data),
+            };
+          } catch {
+            const htmlData = await fetchYouTubeSearchJsonFallback(`${query} official audio`, undefined, lang);
+            return {
+              items: extractYouTubeItemsFromInnerTube(htmlData, limit).map((it) => ({
+                ...it,
+                url: `https://music.youtube.com/watch?v=${it.id}`,
+                isShort: false,
+              })),
+              token: null,
+            };
+          }
+        };
+        const fetchMusicBrowseWithSeeds = async (browseId: string, limit = 60) => {
+          const data = await callYouTubeMusicInnerTubeJson('browse', { browseId }, hl);
+          pushBrowseSeeds(collectBrowseIdsFromMusicRoot(data, 12));
+          return {
+            items: extractYouTubeMusicItemsFromInnerTube(data, limit),
+            token: extractMusicContinuationToken(data),
+          };
+        };
+
+        if (category === 'persian') {
+          const batches = bypassCache
+            ? ['آهنگ جدید فارسی رپ و پاپ', 'موزیک آرامش بخش و سنتی فارسی']
+            : ['بهترین آهنگ های پاپ فارسی', 'آهنگ جدید فارسی'];
+          const settled = await Promise.allSettled(batches.map((q) => fetchMusicSearchWithCont(q, 24, 'fa')));
+          poolItems = interleaveYouTubeLists(
+            settled.map((s) => (s.status === 'fulfilled' ? s.value.items : [])),
+            56
+          );
+          for (const s of settled) {
+            if (s.status === 'fulfilled' && s.value.token) {
+              sources.push({ endpoint: 'search', token: s.value.token });
+            }
+          }
+          fallbackQueries.push(
+            'آهنگ شاد پاپ فارسی جدید',
+            'رپ و هیپ هاپ فارسی جدید',
+            'موزیک سنتی و آرامش بخش فارسی',
+            'بهترین آهنگ های فارسی 2026'
+          );
+        } else if (category === 'trending') {
+          const q = hl === 'fa' ? 'آهنگ پرطرفدار و ترند 2026' : 'top global hits songs 2026';
+          const [expRes, nrRes, topRes] = await Promise.allSettled([
+            fetchMusicBrowseWithSeeds('FEmusic_explore', 50),
+            fetchMusicBrowseWithSeeds('FEmusic_new_releases', 30),
+            fetchMusicSearchWithCont(q, 24),
+          ]);
+          poolItems = interleaveYouTubeLists(
+            [
+              topRes.status === 'fulfilled' ? topRes.value.items : [],
+              expRes.status === 'fulfilled' ? expRes.value.items : [],
+              nrRes.status === 'fulfilled' ? nrRes.value.items : [],
+            ],
+            64
+          );
+          if (topRes.status === 'fulfilled' && topRes.value.token) {
+            sources.push({ endpoint: 'search', token: topRes.value.token });
+          }
+        } else if (category === 'pop' || category === 'hiphop' || category === 'electronic' || category === 'rock' || category === 'lofi' || category === 'classical') {
+          const genreQueryMap: Record<string, string[]> = {
+            pop: hl === 'fa'
+              ? ['آهنگ پاپ فارسی و خارجی جدید', 'بهترین موزیک پاپ 2026', 'آهنگ پاپ شاد جدید']
+              : ['pop music hits 2026', 'top pop songs playlist', 'indie pop hits 2026'],
+            hiphop: hl === 'fa'
+              ? ['رپ و هیپ هاپ فارسی و خارجی', 'بهترین رپ فارسی جدید', 'هیپ هاپ بیت جدید']
+              : ['hip hop rap songs 2026', 'top rap hits playlist', 'boom bap hip hop mix'],
+            electronic: ['electronic dance house synthwave', 'deep house electronic mix', 'melodic techno 2026'],
+            rock: ['rock alternative indie hits', 'classic rock anthems', 'modern indie rock 2026'],
+            lofi: ['lofi chill beats ambient study', 'chillhop lofi hip hop mix', 'late night lofi beats'],
+            classical: ['classical piano instrumental soundtrack', 'orchestral film score music', 'violin cello classical'],
+          };
+          const qs = genreQueryMap[category] || [`${category} music`];
+          const s = await fetchMusicSearchWithCont(qs[0], 36);
+          poolItems = s.items;
+          if (s.token) sources.push({ endpoint: 'search', token: s.token });
+          fallbackQueries.push(...qs.slice(1));
+        } else {
+          const seedQueries =
+            hl === 'fa'
+              ? ['آهنگ پاپ فارسی جدید', 'موزیک رپ و هیپ هاپ فارسی', 'آهنگ خارجی محبوب 2026']
+              : ['popular songs 2026 hits', 'chill electronic indie pop', 'hip hop r&b hits'];
+          const settled = await Promise.allSettled([
+            fetchMusicSearchWithCont(seedQueries[0], 20),
+            fetchMusicSearchWithCont(seedQueries[1], 20),
+            fetchMusicBrowseWithSeeds('FEmusic_explore', 50),
+            fetchMusicBrowseWithSeeds('FEmusic_new_releases', 30),
+          ]);
+          poolItems = interleaveYouTubeLists(
+            settled.map((s) => (s.status === 'fulfilled' ? s.value.items : [])),
+            72
+          );
+          settled.forEach((s, idx) => {
+            if (idx < 2 && s.status === 'fulfilled' && s.value.token) {
+              sources.push({ endpoint: 'search', token: s.value.token });
+            }
+          });
+        }
+      } else if (category === 'music') {
+        const r = await fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 90).catch(() => null);
         if (r && r.items.length >= 6) {
-          items = r.items;
+          poolItems = r.items;
           if (r.token) sources.push({ endpoint: 'browse', token: r.token });
         } else {
-          const s = await fetchSearchWithCont('official music video 2026', 24);
-          items = s.items;
+          const s = await fetchSearchWithCont('official music video 2026', 28);
+          poolItems = s.items;
           if (s.token) sources.push({ endpoint: 'search', token: s.token });
         }
+        fallbackQueries.push('live music concert performance', 'new music video 2026', 'acoustic session live');
       } else if (category === 'news') {
-        const r = await fetchBrowseWithCont('UCYfdidRxbB8Qhf0Nx7ioOYw', 28).catch(() => null);
+        const r = await fetchBrowseWithCont('UCYfdidRxbB8Qhf0Nx7ioOYw', 90).catch(() => null);
         if (r && r.items.length >= 6) {
-          items = r.items;
+          poolItems = r.items;
           if (r.token) sources.push({ endpoint: 'browse', token: r.token });
         } else {
-          const s = await fetchSearchWithCont('world news today', 24);
-          items = s.items;
+          const s = await fetchSearchWithCont('world news today', 28);
+          poolItems = s.items;
           if (s.token) sources.push({ endpoint: 'search', token: s.token });
         }
+        fallbackQueries.push('international news report', 'technology economy news 2026');
       } else if (category === 'sports') {
-        const r = await fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 28).catch(() => null);
+        const r = await fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 90).catch(() => null);
         if (r && r.items.length >= 6) {
-          items = r.items;
+          poolItems = r.items;
           if (r.token) sources.push({ endpoint: 'browse', token: r.token });
         } else {
-          const s = await fetchSearchWithCont('sports highlights football nba', 24);
-          items = s.items;
+          const s = await fetchSearchWithCont('sports highlights football nba', 28);
+          poolItems = s.items;
           if (s.token) sources.push({ endpoint: 'search', token: s.token });
         }
+        fallbackQueries.push('champions league football highlights', 'nba formula 1 highlights 2026');
       } else if (category === 'learning') {
-        const r = await fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 28).catch(() => null);
+        const r = await fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 90).catch(() => null);
         if (r && r.items.length >= 6) {
-          items = r.items;
+          poolItems = r.items;
           if (r.token) sources.push({ endpoint: 'browse', token: r.token });
         } else {
-          const s = await fetchSearchWithCont('science documentary explained', 24);
-          items = s.items;
+          const s = await fetchSearchWithCont('science documentary explained', 28);
+          poolItems = s.items;
           if (s.token) sources.push({ endpoint: 'search', token: s.token });
         }
+        fallbackQueries.push('physics space documentary', 'history science deep dive');
       } else if (category === 'movies') {
-        const r = await fetchBrowseWithCont('UClgRkhTL3_hImCAmdLfDE4g', 28).catch(() => null);
+        const r = await fetchBrowseWithCont('UClgRkhTL3_hImCAmdLfDE4g', 60).catch(() => null);
         if (r && r.items.length >= 6) {
-          items = r.items;
+          poolItems = r.items;
           if (r.token) sources.push({ endpoint: 'browse', token: r.token });
         } else {
-          const s = await fetchSearchWithCont('official movie trailers 2026', 24);
-          items = s.items;
+          const s = await fetchSearchWithCont('official movie trailers 2026', 28);
+          poolItems = s.items;
           if (s.token) sources.push({ endpoint: 'search', token: s.token });
         }
+        fallbackQueries.push('official movie trailer 2026 hd', 'cinema film breakdown video essay', 'upcoming sci fi movie trailer');
       } else if (category === 'gaming') {
-        const s = await fetchSearchWithCont('gaming gameplay walkthrough highlights 2026', 24);
-        items = s.items;
-        if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        const [gHub, gSearch] = await Promise.allSettled([
+          fetchBrowseWithCont('UCOpNcN46UbXVtpKMrmU4Abg', 70),
+          fetchSearchWithCont('gaming gameplay walkthrough highlights 2026', 24),
+        ]);
+        poolItems = interleaveYouTubeLists(
+          [
+            gSearch.status === 'fulfilled' ? gSearch.value.items : [],
+            gHub.status === 'fulfilled' ? gHub.value.items : [],
+          ],
+          80
+        );
+        if (gSearch.status === 'fulfilled' && gSearch.value.token) sources.push({ endpoint: 'search', token: gSearch.value.token });
+        if (gHub.status === 'fulfilled' && gHub.value.token) sources.push({ endpoint: 'browse', token: gHub.value.token });
+        fallbackQueries.push('indie games trailer 2026', 'pc gaming gameplay 4k', 'esports tournament highlights');
       } else if (category === 'tech') {
-        const s = await fetchSearchWithCont('technology smartphone ai review 2026', 24);
-        items = s.items;
+        const s = await fetchSearchWithCont('technology smartphone ai review 2026', 28);
+        poolItems = s.items;
         if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        fallbackQueries.push(
+          'ai hardware laptop review 2026',
+          'software engineering programming explained',
+          'consumer electronics gadgets teardown'
+        );
       } else if (category === 'persian') {
-        const s = await fetchSearchWithCont('یوتیوب فارسی ویدیو جدید سرگرمی پادکست', 24, 'fa');
-        items = s.items;
+        const s = await fetchSearchWithCont('یوتیوب فارسی ویدیو جدید سرگرمی پادکست', 28, 'fa');
+        poolItems = s.items;
         if (s.token) sources.push({ endpoint: 'search', token: s.token });
+        fallbackQueries.push(
+          'ولاگ و سفر یوتیوبرهای فارسی',
+          'پادکست فارسی گفتگو جدید',
+          'بررسی تکنولوژی و موبایل فارسی',
+          'مستند علمی و تاریخی فارسی'
+        );
       } else if (category === 'trending') {
         const [r1, r2, r3] = await Promise.allSettled([
-          fetchSearchWithCont(hl === 'fa' ? 'ویدیو ترند فارسی یوتیوب' : 'viral trending videos today 2026', 14),
-          fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 12),
-          fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 12),
+          fetchSearchWithCont(hl === 'fa' ? 'ویدیو ترند فارسی یوتیوب' : 'viral trending videos today 2026', 20),
+          fetchBrowseWithCont('UC-9-kyTW8ZkZNDHQJ6FgpwQ', 40),
+          fetchBrowseWithCont('UCEgdi0XIXXZ-qJOFPf4JSKw', 40),
         ]);
-        items = interleaveYouTubeLists(
+        poolItems = interleaveYouTubeLists(
           [
             r1.status === 'fulfilled' ? r1.value.items : [],
             r2.status === 'fulfilled' ? r2.value.items : [],
             r3.status === 'fulfilled' ? r3.value.items : [],
           ],
-          28
+          72
         );
         if (r1.status === 'fulfilled' && r1.value.token) sources.push({ endpoint: 'search', token: r1.value.token });
         if (r2.status === 'fulfilled' && r2.value.token) sources.push({ endpoint: 'browse', token: r2.value.token });
         if (r3.status === 'fulfilled' && r3.value.token) sources.push({ endpoint: 'browse', token: r3.value.token });
+        pushBrowseSeeds(['UCYfdidRxbB8Qhf0Nx7ioOYw', 'UCOpNcN46UbXVtpKMrmU4Abg', 'UCBR8-60-B28hp2BmDPdntcQ']);
       } else {
         const seedBatches =
           hl === 'fa'
@@ -22766,42 +24550,57 @@ async function startServer() {
               ];
         const batch = bypassCache ? seedBatches[1] : seedBatches[0];
         const settled = await Promise.allSettled([
-          fetchSearchWithCont(batch[0], 12),
-          fetchSearchWithCont(batch[1], 12),
-          fetchSearchWithCont(batch[2], 12),
-          fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 10),
+          fetchSearchWithCont(batch[0], 18),
+          fetchSearchWithCont(batch[1], 18),
+          fetchSearchWithCont(batch[2], 18),
+          fetchBrowseWithCont('UCtFRv9O2AHqOZjjynzrv-xg', 40),
         ]);
-        items = interleaveYouTubeLists(
+        poolItems = interleaveYouTubeLists(
           settled.map((s) => (s.status === 'fulfilled' ? s.value.items : [])),
-          28
+          72
         );
         settled.forEach((s, idx) => {
           if (s.status === 'fulfilled' && s.value.token) {
             sources.push({ endpoint: idx === 3 ? 'browse' : 'search', token: s.value.token });
           }
         });
+        pushBrowseSeeds(['UC-9-kyTW8ZkZNDHQJ6FgpwQ', 'UCYfdidRxbB8Qhf0Nx7ioOYw', 'UCEgdi0XIXXZ-qJOFPf4JSKw', 'UCOpNcN46UbXVtpKMrmU4Abg']);
       }
 
-      if (items.length === 0) {
+      if (poolItems.length === 0) {
         const fallbackQuery =
-          category === 'persian'
-            ? 'یوتیوب فارسی'
-            : category === 'all'
-              ? 'popular videos 2026'
-              : `${category} videos`;
-        items = await searchYouTubeViaYtDlp(fallbackQuery, 18).catch(() => []);
+          mode === 'music'
+            ? category === 'persian'
+              ? 'آهنگ فارسی'
+              : `${category === 'all' ? 'popular' : category} music audio`
+            : category === 'persian'
+              ? 'یوتیوب فارسی'
+              : category === 'all'
+                ? 'popular videos 2026'
+                : `${category} videos`;
+        poolItems = await searchYouTubeViaYtDlp(fallbackQuery, 18).catch(() => []);
       }
 
+      if (mode === 'youtube') {
+        pushBrowseSeeds(collectChannelSeedsFromItems(poolItems, 6));
+      }
+
+      const items = poolItems.slice(0, PAGE_SIZE);
+      const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 96);
       const seenIds = new Set(items.map((it) => it.id));
       const nextCursor =
         items.length > 0
           ? saveYouTubePageCursor({
               kind: 'feed',
+              mode,
               hl: category === 'persian' ? 'fa' : hl,
               sources,
               seenIds,
               category,
               fallbackBatchIdx: 0,
+              pendingItems,
+              browseSeeds,
+              fallbackQueries,
             })
           : null;
 
@@ -22826,9 +24625,18 @@ async function startServer() {
   });
 
   app.get('/api/youtube/search', requireAuth, async (req: Request, res: Response) => {
+    const modeRaw = typeof req.query.mode === 'string' ? req.query.mode.trim().toLowerCase() : 'youtube';
+    const mode: 'youtube' | 'music' = modeRaw === 'music' ? 'music' : 'youtube';
     const cursorRaw = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
     const filterRaw = typeof req.query.filter === 'string' ? req.query.filter.trim().toLowerCase() : 'all';
-    const filter = filterRaw === 'videos' || filterRaw === 'shorts' || filterRaw === 'live' ? filterRaw : 'all';
+    const filter: 'all' | 'videos' | 'shorts' | 'live' | 'songs' =
+      mode === 'music'
+        ? filterRaw === 'songs' || filterRaw === 'videos'
+          ? filterRaw
+          : 'all'
+        : filterRaw === 'videos' || filterRaw === 'shorts' || filterRaw === 'live'
+          ? filterRaw
+          : 'all';
     const hlRaw = typeof req.query.hl === 'string' ? req.query.hl.trim().toLowerCase() : 'en';
     const hl = hlRaw === 'fa' || hlRaw === 'ru' || hlRaw === 'zh' ? hlRaw : 'en';
     const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -22845,34 +24653,141 @@ async function startServer() {
       }
 
       try {
-        let token = state.sources[0]?.token || null;
-        let items: YouTubeDiscoverItem[] = [];
-        for (let hop = 0; hop < 2 && token && items.length === 0; hop++) {
-          const data = await callInnerTubeJson('search', { continuation: token }, state.hl);
-          let extracted = extractYouTubeItemsFromInnerTube(data, 36);
-          if (state.filter === 'shorts') {
-            const onlyShorts = extracted.filter((v) => v.isShort);
-            if (onlyShorts.length > 0) extracted = onlyShorts;
-          } else if (state.filter === 'live') {
-            const onlyLive = extracted.filter((v) => v.isLive);
-            if (onlyLive.length > 0) extracted = onlyLive;
+        const PAGE_SIZE = 24;
+        const isMusicCursor = state.mode === 'music';
+        const nextSources: YouTubeContinuationSource[] = state.sources.map((s) => ({ ...s }));
+        const workingSeen = new Set(state.seenIds);
+        const remainingBrowseSeeds = [...(state.browseSeeds || [])];
+        const remainingFallbackQueries = [...(state.fallbackQueries || [])];
+        const collectedPool: YouTubeDiscoverItem[] = [];
+        const poolIds = new Set<string>();
+
+        const pushToPool = (list: YouTubeDiscoverItem[]) => {
+          for (const it of list) {
+            if (!it || !it.id || workingSeen.has(it.id) || poolIds.has(it.id)) continue;
+            poolIds.add(it.id);
+            collectedPool.push(it);
           }
-          items = extracted.filter((it) => !state.seenIds.has(it.id));
-          token = extractContinuationTokenFromInnerTube(data);
+        };
+
+        if (Array.isArray(state.pendingItems) && state.pendingItems.length > 0) {
+          pushToPool(state.pendingItems);
         }
 
-        const nextSeen = new Set(state.seenIds);
+        let token = nextSources[0]?.token || null;
+        for (let hop = 0; hop < 2 && token && collectedPool.length < PAGE_SIZE; hop++) {
+          try {
+            const data = isMusicCursor
+              ? await callYouTubeMusicInnerTubeJson('search', { continuation: token }, state.hl)
+              : await callInnerTubeJson('search', { continuation: token }, state.hl);
+            let extracted = isMusicCursor
+              ? extractYouTubeMusicItemsFromInnerTube(data, 36)
+              : extractYouTubeItemsFromInnerTube(data, 36);
+            if (!isMusicCursor && state.filter === 'shorts') {
+              const onlyShorts = extracted.filter((v) => v.isShort);
+              if (onlyShorts.length > 0) extracted = onlyShorts;
+            } else if (!isMusicCursor && state.filter === 'live') {
+              const onlyLive = extracted.filter((v) => v.isLive);
+              if (onlyLive.length > 0) extracted = onlyLive;
+            }
+            pushToPool(extracted);
+            const rawNextTok = isMusicCursor
+              ? extractMusicContinuationToken(data)
+              : extractContinuationTokenFromInnerTube(data);
+            token = rawNextTok && rawNextTok !== token ? rawNextTok : null;
+          } catch {
+            token = null;
+            break;
+          }
+        }
+        if (nextSources[0]) {
+          nextSources[0].token = token;
+        }
+
+        while (collectedPool.length < 14 && remainingFallbackQueries.length > 0) {
+          const fq = remainingFallbackQueries.shift()!;
+          try {
+            if (isMusicCursor) {
+              try {
+                const data = await callYouTubeMusicInnerTubeJson(
+                  'search',
+                  {
+                    query: fq,
+                    ...(state.filter === 'videos'
+                      ? { params: 'EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D' }
+                      : { params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D' }),
+                  },
+                  state.hl
+                );
+                pushToPool(extractYouTubeMusicItemsFromInnerTube(data, 24));
+              } catch {
+                const htmlData = await fetchYouTubeSearchJsonFallback(`${fq} audio`, undefined, state.hl);
+                const list = extractYouTubeItemsFromInnerTube(htmlData, 24).map((it) => ({
+                  ...it,
+                  url: `https://music.youtube.com/watch?v=${it.id}`,
+                  isShort: false,
+                }));
+                pushToPool(list);
+              }
+            } else {
+              const sp =
+                state.filter === 'videos'
+                  ? 'EgIQAQ%3D%3D'
+                  : state.filter === 'live'
+                    ? 'EgJAAQ%3D%3D'
+                    : undefined;
+              const htmlData = await fetchYouTubeSearchJsonFallback(
+                state.filter === 'shorts' ? `${fq} #shorts` : fq,
+                sp,
+                state.hl
+              );
+              let extracted = extractYouTubeItemsFromInnerTube(htmlData, 28);
+              if (state.filter === 'shorts') {
+                const onlyShorts = extracted.filter((v) => v.isShort);
+                if (onlyShorts.length > 0) extracted = onlyShorts;
+              } else if (state.filter === 'live') {
+                const onlyLive = extracted.filter((v) => v.isLive);
+                if (onlyLive.length > 0) extracted = onlyLive;
+              }
+              pushToPool(extracted);
+            }
+          } catch {
+            // Continue to next fallback query or browse seed
+          }
+        }
+
+        while (!isMusicCursor && collectedPool.length < 14 && remainingBrowseSeeds.length > 0) {
+          const cid = remainingBrowseSeeds.shift()!;
+          try {
+            const data = await callInnerTubeJson('browse', { browseId: cid, params: 'EgZ2aWRlb3PyBgQKAjoA' }, state.hl);
+            pushToPool(extractYouTubeItemsFromInnerTube(data, 24));
+          } catch {
+            // Ignore failed channel seed
+          }
+        }
+
+        const items = collectedPool.slice(0, PAGE_SIZE);
+        const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 72);
+
+        const nextSeen = new Set(workingSeen);
         for (const it of items) {
           nextSeen.add(it.id);
         }
 
-        const nextCursor = saveYouTubePageCursor({
-          kind: 'search',
-          hl: state.hl,
-          sources: token ? [{ endpoint: 'search', token }] : [],
-          seenIds: nextSeen,
-          filter: state.filter,
-        });
+        const nextCursor =
+          items.length > 0
+            ? saveYouTubePageCursor({
+                kind: 'search',
+                mode: state.mode || mode,
+                hl: state.hl,
+                sources: token ? [{ endpoint: 'search', token }] : [],
+                seenIds: nextSeen,
+                filter: state.filter,
+                pendingItems: nextPending,
+                browseSeeds: remainingBrowseSeeds,
+                fallbackQueries: remainingFallbackQueries,
+              })
+            : null;
 
         res.json({
           items,
@@ -22895,7 +24810,7 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${query.toLowerCase()}::${filter}::${hl}`;
+    const cacheKey = `${mode}::${query.toLowerCase()}::${filter}::${hl}`;
     const cached = youtubeSearchCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'search').state : null;
@@ -22913,55 +24828,104 @@ async function startServer() {
     }
 
     try {
-      let items: YouTubeDiscoverItem[] = [];
+      const PAGE_SIZE = 24;
+      let poolItems: YouTubeDiscoverItem[] = [];
       let channels: YouTubeChannelSummary[] = [];
       let source = 'innertube';
       let continuationToken: string | null = null;
-      try {
-        const payload: Record<string, unknown> = {
-          query: filter === 'shorts' ? `${query} #shorts` : query,
-        };
-        if (filter === 'videos') payload.params = 'EgIQAQ%3D%3D';
-        else if (filter === 'live') payload.params = 'EgJAAQ%3D%3D';
+      const fallbackQueries =
+        mode === 'music'
+          ? [`${query} live`, `${query} remix`, `${query} top songs`]
+          : [`${query} 2026`, `${query} full`, `${query} best`];
 
-        const data = await callInnerTubeJson('search', payload, hl);
-        const searchRoot =
-          (
-            data.contents as {
-              twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
-            } | undefined
-          )?.twoColumnSearchResultsRenderer?.primaryContents || data;
-        items = extractYouTubeItemsFromInnerTube(data, 36);
-        continuationToken = extractContinuationTokenFromInnerTube(searchRoot);
-        if (filter === 'all') {
-          channels = extractChannelSummariesFromSearch(data, 4);
-        }
-        if (filter === 'shorts') {
-          const onlyShorts = items.filter((v) => v.isShort);
-          if (onlyShorts.length > 0) items = onlyShorts;
-        } else if (filter === 'live') {
-          const onlyLive = items.filter((v) => v.isLive);
-          if (onlyLive.length > 0) items = onlyLive;
+      try {
+        if (mode === 'music') {
+          const payload: Record<string, unknown> = { query };
+          if (filter === 'songs') payload.params = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+          else if (filter === 'videos') payload.params = 'EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D';
+
+          try {
+            const data = await callYouTubeMusicInnerTubeJson('search', payload, hl);
+            poolItems = extractYouTubeMusicItemsFromInnerTube(data, 40);
+            continuationToken = extractMusicContinuationToken(data);
+            if (filter === 'all') {
+              channels = extractYouTubeMusicArtistsFromSearch(data, 4);
+            }
+            if (poolItems.length < 6 && filter === 'all') {
+              const songsData = await callYouTubeMusicInnerTubeJson(
+                'search',
+                { query, params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D' },
+                hl
+              ).catch(() => null);
+              if (songsData) {
+                const extraTracks = extractYouTubeMusicItemsFromInnerTube(songsData, 28);
+                const existingIds = new Set(poolItems.map((x) => x.id));
+                poolItems = [...poolItems, ...extraTracks.filter((x) => !existingIds.has(x.id))].slice(0, 40);
+                if (!continuationToken) {
+                  continuationToken = extractMusicContinuationToken(songsData);
+                }
+              }
+            }
+          } catch {
+            const htmlData = await fetchYouTubeSearchJsonFallback(`${query} official audio`, undefined, hl);
+            poolItems = extractYouTubeItemsFromInnerTube(htmlData, 36).map((it) => ({
+              ...it,
+              url: `https://music.youtube.com/watch?v=${it.id}`,
+              isShort: false,
+            }));
+          }
+        } else {
+          const searchQ = filter === 'shorts' ? `${query} #shorts` : query;
+          const searchParams =
+            filter === 'videos' ? 'EgIQAQ%3D%3D' : filter === 'live' ? 'EgJAAQ%3D%3D' : undefined;
+
+          const data = await fetchYouTubeSearchJsonFallback(searchQ, searchParams, hl);
+          const searchRoot =
+            (
+              data.contents as {
+                twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
+              } | undefined
+            )?.twoColumnSearchResultsRenderer?.primaryContents || data;
+          poolItems = extractYouTubeItemsFromInnerTube(data, 40);
+          continuationToken = extractContinuationTokenFromInnerTube(searchRoot);
+          if (filter === 'all') {
+            channels = extractChannelSummariesFromSearch(data, 4);
+          }
+          if (filter === 'shorts') {
+            const onlyShorts = poolItems.filter((v) => v.isShort);
+            if (onlyShorts.length > 0) poolItems = onlyShorts;
+          } else if (filter === 'live') {
+            const onlyLive = poolItems.filter((v) => v.isLive);
+            if (onlyLive.length > 0) poolItems = onlyLive;
+          }
         }
       } catch {
         source = 'yt-dlp';
-        items = await searchYouTubeViaYtDlp(query, 20);
+        poolItems = await searchYouTubeViaYtDlp(mode === 'music' ? `${query} audio` : query, 20);
       }
 
-      if (items.length === 0) {
+      if (poolItems.length === 0) {
         source = 'yt-dlp';
-        items = await searchYouTubeViaYtDlp(query, 20).catch(() => []);
+        poolItems = await searchYouTubeViaYtDlp(mode === 'music' ? `${query} audio` : query, 20).catch(() => []);
         continuationToken = null;
       }
 
+      const items = poolItems.slice(0, PAGE_SIZE);
+      const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 72);
+      const browseSeeds = mode === 'youtube' ? collectChannelSeedsFromItems(poolItems, 4) : [];
+
       const nextCursor =
-        continuationToken && items.length > 0
+        items.length > 0
           ? saveYouTubePageCursor({
               kind: 'search',
+              mode,
               hl,
-              sources: [{ endpoint: 'search', token: continuationToken }],
+              sources: continuationToken ? [{ endpoint: 'search', token: continuationToken }] : [],
               seenIds: new Set(items.map((it) => it.id)),
               filter,
+              pendingItems,
+              browseSeeds,
+              fallbackQueries,
             })
           : null;
 
@@ -23028,30 +24992,68 @@ async function startServer() {
       }
 
       try {
+        const PAGE_SIZE = 20;
         const endpoint = state.sources[0]?.endpoint || 'next';
         let token = state.sources[0]?.token || null;
-        let items: YouTubeDiscoverItem[] = [];
-        for (let hop = 0; hop < 2 && token && items.length === 0; hop++) {
-          const data = await callInnerTubeJson(endpoint, { continuation: token }, state.hl);
-          const extracted = extractYouTubeItemsFromInnerTube(data, 24).filter(
-            (v) => v.id !== state.videoId && !state.seenIds.has(v.id)
-          );
-          items = extracted;
-          token = extractContinuationTokenFromInnerTube(data);
+        const workingSeen = new Set(state.seenIds);
+        const remainingBrowseSeeds = [...(state.browseSeeds || [])];
+        const collectedPool: YouTubeDiscoverItem[] = [];
+        const poolIds = new Set<string>();
+
+        const pushToPool = (list: YouTubeDiscoverItem[]) => {
+          for (const it of list) {
+            if (!it || !it.id || it.id === state.videoId || workingSeen.has(it.id) || poolIds.has(it.id)) continue;
+            poolIds.add(it.id);
+            collectedPool.push(it);
+          }
+        };
+
+        if (Array.isArray(state.pendingItems) && state.pendingItems.length > 0) {
+          pushToPool(state.pendingItems);
         }
 
-        const nextSeen = new Set(state.seenIds);
+        for (let hop = 0; hop < 2 && token && collectedPool.length < PAGE_SIZE; hop++) {
+          try {
+            const data = await callInnerTubeJson(endpoint, { continuation: token }, state.hl);
+            pushToPool(extractYouTubeItemsFromInnerTube(data, 24));
+            const rawNextTok = extractContinuationTokenFromInnerTube(data);
+            token = rawNextTok && rawNextTok !== token ? rawNextTok : null;
+          } catch {
+            token = null;
+            break;
+          }
+        }
+
+        while (collectedPool.length < 12 && remainingBrowseSeeds.length > 0) {
+          const cid = remainingBrowseSeeds.shift()!;
+          try {
+            const data = await callInnerTubeJson('browse', { browseId: cid, params: 'EgZ2aWRlb3PyBgQKAjoA' }, state.hl);
+            pushToPool(extractYouTubeItemsFromInnerTube(data, 24));
+          } catch {
+            // Continue to next channel seed
+          }
+        }
+
+        const items = collectedPool.slice(0, PAGE_SIZE);
+        const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 60);
+
+        const nextSeen = new Set(workingSeen);
         for (const it of items) {
           nextSeen.add(it.id);
         }
 
-        const nextCursor = saveYouTubePageCursor({
-          kind: 'related',
-          hl: state.hl,
-          sources: token ? [{ endpoint, token }] : [],
-          seenIds: nextSeen,
-          videoId: state.videoId,
-        });
+        const nextCursor =
+          items.length > 0
+            ? saveYouTubePageCursor({
+                kind: 'related',
+                hl: state.hl,
+                sources: token ? [{ endpoint, token }] : [],
+                seenIds: nextSeen,
+                videoId: state.videoId,
+                pendingItems: nextPending,
+                browseSeeds: remainingBrowseSeeds,
+              })
+            : null;
 
         res.json({ items, details: null, nextCursor, hasMore: Boolean(nextCursor) });
       } catch (err) {
@@ -23075,18 +25077,20 @@ async function startServer() {
     }
 
     try {
-      const [data, playerData] = await Promise.all([
+      const PAGE_SIZE = 20;
+      const [nextRaw, playerData] = await Promise.all([
         callInnerTubeJson('next', { videoId }, hl).catch(() => null),
         callInnerTubeJson('player', { videoId }, hl).catch(() => null),
       ]);
+      const data = nextRaw || (await fetchYouTubeWatchHtmlData(videoId, hl));
       const secondaryRoot =
         (
           data?.contents as {
             twoColumnWatchNextResults?: { secondaryResults?: unknown };
           } | undefined
         )?.twoColumnWatchNextResults?.secondaryResults || data;
-      let items = secondaryRoot
-        ? extractYouTubeItemsFromInnerTube(secondaryRoot, 24).filter((v) => v.id !== videoId)
+      let poolItems = secondaryRoot
+        ? extractYouTubeItemsFromInnerTube(secondaryRoot, 60).filter((v) => v.id !== videoId)
         : [];
       let continuationToken = secondaryRoot ? extractContinuationTokenFromInnerTube(secondaryRoot) : null;
       let continuationEndpoint: 'next' | 'search' = 'next';
@@ -23169,12 +25173,13 @@ async function startServer() {
           ...(availableQualities.length > 0 ? { availableQualities } : {}),
         };
       }
-      if (items.length === 0 && (vd?.title || vd?.author)) {
-        const searchQ = [vd?.author, vd?.title].filter(Boolean).join(' ').slice(0, 80);
+      if (poolItems.length === 0 && (vd?.title || vd?.author || details?.title)) {
+        const searchQ = [vd?.author || details?.channelName, vd?.title || details?.title]
+          .filter(Boolean)
+          .join(' ')
+          .slice(0, 80);
         if (searchQ) {
-          const searchData = await callInnerTubeJson('search', { query: searchQ, params: 'EgIQAQ%3D%3D' }, hl).catch(
-            () => null
-          );
+          const searchData = await fetchYouTubeSearchJsonFallback(searchQ, 'EgIQAQ%3D%3D', hl).catch(() => null);
           if (searchData) {
             const searchRoot =
               (
@@ -23182,21 +25187,30 @@ async function startServer() {
                   twoColumnSearchResultsRenderer?: { primaryContents?: unknown };
                 } | undefined
               )?.twoColumnSearchResultsRenderer?.primaryContents || searchData;
-            items = extractYouTubeItemsFromInnerTube(searchData, 16).filter((v) => v.id !== videoId);
+            poolItems = extractYouTubeItemsFromInnerTube(searchData, 28).filter((v) => v.id !== videoId);
             continuationToken = extractContinuationTokenFromInnerTube(searchRoot);
             continuationEndpoint = 'search';
           }
         }
       }
 
+      const items = poolItems.slice(0, PAGE_SIZE);
+      const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 60);
+      const browseSeeds = collectChannelSeedsFromItems(poolItems, 6);
+      if (playerChannelId && !browseSeeds.includes(playerChannelId)) {
+        browseSeeds.unshift(playerChannelId);
+      }
+
       const nextCursor =
-        continuationToken && items.length > 0
+        items.length > 0
           ? saveYouTubePageCursor({
               kind: 'related',
               hl,
-              sources: [{ endpoint: continuationEndpoint, token: continuationToken }],
+              sources: continuationToken ? [{ endpoint: continuationEndpoint, token: continuationToken }] : [],
               seenIds: new Set([videoId, ...items.map((it) => it.id)]),
               videoId,
+              pendingItems,
+              browseSeeds,
             })
           : null;
 
@@ -23342,7 +25356,8 @@ async function startServer() {
           const data = await callInnerTubeJson('browse', { continuation: token }, state.hl);
           const extracted = extractYouTubeItemsFromInnerTube(data, 36, src?.channelFallback);
           videos = extracted.filter((v) => !state.seenIds.has(v.id));
-          token = extractContinuationTokenFromInnerTube(data);
+          const rawNextTok = extractContinuationTokenFromInnerTube(data);
+          token = rawNextTok && rawNextTok !== token ? rawNextTok : null;
         }
 
         const nextSeen = new Set(state.seenIds);
@@ -23350,14 +25365,17 @@ async function startServer() {
           nextSeen.add(v.id);
         }
 
-        const nextCursor = saveYouTubePageCursor({
-          kind: 'channel',
-          hl: state.hl,
-          sources: token
-            ? [{ endpoint: 'browse', token, channelFallback: src?.channelFallback }]
-            : [],
-          seenIds: nextSeen,
-        });
+        const nextCursor =
+          videos.length > 0
+            ? saveYouTubePageCursor({
+                kind: 'channel',
+                hl: state.hl,
+                sources: token
+                  ? [{ endpoint: 'browse', token, channelFallback: src?.channelFallback }]
+                  : [],
+                seenIds: nextSeen,
+              })
+            : null;
 
         res.json({ channel: null, videos, tab, nextCursor, hasMore: Boolean(nextCursor) });
       } catch (err) {
@@ -23391,11 +25409,7 @@ async function startServer() {
       }
 
       if (!resolvedChannelId && rawNameQuery) {
-        const searchData = await callInnerTubeJson(
-          'search',
-          { query: rawNameQuery, params: 'EgIQAg%3D%3D' },
-          hl
-        ).catch(() => null);
+        const searchData = await fetchYouTubeSearchJsonFallback(rawNameQuery, 'EgIQAg%3D%3D', hl).catch(() => null);
         if (searchData) {
           const matches = extractChannelSummariesFromSearch(searchData, 1);
           if (matches[0]?.channelId) {

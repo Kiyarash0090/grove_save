@@ -27,6 +27,9 @@ import {
 } from 'lucide-react';
 import type { AppLanguage, TranslationDict } from '../i18n';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
+import { useMusicPlayer, type MusicTrack } from '../contexts/MusicPlayerContext';
+import { LottieIcon } from './LottieIcon';
+import { LOTTIE_ANALYZING_ORBIT, LOTTIE_EMPTY_MEDIA } from '../utils/lottieAnimations';
 
 export interface YouTubeVideoItem {
   id: string;
@@ -107,6 +110,8 @@ function parseDurationTextToSeconds(text: string | null | undefined): number | n
   return total > 0 ? total : null;
 }
 
+export type YouTubePlatformMode = 'youtube' | 'music';
+
 type CategoryId =
   | 'all'
   | 'followed'
@@ -118,16 +123,41 @@ type CategoryId =
   | 'news'
   | 'sports'
   | 'learning'
-  | 'movies';
+  | 'movies'
+  | 'pop'
+  | 'hiphop'
+  | 'electronic'
+  | 'rock'
+  | 'lofi'
+  | 'classical';
 
-type SearchFilterId = 'all' | 'videos' | 'shorts' | 'live';
+type SearchFilterId = 'all' | 'videos' | 'shorts' | 'live' | 'songs';
 type ChannelTabId = 'videos' | 'shorts' | 'live';
+
+const YOUTUBE_ONLY_CATEGORIES = new Set<CategoryId>([
+  'gaming',
+  'tech',
+  'news',
+  'sports',
+  'learning',
+  'movies',
+]);
+
+const MUSIC_ONLY_CATEGORIES = new Set<CategoryId>([
+  'pop',
+  'hiphop',
+  'electronic',
+  'rock',
+  'lofi',
+  'classical',
+]);
 
 interface YouTubeViewProps {
   t: TranslationDict;
   language: AppLanguage;
   apiBase: string;
   defaultQuality: string;
+  platformMode?: YouTubePlatformMode;
   isAuthenticated?: boolean;
   isAdmin?: boolean;
   authLoading?: boolean;
@@ -136,6 +166,16 @@ interface YouTubeViewProps {
   onOpenInDownloader: (url: string) => void;
   onPushBackOverlay?: (onClose: () => void) => void;
   onPopBackOverlay?: () => void;
+  externalWatchRequest?: { video: YouTubeVideoItem; nonce: number } | null;
+  onExternalWatchConsumed?: () => void;
+  externalChannelRequest?: {
+    channelId?: string | null;
+    videoId?: string | null;
+    channelName: string;
+    channelVerified?: boolean;
+    nonce: number;
+  } | null;
+  onExternalChannelConsumed?: () => void;
 }
 
 const RECENT_SEARCHES_KEY = 'grove_yt_recent_searches';
@@ -194,11 +234,22 @@ export const YouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-5
   </svg>
 );
 
+export const YouTubeMusicIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M12 1.25A10.75 10.75 0 1 0 12 22.75A10.75 10.75 0 1 0 12 1.25ZM12 5.25A6.75 6.75 0 1 0 12 18.75A6.75 6.75 0 1 0 12 5.25ZM12 6.55A5.45 5.45 0 1 0 12 17.45A5.45 5.45 0 1 0 12 6.55ZM10.1 8.85L15.65 12L10.1 15.15V8.85Z"
+    />
+  </svg>
+);
+
 export const YouTubeView: React.FC<YouTubeViewProps> = ({
   t,
   language,
   apiBase,
   defaultQuality,
+  platformMode = 'youtube',
   isAuthenticated = false,
   isAdmin = false,
   authLoading = false,
@@ -207,7 +258,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   onOpenInDownloader,
   onPushBackOverlay,
   onPopBackOverlay,
+  externalWatchRequest = null,
+  onExternalWatchConsumed,
+  externalChannelRequest = null,
+  onExternalChannelConsumed,
 }) => {
+  const isMusicMode = platformMode === 'music';
+  const prevPlatformModeRef = useRef<YouTubePlatformMode>(platformMode);
+  const {
+    currentTrack: activeMusicTrack,
+    isPlaying: isMusicPlaying,
+    playTrack: playMusicTrack,
+    openExpanded: openMusicPlayerExpanded,
+    togglePlayPause: toggleMusicPlayPause,
+  } = useMusicPlayer();
   const [category, setCategory] = useState<CategoryId>('all');
   const [feedItems, setFeedItems] = useState<YouTubeVideoItem[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
@@ -292,6 +356,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const channelLoadingMoreRef = useRef(false);
   const relatedLoadingMoreRef = useRef(false);
 
+  const feedAutoPausedRef = useRef(false);
+  const searchAutoPausedRef = useRef(false);
+  const channelAutoPausedRef = useRef(false);
+  const relatedAutoPausedRef = useRef(false);
+
+  const feedItemsRef = useRef<YouTubeVideoItem[]>(feedItems);
+  feedItemsRef.current = feedItems;
+  const searchItemsRef = useRef<YouTubeVideoItem[]>(searchItems);
+  searchItemsRef.current = searchItems;
+  const channelVideosRef = useRef<YouTubeVideoItem[]>(channelVideos);
+  channelVideosRef.current = channelVideos;
+  const relatedVideosRef = useRef<YouTubeVideoItem[]>(relatedVideos);
+  relatedVideosRef.current = relatedVideos;
+
   const feedOrSearchSentinelRef = useRef<HTMLDivElement | null>(null);
   const channelSentinelRef = useRef<HTMLDivElement | null>(null);
   const relatedSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -301,8 +379,33 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     [followedChannels]
   );
 
-  const categoriesList: Array<{ id: CategoryId; label: string }> =
-    language === 'fa'
+  const categoriesList: Array<{ id: CategoryId; label: string }> = isMusicMode
+    ? language === 'fa'
+      ? [
+          { id: 'all', label: t.youtubeCategories.all },
+          { id: 'followed', label: t.youtubeFollowedTab },
+          { id: 'persian', label: t.youtubeCategories.persian },
+          { id: 'trending', label: t.youtubeCategories.trending },
+          { id: 'pop', label: t.youtubeMusicCategories.pop },
+          { id: 'hiphop', label: t.youtubeMusicCategories.hiphop },
+          { id: 'electronic', label: t.youtubeMusicCategories.electronic },
+          { id: 'rock', label: t.youtubeMusicCategories.rock },
+          { id: 'lofi', label: t.youtubeMusicCategories.lofi },
+          { id: 'classical', label: t.youtubeMusicCategories.classical },
+        ]
+      : [
+          { id: 'all', label: t.youtubeCategories.all },
+          { id: 'followed', label: t.youtubeFollowedTab },
+          { id: 'trending', label: t.youtubeCategories.trending },
+          { id: 'pop', label: t.youtubeMusicCategories.pop },
+          { id: 'hiphop', label: t.youtubeMusicCategories.hiphop },
+          { id: 'electronic', label: t.youtubeMusicCategories.electronic },
+          { id: 'rock', label: t.youtubeMusicCategories.rock },
+          { id: 'lofi', label: t.youtubeMusicCategories.lofi },
+          { id: 'classical', label: t.youtubeMusicCategories.classical },
+          { id: 'persian', label: t.youtubeCategories.persian },
+        ]
+    : language === 'fa'
       ? [
           { id: 'all', label: t.youtubeCategories.all },
           { id: 'followed', label: t.youtubeFollowedTab },
@@ -374,16 +477,18 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       }
       const seq = ++feedReqSeqRef.current;
       feedLoadingMoreRef.current = false;
+      feedAutoPausedRef.current = false;
       setFeedLoadingMore(false);
       setFeedCursor(null);
       setFeedHasMore(false);
       setFeedLoading(true);
       setFeedError(null);
+      const loadErrMsg = isMusicMode ? t.youtubeMusicLoadError : t.youtubeLoadError;
       try {
         const res = await fetch(
-          `${apiBase}/api/youtube/feed?category=${encodeURIComponent(cat)}&hl=${encodeURIComponent(language)}${
-            refresh ? '&refresh=1' : ''
-          }`,
+          `${apiBase}/api/youtube/feed?category=${encodeURIComponent(cat)}&mode=${encodeURIComponent(
+            platformMode
+          )}&hl=${encodeURIComponent(language)}${refresh ? '&refresh=1' : ''}`,
           {
             credentials: 'include',
             headers: buildAuthHeaders(),
@@ -397,7 +502,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         };
         if (seq !== feedReqSeqRef.current) return;
         if (!res.ok) {
-          throw new Error(data.error || t.youtubeLoadError);
+          throw new Error(data.error || loadErrMsg);
         }
         setFeedItems(Array.isArray(data.items) ? data.items : []);
         const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
@@ -405,28 +510,43 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         setFeedHasMore(Boolean(data.hasMore && nextCur));
       } catch {
         if (seq !== feedReqSeqRef.current) return;
-        setFeedError(t.youtubeLoadError);
+        setFeedError(loadErrMsg);
       } finally {
         if (seq === feedReqSeqRef.current) {
           setFeedLoading(false);
         }
       }
     },
-    [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
+    [
+      apiBase,
+      buildAuthHeaders,
+      isAuthenticated,
+      isMusicMode,
+      language,
+      platformMode,
+      t.youtubeLoadError,
+      t.youtubeMusicLoadError,
+    ]
   );
 
-  const loadMoreFeed = useCallback(async () => {
+  const loadMoreFeed = useCallback(async (manual = false) => {
     if (!isAuthenticated || category === 'followed' || !feedCursor || !feedHasMore || feedLoadingMoreRef.current) {
       return;
+    }
+    if (!manual && feedAutoPausedRef.current) {
+      return;
+    }
+    if (manual) {
+      feedAutoPausedRef.current = false;
     }
     const seq = feedReqSeqRef.current;
     feedLoadingMoreRef.current = true;
     setFeedLoadingMore(true);
     try {
       const res = await fetch(
-        `${apiBase}/api/youtube/feed?category=${encodeURIComponent(category)}&hl=${encodeURIComponent(
-          language
-        )}&cursor=${encodeURIComponent(feedCursor)}`,
+        `${apiBase}/api/youtube/feed?category=${encodeURIComponent(category)}&mode=${encodeURIComponent(
+          platformMode
+        )}&hl=${encodeURIComponent(language)}&cursor=${encodeURIComponent(feedCursor)}`,
         {
           credentials: 'include',
           headers: buildAuthHeaders(),
@@ -446,21 +566,27 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       };
       if (seq !== feedReqSeqRef.current) return;
       const incoming = Array.isArray(data.items) ? data.items : [];
-      if (incoming.length > 0) {
-        setFeedItems((prev) => mergeUniqueVideos(prev, incoming));
+      const existingIds = new Set(feedItemsRef.current.map((v) => v.id));
+      const newUnique = incoming.filter((v) => v && v.id && !existingIds.has(v.id));
+      if (newUnique.length > 0) {
+        setFeedItems((prev) => mergeUniqueVideos(prev, newUnique));
       }
       const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
-      setFeedCursor(nextCur);
-      setFeedHasMore(Boolean(data.hasMore && nextCur));
+      const hasNext = Boolean(data.hasMore && nextCur && newUnique.length > 0);
+      setFeedCursor(hasNext ? nextCur : null);
+      setFeedHasMore(hasNext);
     } catch {
-      // Allow retry via fallback button if transient network hiccup occurred
+      // Pause auto-observer on transient network error; user can retry via Load More button
+      if (seq === feedReqSeqRef.current) {
+        feedAutoPausedRef.current = true;
+      }
     } finally {
       feedLoadingMoreRef.current = false;
       if (seq === feedReqSeqRef.current) {
         setFeedLoadingMore(false);
       }
     }
-  }, [apiBase, buildAuthHeaders, category, feedCursor, feedHasMore, isAuthenticated, language]);
+  }, [apiBase, buildAuthHeaders, category, feedCursor, feedHasMore, isAuthenticated, language, platformMode]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -472,6 +598,10 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       searchLoadingMoreRef.current = false;
       channelLoadingMoreRef.current = false;
       relatedLoadingMoreRef.current = false;
+      feedAutoPausedRef.current = false;
+      searchAutoPausedRef.current = false;
+      channelAutoPausedRef.current = false;
+      relatedAutoPausedRef.current = false;
       setFeedItems([]);
       setFeedCursor(null);
       setFeedHasMore(false);
@@ -503,8 +633,47 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     void fetchFollowedChannels();
   }, [isAuthenticated, fetchFollowedChannels]);
 
+  // Reset active browse/search state cleanly when switching between YouTube and YouTube Music
+  useEffect(() => {
+    if (prevPlatformModeRef.current === platformMode) return;
+    prevPlatformModeRef.current = platformMode;
+    feedReqSeqRef.current += 1;
+    searchReqSeqRef.current += 1;
+    channelReqSeqRef.current += 1;
+    relatedReqSeqRef.current += 1;
+    feedLoadingMoreRef.current = false;
+    searchLoadingMoreRef.current = false;
+    channelLoadingMoreRef.current = false;
+    relatedLoadingMoreRef.current = false;
+    feedAutoPausedRef.current = false;
+    searchAutoPausedRef.current = false;
+    channelAutoPausedRef.current = false;
+    relatedAutoPausedRef.current = false;
+    setActiveQuery(null);
+    setSearchInput('');
+    setSearchItems([]);
+    setSearchChannels([]);
+    setSearchCursor(null);
+    setSearchHasMore(false);
+    setSearchLoadingMore(false);
+    setSearchError(null);
+    setFeedItems([]);
+    setFeedCursor(null);
+    setFeedHasMore(false);
+    setFeedLoadingMore(false);
+    setFeedError(null);
+    setWatchingVideo(null);
+    setActiveChannelSeed(null);
+    setDropdownOpen(false);
+    setCategory('all');
+    setSearchFilter('all');
+  }, [platformMode]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
+    if ((isMusicMode && YOUTUBE_ONLY_CATEGORIES.has(category)) || (!isMusicMode && MUSIC_ONLY_CATEGORIES.has(category))) {
+      return;
+    }
     if (category === 'followed') {
       setFeedLoading(false);
       setFeedError(null);
@@ -514,13 +683,14 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       return;
     }
     void fetchFeed(category, false);
-  }, [category, fetchFeed, fetchFollowedChannels, isAuthenticated]);
+  }, [category, fetchFeed, fetchFollowedChannels, isAuthenticated, isMusicMode]);
 
   const fetchChannelPage = useCallback(
     async (seed: ChannelSeed, tab: ChannelTabId) => {
       if (!isAuthenticated) return;
       const seq = ++channelReqSeqRef.current;
       channelLoadingMoreRef.current = false;
+      channelAutoPausedRef.current = false;
       setChannelLoadingMore(false);
       setChannelCursor(null);
       setChannelHasMore(false);
@@ -567,9 +737,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     [apiBase, buildAuthHeaders, isAuthenticated, language, t.youtubeChannelLoadError]
   );
 
-  const loadMoreChannel = useCallback(async () => {
+  const loadMoreChannel = useCallback(async (manual = false) => {
     if (!isAuthenticated || !channelCursor || !channelHasMore || channelLoadingMoreRef.current) {
       return;
+    }
+    if (!manual && channelAutoPausedRef.current) {
+      return;
+    }
+    if (manual) {
+      channelAutoPausedRef.current = false;
     }
     const seq = channelReqSeqRef.current;
     channelLoadingMoreRef.current = true;
@@ -598,14 +774,19 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       };
       if (seq !== channelReqSeqRef.current) return;
       const incoming = Array.isArray(data.videos) ? data.videos : [];
-      if (incoming.length > 0) {
-        setChannelVideos((prev) => mergeUniqueVideos(prev, incoming));
+      const existingIds = new Set(channelVideosRef.current.map((v) => v.id));
+      const newUnique = incoming.filter((v) => v && v.id && !existingIds.has(v.id));
+      if (newUnique.length > 0) {
+        setChannelVideos((prev) => mergeUniqueVideos(prev, newUnique));
       }
       const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
-      setChannelCursor(nextCur);
-      setChannelHasMore(Boolean(data.hasMore && nextCur));
+      const hasNext = Boolean(data.hasMore && nextCur && newUnique.length > 0);
+      setChannelCursor(hasNext ? nextCur : null);
+      setChannelHasMore(hasNext);
     } catch {
-      // Allow manual retry
+      if (seq === channelReqSeqRef.current) {
+        channelAutoPausedRef.current = true;
+      }
     } finally {
       channelLoadingMoreRef.current = false;
       if (seq === channelReqSeqRef.current) {
@@ -744,6 +925,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       if (!q) {
         searchReqSeqRef.current += 1;
         searchLoadingMoreRef.current = false;
+        searchAutoPausedRef.current = false;
         setActiveQuery(null);
         setSearchChannels([]);
         setSearchCursor(null);
@@ -753,6 +935,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       }
       const seq = ++searchReqSeqRef.current;
       searchLoadingMoreRef.current = false;
+      searchAutoPausedRef.current = false;
       setSearchLoadingMore(false);
       setSearchCursor(null);
       setSearchHasMore(false);
@@ -772,11 +955,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
       setSearchLoading(true);
       setSearchError(null);
+      const searchErrMsg = isMusicMode ? t.youtubeMusicLoadError : t.youtubeLoadError;
       try {
         const res = await fetch(
           `${apiBase}/api/youtube/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(
             filter
-          )}&hl=${encodeURIComponent(language)}`,
+          )}&mode=${encodeURIComponent(platformMode)}&hl=${encodeURIComponent(language)}`,
           {
             credentials: 'include',
             headers: buildAuthHeaders(),
@@ -791,7 +975,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         };
         if (seq !== searchReqSeqRef.current) return;
         if (!res.ok) {
-          throw new Error(data.error || t.youtubeLoadError);
+          throw new Error(data.error || searchErrMsg);
         }
         setSearchItems(Array.isArray(data.items) ? data.items : []);
         setSearchChannels(Array.isArray(data.channels) ? data.channels : []);
@@ -800,19 +984,34 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         setSearchHasMore(Boolean(data.hasMore && nextCur));
       } catch {
         if (seq !== searchReqSeqRef.current) return;
-        setSearchError(t.youtubeLoadError);
+        setSearchError(searchErrMsg);
       } finally {
         if (seq === searchReqSeqRef.current) {
           setSearchLoading(false);
         }
       }
     },
-    [apiBase, language, t.youtubeLoadError, isAuthenticated, buildAuthHeaders]
+    [
+      apiBase,
+      buildAuthHeaders,
+      isAuthenticated,
+      isMusicMode,
+      language,
+      platformMode,
+      t.youtubeLoadError,
+      t.youtubeMusicLoadError,
+    ]
   );
 
-  const loadMoreSearch = useCallback(async () => {
+  const loadMoreSearch = useCallback(async (manual = false) => {
     if (!isAuthenticated || !activeQuery || !searchCursor || !searchHasMore || searchLoadingMoreRef.current) {
       return;
+    }
+    if (!manual && searchAutoPausedRef.current) {
+      return;
+    }
+    if (manual) {
+      searchAutoPausedRef.current = false;
     }
     const seq = searchReqSeqRef.current;
     searchLoadingMoreRef.current = true;
@@ -821,7 +1020,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       const res = await fetch(
         `${apiBase}/api/youtube/search?q=${encodeURIComponent(activeQuery)}&filter=${encodeURIComponent(
           searchFilter
-        )}&hl=${encodeURIComponent(language)}&cursor=${encodeURIComponent(searchCursor)}`,
+        )}&mode=${encodeURIComponent(platformMode)}&hl=${encodeURIComponent(language)}&cursor=${encodeURIComponent(
+          searchCursor
+        )}`,
         {
           credentials: 'include',
           headers: buildAuthHeaders(),
@@ -841,21 +1042,36 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       };
       if (seq !== searchReqSeqRef.current) return;
       const incoming = Array.isArray(data.items) ? data.items : [];
-      if (incoming.length > 0) {
-        setSearchItems((prev) => mergeUniqueVideos(prev, incoming));
+      const existingIds = new Set(searchItemsRef.current.map((v) => v.id));
+      const newUnique = incoming.filter((v) => v && v.id && !existingIds.has(v.id));
+      if (newUnique.length > 0) {
+        setSearchItems((prev) => mergeUniqueVideos(prev, newUnique));
       }
       const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
-      setSearchCursor(nextCur);
-      setSearchHasMore(Boolean(data.hasMore && nextCur));
+      const hasNext = Boolean(data.hasMore && nextCur && newUnique.length > 0);
+      setSearchCursor(hasNext ? nextCur : null);
+      setSearchHasMore(hasNext);
     } catch {
-      // Allow retry
+      if (seq === searchReqSeqRef.current) {
+        searchAutoPausedRef.current = true;
+      }
     } finally {
       searchLoadingMoreRef.current = false;
       if (seq === searchReqSeqRef.current) {
         setSearchLoadingMore(false);
       }
     }
-  }, [activeQuery, apiBase, buildAuthHeaders, isAuthenticated, language, searchCursor, searchFilter, searchHasMore]);
+  }, [
+    activeQuery,
+    apiBase,
+    buildAuthHeaders,
+    isAuthenticated,
+    language,
+    platformMode,
+    searchCursor,
+    searchFilter,
+    searchHasMore,
+  ]);
 
   // Live autocomplete suggestions
   useEffect(() => {
@@ -912,6 +1128,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     if (!isAuthenticated || !watchingVideo) {
       relatedReqSeqRef.current += 1;
       relatedLoadingMoreRef.current = false;
+      relatedAutoPausedRef.current = false;
       setWatchDetails(null);
       setResolvedQualities(null);
       setQualitiesLoading(false);
@@ -925,6 +1142,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     let cancelled = false;
     const seq = ++relatedReqSeqRef.current;
     relatedLoadingMoreRef.current = false;
+    relatedAutoPausedRef.current = false;
     setRelatedLoadingMore(false);
     setRelatedCursor(null);
     setRelatedHasMore(false);
@@ -1012,9 +1230,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     };
   }, [watchingVideo?.id, apiBase, language, isAuthenticated, buildAuthHeaders, defaultQuality]);
 
-  const loadMoreRelated = useCallback(async () => {
+  const loadMoreRelated = useCallback(async (manual = false) => {
     if (!isAuthenticated || !watchingVideo || !relatedCursor || !relatedHasMore || relatedLoadingMoreRef.current) {
       return;
+    }
+    if (!manual && relatedAutoPausedRef.current) {
+      return;
+    }
+    if (manual) {
+      relatedAutoPausedRef.current = false;
     }
     const seq = relatedReqSeqRef.current;
     relatedLoadingMoreRef.current = true;
@@ -1043,14 +1267,19 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       };
       if (seq !== relatedReqSeqRef.current) return;
       const incoming = Array.isArray(data.items) ? data.items : [];
-      if (incoming.length > 0) {
-        setRelatedVideos((prev) => mergeUniqueVideos(prev, incoming));
+      const existingIds = new Set(relatedVideosRef.current.map((v) => v.id));
+      const newUnique = incoming.filter((v) => v && v.id && !existingIds.has(v.id));
+      if (newUnique.length > 0) {
+        setRelatedVideos((prev) => mergeUniqueVideos(prev, newUnique));
       }
       const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
-      setRelatedCursor(nextCur);
-      setRelatedHasMore(Boolean(data.hasMore && nextCur));
+      const hasNext = Boolean(data.hasMore && nextCur && newUnique.length > 0);
+      setRelatedCursor(hasNext ? nextCur : null);
+      setRelatedHasMore(hasNext);
     } catch {
-      // Allow retry
+      if (seq === relatedReqSeqRef.current) {
+        relatedAutoPausedRef.current = true;
+      }
     } finally {
       relatedLoadingMoreRef.current = false;
       if (seq === relatedReqSeqRef.current) {
@@ -1059,23 +1288,93 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
   }, [apiBase, buildAuthHeaders, isAuthenticated, language, relatedCursor, relatedHasMore, watchingVideo]);
 
-  const openWatchVideo = (video: YouTubeVideoItem) => {
-    const wasWatching = Boolean(watchingVideo);
-    const savedQ = loadSavedStreamQuality(defaultQuality);
-    setSelectedStreamQuality(savedQ);
-    setStreamSrcQuality(savedQ);
-    setStreamError(null);
-    setUseYoutubeEmbed(false);
-    setStreamRetryNonce(0);
-    setQualitySwitchStartSec(0);
-    setQualityMenuOpen(false);
-    currentWatchPosRef.current = 0;
-    setWatchingVideo(video);
-    if (!wasWatching) {
-      onPushBackOverlay?.(() => setWatchingVideo(null));
+  const getDownloadUrlForVideo = useCallback(
+    (video: YouTubeVideoItem) => {
+      if (isMusicMode && video.id && !/music\.youtube\.com/i.test(video.url)) {
+        return `https://music.youtube.com/watch?v=${video.id}`;
+      }
+      return video.url;
+    },
+    [isMusicMode]
+  );
+
+  const toMusicTrack = useCallback(
+    (video: YouTubeVideoItem): MusicTrack => ({
+      id: video.id,
+      url: getDownloadUrlForVideo(video),
+      title: video.title,
+      artist: video.channelName || 'YouTube Music',
+      artwork: video.thumbnail,
+      durationSeconds: video.durationSeconds ?? parseDurationTextToSeconds(video.durationText),
+      channelId: video.channelId ?? null,
+      channelVerified: Boolean(video.channelVerified),
+      youtubeId: video.id,
+      source: isMusicMode ? 'youtube_music' : 'youtube',
+    }),
+    [getDownloadUrlForVideo, isMusicMode]
+  );
+
+  const openInlineVideoStage = useCallback(
+    (video: YouTubeVideoItem) => {
+      const wasWatching = Boolean(watchingVideo);
+      const savedQ = loadSavedStreamQuality(defaultQuality);
+      setSelectedStreamQuality(savedQ);
+      setStreamSrcQuality(savedQ);
+      setStreamError(null);
+      setUseYoutubeEmbed(false);
+      setStreamRetryNonce(0);
+      setQualitySwitchStartSec(0);
+      setQualityMenuOpen(false);
+      currentWatchPosRef.current = 0;
+      setWatchingVideo(video);
+      if (!wasWatching) {
+        onPushBackOverlay?.(() => setWatchingVideo(null));
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [defaultQuality, onPushBackOverlay, watchingVideo]
+  );
+
+  const openWatchVideo = (video: YouTubeVideoItem, queueSource?: YouTubeVideoItem[]) => {
+    if (isMusicMode) {
+      if (activeMusicTrack?.id === video.id) {
+        openMusicPlayerExpanded();
+        if (!isMusicPlaying) {
+          toggleMusicPlayPause();
+        }
+        return;
+      }
+      const list =
+        queueSource && queueSource.length > 0
+          ? queueSource
+          : activeChannelSeed
+            ? channelVideos
+            : activeQuery
+              ? searchItems
+              : feedItems;
+      const queueTracks = list.filter((v) => !v.isLive).map(toMusicTrack);
+      playMusicTrack(toMusicTrack(video), queueTracks, { expand: true });
+      return;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    openInlineVideoStage(video);
   };
+
+  useEffect(() => {
+    if (!externalWatchRequest) return;
+    openInlineVideoStage(externalWatchRequest.video);
+    onExternalWatchConsumed?.();
+  }, [externalWatchRequest, onExternalWatchConsumed, openInlineVideoStage]);
+
+  useEffect(() => {
+    if (!externalChannelRequest || !isAuthenticated) return;
+    openChannelView({
+      channelId: externalChannelRequest.channelId ?? null,
+      videoId: externalChannelRequest.videoId ?? null,
+      channelName: externalChannelRequest.channelName,
+      channelVerified: Boolean(externalChannelRequest.channelVerified),
+    });
+    onExternalChannelConsumed?.();
+  }, [externalChannelRequest, isAuthenticated, onExternalChannelConsumed, openChannelView]);
 
   const closeWatchVideo = () => {
     setWatchingVideo(null);
@@ -1085,6 +1384,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const handleBackToHome = () => {
     searchReqSeqRef.current += 1;
     searchLoadingMoreRef.current = false;
+    searchAutoPausedRef.current = false;
     setActiveQuery(null);
     setSearchChannels([]);
     setSearchCursor(null);
@@ -1157,20 +1457,26 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
     const el = feedOrSearchSentinelRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          if (activeQuery) {
-            void loadMoreSearch();
-          } else {
-            void loadMoreFeed();
+    let observer: IntersectionObserver | null = null;
+    const timer = window.setTimeout(() => {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            if (activeQuery) {
+              void loadMoreSearch(false);
+            } else {
+              void loadMoreFeed(false);
+            }
           }
-        }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+        },
+        { rootMargin: '220px 0px' }
+      );
+      observer.observe(el);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
   }, [
     isAuthenticated,
     watchingVideo,
@@ -1200,16 +1506,22 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
     const el = channelSentinelRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void loadMoreChannel();
-        }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    let observer: IntersectionObserver | null = null;
+    const timer = window.setTimeout(() => {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            void loadMoreChannel(false);
+          }
+        },
+        { rootMargin: '220px 0px' }
+      );
+      observer.observe(el);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
   }, [
     isAuthenticated,
     watchingVideo,
@@ -1235,16 +1547,22 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
     const el = relatedSentinelRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void loadMoreRelated();
-        }
-      },
-      { rootMargin: '450px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    let observer: IntersectionObserver | null = null;
+    const timer = window.setTimeout(() => {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            void loadMoreRelated(false);
+          }
+        },
+        { rootMargin: '220px 0px' }
+      );
+      observer.observe(el);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
   }, [
     isAuthenticated,
     watchingVideo,
@@ -1302,15 +1620,31 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   );
 
   const renderVideoGrid = (videos: YouTubeVideoItem[], hideChannelClick = false) => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7">
-      {videos.map((video) => (
+    <div
+      className={
+        isMusicMode
+          ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-6'
+          : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-7'
+      }
+    >
+      {videos.map((video) => {
+        const isCurrentMusicTrack = isMusicMode && activeMusicTrack?.id === video.id;
+        return (
         <article
           key={video.id}
-          onClick={() => openWatchVideo(video)}
+          onClick={() => openWatchVideo(video, videos)}
           className="group cursor-pointer flex flex-col"
         >
           {/* Thumbnail */}
-          <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
+          <div
+            className={`relative ${
+              isMusicMode ? 'aspect-square' : 'aspect-video'
+            } w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border ${
+              isCurrentMusicTrack
+                ? 'border-rose-500 ring-2 ring-rose-500/45 shadow-md shadow-rose-500/20'
+                : 'border-black/8 dark:border-white/10'
+            }`}
+          >
             {!failedThumbs[video.id] ? (
               <img
                 src={video.thumbnail}
@@ -1322,14 +1656,34 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-zinc-800 to-zinc-950 text-white/60">
-                <YouTubeIcon className="w-7 h-7 text-red-500/80" />
+                {isMusicMode ? (
+                  <YouTubeMusicIcon className="w-8 h-8 text-rose-500/80" />
+                ) : (
+                  <YouTubeIcon className="w-7 h-7 text-red-500/80" />
+                )}
               </div>
             )}
 
-            {/* Subtle Hover Play Overlay */}
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center pointer-events-none">
-              <span className="w-11 h-11 rounded-full bg-black/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 shadow-lg">
-                <Play className="w-5 h-5 fill-current ms-0.5" />
+            {/* Subtle Hover Play Overlay or Active Track Indicator */}
+            <div
+              className={`absolute inset-0 transition-colors flex items-center justify-center pointer-events-none ${
+                isCurrentMusicTrack
+                  ? 'bg-black/35'
+                  : 'bg-black/0 group-hover:bg-black/25'
+              }`}
+            >
+              <span
+                className={`w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 shadow-lg ${
+                  isCurrentMusicTrack
+                    ? 'bg-gradient-to-tr from-rose-600 to-red-500 text-white opacity-100 scale-100'
+                    : 'bg-black/75 text-white opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100'
+                }`}
+              >
+                {isCurrentMusicTrack && isMusicPlaying ? (
+                  <YouTubeMusicIcon className="w-5 h-5" />
+                ) : (
+                  <Play className="w-5 h-5 fill-current ms-0.5" />
+                )}
               </span>
             </div>
 
@@ -1338,7 +1692,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenInDownloader(video.url);
+                onOpenInDownloader(getDownloadUrlForVideo(video));
               }}
               aria-label={t.youtubeDownloadBtn}
               title={t.youtubeDownloadBtn}
@@ -1441,7 +1795,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             </div>
           </div>
         </article>
-      ))}
+        );
+      })}
     </div>
   );
 
@@ -1452,15 +1807,18 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     sentinelRef: React.RefObject<HTMLDivElement | null>,
     compact = false
   ) => (
-    <div className="pt-2">
-      <div ref={sentinelRef} className="h-1 w-full" aria-hidden="true" />
+    <div className="pt-2 [overflow-anchor:none]">
       {loadingMore && (
         <div className="space-y-4 pt-2">
           {compact ? (
             <div className="space-y-3">
               {Array.from({ length: 3 }).map((_, idx) => (
                 <div key={idx} className="flex gap-3 animate-pulse">
-                  <div className="w-40 aspect-video rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+                  <div
+                    className={`${
+                      isMusicMode ? 'w-20 aspect-square' : 'w-40 aspect-video'
+                    } rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0`}
+                  />
                   <div className="flex-1 space-y-2 py-1">
                     <div className="h-3.5 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
                     <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
@@ -1469,10 +1827,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
-              {Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              className={
+                isMusicMode
+                  ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-6'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6'
+              }
+            >
+              {Array.from({ length: isMusicMode ? 5 : 4 }).map((_, idx) => (
                 <div key={idx} className="space-y-3 animate-pulse">
-                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                  <div
+                    className={`${
+                      isMusicMode ? 'aspect-square' : 'aspect-video'
+                    } w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80`}
+                  />
                   <div className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
                     <div className="flex-1 space-y-2 py-0.5">
@@ -1485,8 +1853,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             </div>
           )}
           <div className="flex items-center justify-center gap-2 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin text-red-500" />
-            <span>{t.youtubeLoadingMore}</span>
+            <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-5 h-5 text-red-500" />
+            <span>{isMusicMode ? t.youtubeMusicLoadingMore : t.youtubeLoadingMore}</span>
           </div>
         </div>
       )}
@@ -1497,10 +1865,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             onClick={onLoadMore}
             className="min-h-[40px] px-5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-2 active:scale-95 transition cursor-pointer"
           >
-            <span>{t.youtubeLoadMoreBtn}</span>
+            <span>{isMusicMode ? t.youtubeMusicLoadMoreBtn : t.youtubeLoadMoreBtn}</span>
           </button>
         </div>
       )}
+      <div ref={sentinelRef} className="h-1 w-full" aria-hidden="true" />
     </div>
   );
 
@@ -1509,7 +1878,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       return (
         <div className="max-w-xl mx-auto pb-28 pt-10 flex items-center justify-center">
           <div className="theme-surface w-full rounded-3xl border p-8 flex flex-col items-center justify-center gap-3">
-            <Loader2 className="w-7 h-7 animate-spin text-red-500" />
+            <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-9 h-9 text-red-500" />
           </div>
         </div>
       );
@@ -1523,8 +1892,14 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
           className="theme-surface neon-red-box rounded-3xl border p-7 sm:p-10 text-center space-y-5"
         >
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-red-600 text-white flex items-center justify-center shadow-[0_8px_24px_rgba(220,38,38,0.38)]">
-            <YouTubeIcon className="w-7 h-7" />
+          <div
+            className={`mx-auto w-14 h-14 rounded-2xl text-white flex items-center justify-center ${
+              isMusicMode
+                ? 'bg-gradient-to-tr from-rose-600 to-red-500 shadow-[0_8px_24px_rgba(225,29,72,0.42)]'
+                : 'bg-red-600 shadow-[0_8px_24px_rgba(220,38,38,0.38)]'
+            }`}
+          >
+            {isMusicMode ? <YouTubeMusicIcon className="w-7 h-7" /> : <YouTubeIcon className="w-7 h-7" />}
           </div>
 
           <div className="space-y-2">
@@ -1570,10 +1945,18 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             onClick={handleBackToHome}
             className="min-h-[44px] px-2 -ms-2 rounded-xl flex items-center gap-2.5 text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10 transition active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-xl bg-red-600 text-white flex items-center justify-center shadow-sm shadow-red-600/30 shrink-0">
-              <YouTubeIcon className="w-4 h-4" />
+            <span
+              className={`w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                isMusicMode
+                  ? 'bg-gradient-to-tr from-rose-600 to-red-500 shadow-sm shadow-rose-600/35'
+                  : 'bg-red-600 shadow-sm shadow-red-600/30'
+              }`}
+            >
+              {isMusicMode ? <YouTubeMusicIcon className="w-4 h-4" /> : <YouTubeIcon className="w-4 h-4" />}
             </span>
-            <span className="text-lg font-bold tracking-tight">YouTube</span>
+            <span className="text-lg font-bold tracking-tight">
+              {isMusicMode ? t.tabYoutubeMusicLabel : 'YouTube'}
+            </span>
           </button>
 
           {!activeQuery && !watchingVideo && !activeChannelSeed && category !== 'followed' && (
@@ -1610,8 +1993,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 setDropdownOpen(true);
               }}
               onKeyDown={handleSearchKeyDown}
-              placeholder={t.youtubeSearchPlaceholder}
-              aria-label={t.youtubeSearchPlaceholder}
+              placeholder={isMusicMode ? t.youtubeMusicSearchPlaceholder : t.youtubeSearchPlaceholder}
+              aria-label={isMusicMode ? t.youtubeMusicSearchPlaceholder : t.youtubeSearchPlaceholder}
               className="flex-1 min-w-0 min-h-[44px] px-3 bg-transparent text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
             {searchInput && (
@@ -1698,7 +2081,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               onClick={handleBackToHome}
               className="min-h-[44px] px-3.5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
             >
-              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+              <ArrowLeft className="w-4 h-4" />
               <span>{t.youtubeBackHome}</span>
             </button>
           ) : category !== 'followed' ? (
@@ -1734,13 +2117,31 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               onClick={closeWatchVideo}
               className="min-h-[40px] max-w-[46vw] sm:max-w-[280px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0"
             >
-              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4 shrink-0" /> : <ArrowLeft className="w-4 h-4 shrink-0" />}
+              <ArrowLeft className="w-4 h-4 shrink-0" />
               <span className="truncate">
                 {activeChannelSeed ? activeChannelSeed.channelName : activeQuery ? t.youtubeResultsFor : t.youtubeBackHome}
               </span>
             </button>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+              {!watchingVideo.isLive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const startPos = Math.max(0, Math.floor(currentWatchPosRef.current));
+                    const track = toMusicTrack(watchingVideo);
+                    const queueTracks = [track, ...relatedVideos.filter((v) => !v.isLive).map(toMusicTrack)];
+                    setWatchingVideo(null);
+                    onPopBackOverlay?.();
+                    playMusicTrack(track, queueTracks, { expand: true, startSeconds: startPos });
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/20 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <YouTubeMusicIcon className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t.musicListenAudio}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => void handleCopyVideoLink(watchingVideo)}
@@ -1756,7 +2157,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => onOpenInDownloader(watchingVideo.url)}
+                onClick={() => onOpenInDownloader(getDownloadUrlForVideo(watchingVideo))}
                 className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shadow-red-600/25 active:scale-95 transition whitespace-nowrap shrink-0"
               >
                 <ArrowDownToLine className="w-4 h-4" />
@@ -2053,12 +2454,18 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
             {/* Up Next / Related Videos Column */}
             <div className="lg:col-span-4 space-y-3">
-              <h2 className="text-sm font-bold text-black dark:text-white px-1">{t.youtubeUpNextTitle}</h2>
+              <h2 className="text-sm font-bold text-black dark:text-white px-1">
+                {isMusicMode ? t.youtubeMusicUpNextTitle : t.youtubeUpNextTitle}
+              </h2>
               {relatedLoading ? (
                 <div className="space-y-3">
                   {Array.from({ length: 6 }).map((_, idx) => (
                     <div key={idx} className="flex gap-3 animate-pulse">
-                      <div className="w-40 aspect-video rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0" />
+                      <div
+                        className={`${
+                          isMusicMode ? 'w-20 aspect-square' : 'w-40 aspect-video'
+                        } rounded-xl bg-zinc-200 dark:bg-zinc-800 shrink-0`}
+                      />
                       <div className="flex-1 space-y-2 py-1">
                         <div className="h-3.5 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
                         <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
@@ -2082,7 +2489,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       }}
                       className="group flex gap-3 p-1.5 rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition cursor-pointer"
                     >
-                      <div className="relative w-40 aspect-video rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0">
+                      <div
+                        className={`relative ${
+                          isMusicMode ? 'w-20 aspect-square' : 'w-40 aspect-video'
+                        } rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0`}
+                      >
                         {!failedThumbs[rel.id] ? (
                           <img
                             src={rel.thumbnail}
@@ -2140,7 +2551,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onOpenInDownloader(rel.url);
+                              onOpenInDownloader(getDownloadUrlForVideo(rel));
                             }}
                             aria-label={t.youtubeDownloadBtn}
                             title={t.youtubeDownloadBtn}
@@ -2156,7 +2567,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   {renderLoadMoreFooter(
                     relatedLoadingMore,
                     relatedHasMore,
-                    () => void loadMoreRelated(),
+                    () => void loadMoreRelated(true),
                     relatedSentinelRef,
                     true
                   )}
@@ -2181,7 +2592,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               onClick={closeChannelView}
               className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+              <ArrowLeft className="w-4 h-4" />
               <span>{t.youtubeBackHome}</span>
             </button>
           </div>
@@ -2407,7 +2818,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               {renderLoadMoreFooter(
                 channelLoadingMore,
                 channelHasMore,
-                () => void loadMoreChannel(),
+                () => void loadMoreChannel(true),
                 channelSentinelRef
               )}
             </>
@@ -2425,7 +2836,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   className="sm:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/10 dark:border-white/15 flex items-center justify-center text-black dark:text-white shrink-0"
                   aria-label={t.youtubeBackHome}
                 >
-                  {t.dir === 'rtl' ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
                 <span className="truncate">
                   {t.youtubeResultsFor}{' '}
@@ -2434,13 +2845,18 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {(
-                  [
-                    { id: 'all', label: t.youtubeSearchFilters.all },
-                    { id: 'videos', label: t.youtubeSearchFilters.videos },
-                    { id: 'shorts', label: t.youtubeSearchFilters.shorts },
-                    { id: 'live', label: t.youtubeSearchFilters.live },
-                  ] as const
+                {(isMusicMode
+                  ? ([
+                      { id: 'all', label: t.youtubeSearchFilters.all },
+                      { id: 'songs', label: t.youtubeSearchFilters.songs },
+                      { id: 'videos', label: t.youtubeSearchFilters.videos },
+                    ] as const)
+                  : ([
+                      { id: 'all', label: t.youtubeSearchFilters.all },
+                      { id: 'videos', label: t.youtubeSearchFilters.videos },
+                      { id: 'shorts', label: t.youtubeSearchFilters.shorts },
+                      { id: 'live', label: t.youtubeSearchFilters.live },
+                    ] as const)
                 ).map((f) => {
                   const active = searchFilter === f.id;
                   return (
@@ -2448,13 +2864,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       key={f.id}
                       type="button"
                       onClick={() => void executeSearch(activeQuery, f.id)}
-                      className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                      className={`relative min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
-                          ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                          ? 'text-white dark:text-black'
                           : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
                       }`}
                     >
-                      {f.label}
+                      {active && (
+                        <motion.span
+                          layoutId="yt-search-filter-pill"
+                          transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                          className="absolute inset-0 rounded-xl bg-black dark:bg-white shadow-sm"
+                        />
+                      )}
+                      <span className="relative z-10">{f.label}</span>
                     </button>
                   );
                 })}
@@ -2470,17 +2893,26 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => setCategory(cat.id)}
-                    className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer ${
+                    className={`relative min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer ${
                       active
-                        ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
+                        ? 'text-white dark:text-black'
                         : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.1] dark:hover:bg-white/[0.13]'
                     }`}
                   >
-                    {isFollowedTab && <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{cat.label}</span>
-                    {isFollowedTab && followedChannels.length > 0 && (
-                      <span className="tabular-nums opacity-75">({followedChannels.length})</span>
+                    {active && (
+                      <motion.span
+                        layoutId="yt-category-pill"
+                        transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                        className="absolute inset-0 rounded-xl bg-black dark:bg-white shadow-sm"
+                      />
                     )}
+                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                      {isFollowedTab && <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{cat.label}</span>
+                      {isFollowedTab && followedChannels.length > 0 && (
+                        <span className="tabular-nums opacity-75">({followedChannels.length})</span>
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -2520,7 +2952,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               ) : followedChannels.length === 0 ? (
                 <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2.5">
                   <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
-                    <Users className="w-6 h-6" />
+                    <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-9 h-9" />
                   </div>
                   <div className="text-base font-bold text-black dark:text-white">{t.youtubeFollowedEmptyTitle}</div>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
@@ -2742,7 +3174,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 <div className="flex items-center justify-between pt-0.5">
                   <div className="flex items-center gap-2 text-sm font-bold text-black dark:text-white">
                     <Sparkles className="w-4 h-4 text-red-600 dark:text-red-500" />
-                    <span>{t.youtubeRecommendedTitle}</span>
+                    <span>{isMusicMode ? t.youtubeMusicRecommendedTitle : t.youtubeRecommendedTitle}</span>
                   </div>
                 </div>
               )}
@@ -2766,10 +3198,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
               {/* Loading Skeleton Grid */}
               {isLoading && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
-                  {Array.from({ length: 12 }).map((_, idx) => (
+                <div
+                  className={
+                    isMusicMode
+                      ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-6'
+                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6'
+                  }
+                >
+                  {Array.from({ length: isMusicMode ? 15 : 12 }).map((_, idx) => (
                     <div key={idx} className="space-y-3 animate-pulse">
-                      <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                      <div
+                        className={`${
+                          isMusicMode ? 'aspect-square' : 'aspect-video'
+                        } w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80`}
+                      />
                       <div className="flex items-start gap-3">
                         <div className="w-9 h-9 rounded-full bg-zinc-200 dark:bg-zinc-800/80 shrink-0" />
                         <div className="flex-1 space-y-2 py-0.5">
@@ -2787,9 +3229,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               {!isLoading && !currentError && displayedItems.length === 0 && (
                 <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
                   <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
-                    <YouTubeIcon className="w-6 h-6" />
+                    <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-9 h-9" />
                   </div>
-                  <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
+                  <div className="text-base font-bold text-black dark:text-white">
+                    {isMusicMode ? t.youtubeMusicEmptyTitle : t.youtubeEmptyTitle}
+                  </div>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
                 </div>
               )}
@@ -2801,7 +3245,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   {renderLoadMoreFooter(
                     currentLoadingMore,
                     currentHasMore,
-                    () => void (activeQuery ? loadMoreSearch() : loadMoreFeed()),
+                    () => void (activeQuery ? loadMoreSearch(true) : loadMoreFeed(true)),
                     feedOrSearchSentinelRef
                   )}
                 </>

@@ -230,6 +230,35 @@
     background-color: var(--app-bg);
   }
 
+  /* Keep button/flex layout LTR in Persian while ensuring Persian text, punctuation, and mixed runs render naturally */
+  :where(html[lang="fa"] *:not([dir="ltr"]):not([dir="ltr"] *):not([dir="rtl"]):not([dir="rtl"] *)) {
+    unicode-bidi: plaintext;
+  }
+
+  :where(html[lang="fa"] *)::before,
+  :where(html[lang="fa"] *)::after {
+    unicode-bidi: plaintext;
+  }
+
+  html[lang="fa"] input::placeholder,
+  html[lang="fa"] textarea::placeholder {
+    unicode-bidi: plaintext;
+  }
+
+  html[lang="fa"] [dir="ltr"] {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  html[lang="fa"] [dir="rtl"] {
+    direction: rtl;
+    unicode-bidi: isolate;
+  }
+
+  html[lang="fa"] :where(*:not(.grove-wordmark):not(.font-mono):not([dir="ltr"]):not([dir="ltr"] *)) {
+    letter-spacing: 0;
+  }
+
   *::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -365,6 +394,38 @@
     0 0 0 1px rgba(255, 77, 136, 0.75),
     0 0 44px rgba(237, 20, 91, 0.46),
     inset 0 0 18px rgba(237, 20, 91, 0.14);
+}
+
+.neon-googleplay-box {
+  box-shadow:
+    0 0 0 1px rgba(16, 185, 129, 0.55),
+    0 0 38px rgba(16, 185, 129, 0.34),
+    0 12px 32px -10px rgba(6, 182, 212, 0.3);
+}
+
+.dark .neon-googleplay-box {
+  box-shadow:
+    0 0 0 1px rgba(52, 211, 153, 0.75),
+    0 0 44px rgba(16, 185, 129, 0.44),
+    inset 0 0 18px rgba(16, 185, 129, 0.14);
+}
+
+.neon-ytmusic-box {
+  box-shadow:
+    0 0 0 1px rgba(244, 63, 94, 0.58),
+    -8px 0 28px rgba(225, 29, 72, 0.28),
+    0 0 40px rgba(244, 63, 94, 0.38),
+    8px 0 28px rgba(239, 68, 68, 0.28),
+    0 12px 32px -10px rgba(225, 29, 72, 0.36);
+}
+
+.dark .neon-ytmusic-box {
+  box-shadow:
+    0 0 0 1px rgba(251, 113, 133, 0.76),
+    -10px 0 34px rgba(225, 29, 72, 0.36),
+    0 0 46px rgba(244, 63, 94, 0.46),
+    10px 0 34px rgba(239, 68, 68, 0.34),
+    inset 0 0 18px rgba(244, 63, 94, 0.15);
 }
 
 .neon-dock {

@@ -373,6 +373,10 @@ function getGalacticPalette(theme: string, isDark: boolean, providerGlow: Provid
   if (providerGlow === 'red') {
     base.starColors[3] = isDark ? [252, 165, 165] : [220, 38, 38];
     base.nebulaMid = isDark ? [239, 68, 68] : [239, 68, 68];
+  } else if (providerGlow === 'ytmusic') {
+    base.starColors[3] = isDark ? [253, 164, 175] : [225, 29, 72];
+    base.nebulaMid = isDark ? [244, 63, 94] : [225, 29, 72];
+    base.nebulaCore = isDark ? [251, 113, 133] : [244, 63, 94];
   } else if (providerGlow === 'instagram') {
     base.starColors[3] = isDark ? [249, 168, 212] : [219, 39, 119];
     base.nebulaMid = isDark ? [221, 42, 123] : [221, 42, 123];
@@ -390,6 +394,10 @@ function getGalacticPalette(theme: string, isDark: boolean, providerGlow: Provid
   } else if (providerGlow === 'aparat') {
     base.starColors[3] = isDark ? [255, 138, 178] : [237, 20, 91];
     base.nebulaMid = isDark ? [237, 20, 91] : [237, 20, 91];
+  } else if (providerGlow === 'googleplay') {
+    base.starColors[3] = isDark ? [110, 231, 183] : [5, 150, 105];
+    base.nebulaMid = isDark ? [16, 185, 129] : [16, 185, 129];
+    base.nebulaCore = isDark ? [103, 232, 249] : [6, 182, 212];
   }
 
   return base;

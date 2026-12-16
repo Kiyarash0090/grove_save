@@ -358,7 +358,7 @@ export interface TranslationDict {
   infoFeaturesPlatformsTitle: string;
   infoFeaturesGeneralTitle: string;
   infoFeaturesPlatforms: {
-    id: 'youtube' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'aparat' | 'telegram' | 'other';
+    id: 'youtube' | 'instagram' | 'tiktok' | 'x' | 'pinterest' | 'aparat' | 'googleplay' | 'telegram' | 'other';
     name: string;
     badge: string;
     items: string[];
@@ -450,7 +450,9 @@ export interface TranslationDict {
   statsNotConfigured: string;
   // YouTube Discovery & Search Tab
   tabYoutubeLabel: string;
+  tabYoutubeMusicLabel: string;
   youtubeSearchPlaceholder: string;
+  youtubeMusicSearchPlaceholder: string;
   youtubeSearchBtn: string;
   youtubeBackHome: string;
   youtubeRefreshFeed: string;
@@ -466,17 +468,31 @@ export interface TranslationDict {
     movies: string;
     persian: string;
   };
+  youtubeMusicCategories: {
+    pop: string;
+    hiphop: string;
+    electronic: string;
+    rock: string;
+    lofi: string;
+    classical: string;
+  };
   youtubeSearchFilters: {
     all: string;
     videos: string;
     shorts: string;
     live: string;
+    songs: string;
   };
   youtubeResultsFor: string;
   youtubeRecommendedTitle: string;
   youtubeUpNextTitle: string;
   youtubeWatchBtn: string;
   youtubeDownloadBtn: string;
+  youtubeDownloadTitle: string;
+  youtubeMusicDownloadTitle: string;
+  youtubeDownloadLoadingMeta: string;
+  youtubeDownloadVideoTab: string;
+  youtubeDownloadAudioTab: string;
   youtubeCopyLinkBtn: string;
   youtubeUseEmbedBtn: string;
   youtubeUseServerStreamBtn: string;
@@ -511,6 +527,48 @@ export interface TranslationDict {
   youtubeQualityLabel: string;
   youtubeLoadMoreBtn: string;
   youtubeLoadingMore: string;
+  youtubeMusicRecommendedTitle: string;
+  youtubeMusicUpNextTitle: string;
+  youtubeMusicEmptyTitle: string;
+  youtubeMusicLoadError: string;
+  youtubeMusicLoadMoreBtn: string;
+  youtubeMusicLoadingMore: string;
+  // Google Play & APK Downloads
+  googlePlayAppLabel: string;
+  googlePlayPackageLabel: string;
+  googlePlayVersionsSection: string;
+  googlePlayViewScreenshots: string;
+  googlePlayHideScreenshots: string;
+  googlePlayReleaseNotes: string;
+  googlePlayPrepareApk: string;
+  googlePlayShowAllVersions: string;
+  googlePlayShowLessVersions: string;
+  // Dedicated Music Player & Floating Player
+  musicPlayerTitle: string;
+  musicMinimizeBtn: string;
+  musicExpandBtn: string;
+  musicCloseBtn: string;
+  musicPlayBtn: string;
+  musicPauseBtn: string;
+  musicNextBtn: string;
+  musicPrevBtn: string;
+  musicShuffleLabel: string;
+  musicRepeatOffLabel: string;
+  musicRepeatAllLabel: string;
+  musicRepeatOneLabel: string;
+  musicQueueBtn: string;
+  musicQueueEmpty: string;
+  musicQueueTracksCount: string;
+  musicSwitchToVideo: string;
+  musicListenAudio: string;
+  musicSpeedLabel: string;
+  musicStreamError: string;
+  musicLoadingAudio: string;
+  youtubeMusicDedicatedLabel: string;
+  youtubeMusicAudioTab: string;
+  youtubeMusicVideoTab: string;
+  youtubeMusicAudioFormatNote: string;
+  youtubeMusicPrepareAudio: string;
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -944,6 +1002,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'Supports aparat.com/v/... links, mobile m.aparat.com URLs, and embed links',
         ],
       },
+      {
+        id: 'googleplay',
+        name: 'Google Play',
+        badge: 'APK & App Versions',
+        items: [
+          'Inspect Google Play app details, icon, developer, ratings, and screenshots',
+          'Browse latest and previous APK / XAPK versions with file sizes and Android requirements',
+          'Download selected APK or XAPK packages directly to your device',
+        ],
+      },
     ],
     infoFeaturesGeneral: [
       {
@@ -1060,7 +1128,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsConfigured: 'Configured',
     statsNotConfigured: 'Not set',
     tabYoutubeLabel: 'YouTube',
+    tabYoutubeMusicLabel: 'YouTube Music',
     youtubeSearchPlaceholder: 'Search YouTube videos...',
+    youtubeMusicSearchPlaceholder: 'Search songs, artists, albums...',
     youtubeSearchBtn: 'Search',
     youtubeBackHome: 'Back to feed',
     youtubeRefreshFeed: 'Refresh feed',
@@ -1076,17 +1146,31 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       movies: 'Movies',
       persian: 'Persian',
     },
+    youtubeMusicCategories: {
+      pop: 'Pop',
+      hiphop: 'Hip-Hop',
+      electronic: 'Electronic',
+      rock: 'Rock',
+      lofi: 'Lo-Fi',
+      classical: 'Classical',
+    },
     youtubeSearchFilters: {
       all: 'All',
       videos: 'Videos',
       shorts: 'Shorts',
       live: 'Live',
+      songs: 'Songs',
     },
     youtubeResultsFor: 'Search results for',
     youtubeRecommendedTitle: 'Recommended',
     youtubeUpNextTitle: 'Up Next',
     youtubeWatchBtn: 'Watch',
     youtubeDownloadBtn: 'Download',
+    youtubeDownloadTitle: 'Download Video',
+    youtubeMusicDownloadTitle: 'Download Track',
+    youtubeDownloadLoadingMeta: 'Loading available formats...',
+    youtubeDownloadVideoTab: 'Video (MP4)',
+    youtubeDownloadAudioTab: 'Audio (MP3)',
     youtubeCopyLinkBtn: 'Copy link',
     youtubeUseEmbedBtn: 'Watch via YouTube Player',
     youtubeUseServerStreamBtn: 'Built-in Player',
@@ -1121,6 +1205,46 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeQualityLabel: 'Quality',
     youtubeLoadMoreBtn: 'Load more videos',
     youtubeLoadingMore: 'Loading more videos...',
+    youtubeMusicRecommendedTitle: 'Recommended Tracks',
+    youtubeMusicUpNextTitle: 'Up Next Tracks',
+    youtubeMusicEmptyTitle: 'No tracks found',
+    youtubeMusicLoadError: 'Could not load YouTube Music right now.',
+    youtubeMusicLoadMoreBtn: 'Load more tracks',
+    youtubeMusicLoadingMore: 'Loading more tracks...',
+    googlePlayAppLabel: 'Google Play App',
+    googlePlayPackageLabel: 'Package ID',
+    googlePlayVersionsSection: 'Downloadable Versions',
+    googlePlayViewScreenshots: 'Screenshots',
+    googlePlayHideScreenshots: 'Hide screenshots',
+    googlePlayReleaseNotes: "What's New",
+    googlePlayPrepareApk: 'Prepare Selected Package',
+    googlePlayShowAllVersions: 'Show all versions',
+    googlePlayShowLessVersions: 'Show fewer versions',
+    musicPlayerTitle: 'Now Playing',
+    musicMinimizeBtn: 'Minimize player',
+    musicExpandBtn: 'Expand music player',
+    musicCloseBtn: 'Stop and close player',
+    musicPlayBtn: 'Play',
+    musicPauseBtn: 'Pause',
+    musicNextBtn: 'Next track',
+    musicPrevBtn: 'Previous track',
+    musicShuffleLabel: 'Shuffle',
+    musicRepeatOffLabel: 'Repeat off',
+    musicRepeatAllLabel: 'Repeat queue',
+    musicRepeatOneLabel: 'Repeat current track',
+    musicQueueBtn: 'Up Next',
+    musicQueueEmpty: 'Queue is empty',
+    musicQueueTracksCount: 'tracks',
+    musicSwitchToVideo: 'Watch video',
+    musicListenAudio: 'Music Player',
+    musicSpeedLabel: 'Speed',
+    musicStreamError: 'Could not stream this audio track.',
+    musicLoadingAudio: 'Loading audio...',
+    youtubeMusicDedicatedLabel: 'YouTube Music',
+    youtubeMusicAudioTab: 'Audio (MP3)',
+    youtubeMusicVideoTab: 'Music Video',
+    youtubeMusicAudioFormatNote: 'High-quality MP3 (320 kbps) ready for music players',
+    youtubeMusicPrepareAudio: 'Download Music (MP3)',
   },
   fa: {
     dir: 'rtl',
@@ -1553,6 +1677,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'پشتیبانی از لینک‌های aparat.com/v/...، نسخه موبایل m.aparat.com و لینک‌های Embed',
         ],
       },
+      {
+        id: 'googleplay',
+        name: 'گوگل پلی (Google Play)',
+        badge: 'فایل APK و نسخه‌ها',
+        items: [
+          'نمایش کامل مشخصات برنامه، سازنده، امتیاز، توضیحات و تصاویر برنامه از گوگل پلی',
+          'لیست تمام نسخه‌های قابل دانلود (APK و XAPK) همراه با حجم و نسخه اندروید مورد نیاز',
+          'دانلود مستقیم نسخه انتخاب‌شده روی دستگاه یا ذخیره در تاریخچه',
+        ],
+      },
     ],
     infoFeaturesGeneral: [
       {
@@ -1669,7 +1803,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsConfigured: 'تنظیم شده',
     statsNotConfigured: 'تنظیم نشده',
     tabYoutubeLabel: 'یوتیوب',
+    tabYoutubeMusicLabel: 'یوتیوب موزیک',
     youtubeSearchPlaceholder: 'جستجو در یوتیوب...',
+    youtubeMusicSearchPlaceholder: 'جستجوی آهنگ، هنرمند و آلبوم در یوتیوب موزیک...',
     youtubeSearchBtn: 'جستجو',
     youtubeBackHome: 'بازگشت به صفحه اصلی',
     youtubeRefreshFeed: 'بروزرسانی پیشنهادها',
@@ -1685,17 +1821,31 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       movies: 'فیلم و تریلر',
       persian: 'فارسی',
     },
+    youtubeMusicCategories: {
+      pop: 'پاپ',
+      hiphop: 'هیپ‌هاپ و رپ',
+      electronic: 'الکترونیک',
+      rock: 'راک',
+      lofi: 'لوفای و آرامش‌بخش',
+      classical: 'کلاسیک',
+    },
     youtubeSearchFilters: {
       all: 'همه',
       videos: 'ویدیوها',
       shorts: 'شورتس',
       live: 'پخش زنده',
+      songs: 'آهنگ‌ها',
     },
     youtubeResultsFor: 'نتایج جستجو برای',
     youtubeRecommendedTitle: 'ویدیوهای پیشنهادی',
     youtubeUpNextTitle: 'ویدیوهای مرتبط',
     youtubeWatchBtn: 'پخش',
     youtubeDownloadBtn: 'دانلود',
+    youtubeDownloadTitle: 'دانلود ویدیو',
+    youtubeMusicDownloadTitle: 'دانلود آهنگ',
+    youtubeDownloadLoadingMeta: 'در حال دریافت کیفیت‌ها و فرمت‌ها...',
+    youtubeDownloadVideoTab: 'ویدیو (MP4)',
+    youtubeDownloadAudioTab: 'صوت (MP3)',
     youtubeCopyLinkBtn: 'کپی لینک',
     youtubeUseEmbedBtn: 'پخش با پلیر یوتیوب',
     youtubeUseServerStreamBtn: 'پخش در پخش‌کننده برنامه',
@@ -1730,6 +1880,46 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeQualityLabel: 'کیفیت پخش',
     youtubeLoadMoreBtn: 'بارگذاری ویدیوهای بیشتر',
     youtubeLoadingMore: 'در حال بارگذاری ویدیوهای بیشتر...',
+    youtubeMusicRecommendedTitle: 'آهنگ‌های پیشنهادی',
+    youtubeMusicUpNextTitle: 'آهنگ‌های بعدی',
+    youtubeMusicEmptyTitle: 'آهنگی پیدا نشد',
+    youtubeMusicLoadError: 'دریافت آهنگ‌های یوتیوب موزیک انجام نشد.',
+    youtubeMusicLoadMoreBtn: 'بارگذاری آهنگ‌های بیشتر',
+    youtubeMusicLoadingMore: 'در حال بارگذاری آهنگ‌های بیشتر...',
+    googlePlayAppLabel: 'برنامه گوگل پلی',
+    googlePlayPackageLabel: 'شناسه بسته',
+    googlePlayVersionsSection: 'نسخه‌های قابل دانلود',
+    googlePlayViewScreenshots: 'تصاویر برنامه',
+    googlePlayHideScreenshots: 'بستن تصاویر',
+    googlePlayReleaseNotes: 'تغییرات این نسخه',
+    googlePlayPrepareApk: 'دانلود نسخه انتخاب‌شده',
+    googlePlayShowAllVersions: 'نمایش همه نسخه‌ها',
+    googlePlayShowLessVersions: 'نمایش کمتر',
+    musicPlayerTitle: 'در حال پخش',
+    musicMinimizeBtn: 'کوچک کردن پلیر',
+    musicExpandBtn: 'باز کردن موزیک‌پلیر',
+    musicCloseBtn: 'توقف و بستن پلیر',
+    musicPlayBtn: 'پخش',
+    musicPauseBtn: 'توقف',
+    musicNextBtn: 'آهنگ بعدی',
+    musicPrevBtn: 'آهنگ قبلی',
+    musicShuffleLabel: 'پخش تصادفی',
+    musicRepeatOffLabel: 'تکرار خاموش',
+    musicRepeatAllLabel: 'تکرار لیست',
+    musicRepeatOneLabel: 'تکرار همین آهنگ',
+    musicQueueBtn: 'صف پخش',
+    musicQueueEmpty: 'صف پخش خالی است',
+    musicQueueTracksCount: 'آهنگ',
+    musicSwitchToVideo: 'تماشای ویدیو',
+    musicListenAudio: 'پخش در موزیک‌پلیر',
+    musicSpeedLabel: 'سرعت پخش',
+    musicStreamError: 'پخش این فایل صوتی انجام نشد.',
+    musicLoadingAudio: 'در حال آماده‌سازی صدا...',
+    youtubeMusicDedicatedLabel: 'یوتیوب موزیک',
+    youtubeMusicAudioTab: 'فایل صوتی (MP3)',
+    youtubeMusicVideoTab: 'موزیک‌ویدیو',
+    youtubeMusicAudioFormatNote: 'کیفیت بالای MP3 (۳۲۰ کیلوبیت) مناسب موزیک‌پلیر',
+    youtubeMusicPrepareAudio: 'دانلود موزیک (MP3)',
   },
   ru: {
     dir: 'ltr',
@@ -2162,6 +2352,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           'Поддержка ссылок aparat.com/v/..., мобильных m.aparat.com и embed-ссылок',
         ],
       },
+      {
+        id: 'googleplay',
+        name: 'Google Play',
+        badge: 'APK и версии приложений',
+        items: [
+          'Просмотр сведений о приложении, разработчика, рейтинга и скриншотов',
+          'Список доступных версий APK и XAPK с размером файла и версией Android',
+          'Прямое скачивание выбранной версии APK на устройство',
+        ],
+      },
     ],
     infoFeaturesGeneral: [
       {
@@ -2278,7 +2478,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsConfigured: 'Настроено',
     statsNotConfigured: 'Не задано',
     tabYoutubeLabel: 'YouTube',
+    tabYoutubeMusicLabel: 'YouTube Music',
     youtubeSearchPlaceholder: 'Поиск на YouTube...',
+    youtubeMusicSearchPlaceholder: 'Поиск треков, исполнителей, альбомов...',
     youtubeSearchBtn: 'Найти',
     youtubeBackHome: 'На главную',
     youtubeRefreshFeed: 'Обновить ленту',
@@ -2294,17 +2496,31 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       movies: 'Фильмы',
       persian: 'Персидский',
     },
+    youtubeMusicCategories: {
+      pop: 'Поп',
+      hiphop: 'Хип-хоп',
+      electronic: 'Электроника',
+      rock: 'Рок',
+      lofi: 'Lo-Fi',
+      classical: 'Классика',
+    },
     youtubeSearchFilters: {
       all: 'Все',
       videos: 'Видео',
       shorts: 'Shorts',
       live: 'Эфир',
+      songs: 'Треки',
     },
     youtubeResultsFor: 'Результаты поиска:',
     youtubeRecommendedTitle: 'Рекомендации',
     youtubeUpNextTitle: 'Далее',
     youtubeWatchBtn: 'Смотреть',
     youtubeDownloadBtn: 'Скачать',
+    youtubeDownloadTitle: 'Скачать видео',
+    youtubeMusicDownloadTitle: 'Скачать трек',
+    youtubeDownloadLoadingMeta: 'Загрузка доступных форматов...',
+    youtubeDownloadVideoTab: 'Видео (MP4)',
+    youtubeDownloadAudioTab: 'Аудио (MP3)',
     youtubeCopyLinkBtn: 'Копировать ссылку',
     youtubeUseEmbedBtn: 'Плеер YouTube',
     youtubeUseServerStreamBtn: 'Встроенный плеер',
@@ -2339,6 +2555,46 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeQualityLabel: 'Качество',
     youtubeLoadMoreBtn: 'Загрузить ещё видео',
     youtubeLoadingMore: 'Загрузка новых видео...',
+    youtubeMusicRecommendedTitle: 'Рекомендуемые треки',
+    youtubeMusicUpNextTitle: 'Следующие треки',
+    youtubeMusicEmptyTitle: 'Треки не найдены',
+    youtubeMusicLoadError: 'Не удалось загрузить треки YouTube Music.',
+    youtubeMusicLoadMoreBtn: 'Загрузить ещё треки',
+    youtubeMusicLoadingMore: 'Загрузка новых треков...',
+    googlePlayAppLabel: 'Приложение Google Play',
+    googlePlayPackageLabel: 'ID пакета',
+    googlePlayVersionsSection: 'Доступные версии',
+    googlePlayViewScreenshots: 'Скриншоты',
+    googlePlayHideScreenshots: 'Скрыть скриншоты',
+    googlePlayReleaseNotes: 'Что нового',
+    googlePlayPrepareApk: 'Подготовить APK',
+    googlePlayShowAllVersions: 'Показать все версии',
+    googlePlayShowLessVersions: 'Свернуть версии',
+    musicPlayerTitle: 'Сейчас играет',
+    musicMinimizeBtn: 'Свернуть плеер',
+    musicExpandBtn: 'Открыть аудиоплеер',
+    musicCloseBtn: 'Остановить и закрыть',
+    musicPlayBtn: 'Воспроизвести',
+    musicPauseBtn: 'Пауза',
+    musicNextBtn: 'Следующий трек',
+    musicPrevBtn: 'Предыдущий трек',
+    musicShuffleLabel: 'Перемешать',
+    musicRepeatOffLabel: 'Повтор выкл.',
+    musicRepeatAllLabel: 'Повтор списка',
+    musicRepeatOneLabel: 'Повтор трека',
+    musicQueueBtn: 'Очередь',
+    musicQueueEmpty: 'Очередь пуста',
+    musicQueueTracksCount: 'треков',
+    musicSwitchToVideo: 'Смотреть видео',
+    musicListenAudio: 'Аудиоплеер',
+    musicSpeedLabel: 'Скорость',
+    musicStreamError: 'Не удалось воспроизвести этот аудиопоток.',
+    musicLoadingAudio: 'Подготовка аудио...',
+    youtubeMusicDedicatedLabel: 'YouTube Music',
+    youtubeMusicAudioTab: 'Аудио (MP3)',
+    youtubeMusicVideoTab: 'Видеоклип',
+    youtubeMusicAudioFormatNote: 'Высококачественный MP3 (320 кбит/с) для плеера',
+    youtubeMusicPrepareAudio: 'Скачать музыку (MP3)',
   },
   zh: {
     dir: 'ltr',
@@ -2769,6 +3025,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
           '支持 aparat.com/v/...、移动端 m.aparat.com 及嵌入链接',
         ],
       },
+      {
+        id: 'googleplay',
+        name: 'Google Play',
+        badge: 'APK 与历史版本',
+        items: [
+          '解析应用名称、开发者、评分、介绍与预览截图',
+          '展示最新与历史 APK / XAPK 版本、文件大小与系统要求',
+          '直接下载所选版本的安装包到您的设备',
+        ],
+      },
     ],
     infoFeaturesGeneral: [
       {
@@ -2885,7 +3151,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     statsConfigured: '已配置',
     statsNotConfigured: '未配置',
     tabYoutubeLabel: 'YouTube',
+    tabYoutubeMusicLabel: 'YouTube Music',
     youtubeSearchPlaceholder: '搜索 YouTube 视频...',
+    youtubeMusicSearchPlaceholder: '搜索歌曲、歌手或专辑...',
     youtubeSearchBtn: '搜索',
     youtubeBackHome: '返回推荐',
     youtubeRefreshFeed: '刷新推荐',
@@ -2901,17 +3169,31 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       movies: '电影',
       persian: '波斯语',
     },
+    youtubeMusicCategories: {
+      pop: '流行',
+      hiphop: '嘻哈',
+      electronic: '电子',
+      rock: '摇滚',
+      lofi: 'Lo-Fi',
+      classical: '古典',
+    },
     youtubeSearchFilters: {
       all: '全部',
       videos: '视频',
       shorts: 'Shorts',
       live: '直播',
+      songs: '歌曲',
     },
     youtubeResultsFor: '搜索结果：',
     youtubeRecommendedTitle: '推荐视频',
     youtubeUpNextTitle: '接下来播放',
     youtubeWatchBtn: '观看',
     youtubeDownloadBtn: '下载',
+    youtubeDownloadTitle: '下载视频',
+    youtubeMusicDownloadTitle: '下载歌曲',
+    youtubeDownloadLoadingMeta: '正在加载可用格式...',
+    youtubeDownloadVideoTab: '视频 (MP4)',
+    youtubeDownloadAudioTab: '音频 (MP3)',
     youtubeCopyLinkBtn: '复制链接',
     youtubeUseEmbedBtn: '使用 YouTube 播放器',
     youtubeUseServerStreamBtn: '使用内置播放器',
@@ -2946,5 +3228,45 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeQualityLabel: '画质',
     youtubeLoadMoreBtn: '加载更多视频',
     youtubeLoadingMore: '正在加载更多视频...',
+    youtubeMusicRecommendedTitle: '推荐歌曲',
+    youtubeMusicUpNextTitle: '接下来播放',
+    youtubeMusicEmptyTitle: '未找到歌曲',
+    youtubeMusicLoadError: '暂时无法加载 YouTube Music 内容。',
+    youtubeMusicLoadMoreBtn: '加载更多歌曲',
+    youtubeMusicLoadingMore: '正在加载更多歌曲...',
+    googlePlayAppLabel: 'Google Play 应用',
+    googlePlayPackageLabel: '包名',
+    googlePlayVersionsSection: '可下载版本',
+    googlePlayViewScreenshots: '应用截图',
+    googlePlayHideScreenshots: '收起截图',
+    googlePlayReleaseNotes: '更新日志',
+    googlePlayPrepareApk: '准备所选安装包',
+    googlePlayShowAllVersions: '显示全部版本',
+    googlePlayShowLessVersions: '收起版本',
+    musicPlayerTitle: '正在播放',
+    musicMinimizeBtn: '收起播放器',
+    musicExpandBtn: '打开音乐播放器',
+    musicCloseBtn: '停止并关闭播放器',
+    musicPlayBtn: '播放',
+    musicPauseBtn: '暂停',
+    musicNextBtn: '下一首',
+    musicPrevBtn: '上一首',
+    musicShuffleLabel: '随机播放',
+    musicRepeatOffLabel: '关闭循环',
+    musicRepeatAllLabel: '列表循环',
+    musicRepeatOneLabel: '单曲循环',
+    musicQueueBtn: '播放队列',
+    musicQueueEmpty: '播放队列为空',
+    musicQueueTracksCount: '首歌曲',
+    musicSwitchToVideo: '观看视频',
+    musicListenAudio: '音乐播放器',
+    musicSpeedLabel: '倍速',
+    musicStreamError: '暂时无法播放此音频。',
+    musicLoadingAudio: '正在缓冲音频...',
+    youtubeMusicDedicatedLabel: 'YouTube Music',
+    youtubeMusicAudioTab: '音频 (MP3)',
+    youtubeMusicVideoTab: '音乐视频',
+    youtubeMusicAudioFormatNote: '高品质 MP3 音频 (320 kbps)',
+    youtubeMusicPrepareAudio: '下载音乐 (MP3)',
   },
 };

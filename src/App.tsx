@@ -1,15 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDownToLine, Info, Moon, Settings, Sun, User, WifiOff } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { ArrowDownToLine, Check, Info, Moon, Settings, Sun, User, WifiOff } from 'lucide-react';
+import { LottieIcon } from './components/LottieIcon';
+import { LOTTIE_DOWNLOAD_PULSE } from './utils/lottieAnimations';
+import { AnimeProgressRing } from './components/AnimeVisuals';
 import { TRANSLATIONS, type AppLanguage, type AppTheme } from './i18n';
 import { getThemeMeta, isDarkTheme, normalizeAppTheme } from './themes';
 import { DownloaderView, type ProviderGlow, type SavedItem } from './components/DownloaderView';
-import { YouTubeView, YouTubeIcon } from './components/YouTubeView';
+import {
+  YouTubeView,
+  YouTubeIcon,
+  YouTubeMusicIcon,
+  type YouTubePlatformMode,
+  type YouTubeVideoItem,
+} from './components/YouTubeView';
 import { InfoView, type AnnouncementItem } from './components/InfoView';
 import { SettingsView, type AdminPage } from './components/SettingsView';
 import { AuthModal, type AuthUser } from './components/AuthModal';
 import { SetPasswordModal } from './components/SetPasswordModal';
 import { AmbientTwinkleDots } from './components/AmbientTwinkleDots';
+import { MusicPlayerProvider, type MusicTrack } from './contexts/MusicPlayerContext';
+import { MusicPlayerShell } from './components/MusicPlayerShell';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import {
   consumeGoogleOAuthRedirectResult,
@@ -82,6 +93,14 @@ export default function App() {
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [providerGlow, setProviderGlow] = useState<ProviderGlow>('default');
   const [pendingDownloadUrl, setPendingDownloadUrl] = useState<{ url: string; nonce: number } | null>(null);
+  const [pendingWatchVideo, setPendingWatchVideo] = useState<{ video: YouTubeVideoItem; nonce: number } | null>(null);
+  const [pendingChannelSeed, setPendingChannelSeed] = useState<{
+    channelId?: string | null;
+    videoId?: string | null;
+    channelName: string;
+    channelVerified?: boolean;
+    nonce: number;
+  } | null>(null);
   const [bgDownload, setBgDownload] = useState<{
     active: boolean;
     progress: number;
@@ -105,6 +124,130 @@ export default function App() {
   const [videoFullscreen, setVideoFullscreen] = useState(false);
   const videoFullscreenRef = useRef(false);
   const inAppVideoFsRef = useRef(false);
+
+  const [youtubePlatformMode, setYoutubePlatformMode] = useState<YouTubePlatformMode>(() => {
+    try {
+      return localStorage.getItem('grove_yt_mode') === 'music' ? 'music' : 'youtube';
+    } catch {
+      return 'youtube';
+    }
+  });
+  const [ytDrawerOpen, setYtDrawerOpen] = useState(false);
+  const ytNavRef = useRef<HTMLElement | null>(null);
+  const dockBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [dockPillGeom, setDockPillGeom] = useState<{ x: number; w: number; ready: boolean }>({
+    x: 0,
+    w: 56,
+    ready: false,
+  });
+  const ytOpenTimerRef = useRef<number | null>(null);
+  const ytCloseTimerRef = useRef<number | null>(null);
+  const ytLongPressTimerRef = useRef<number | null>(null);
+  const ytLongPressFiredRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (videoFullscreen) return;
+    const measure = () => {
+      const btn = dockBtnRefs.current[activeTabRef.current];
+      if (!btn) return;
+      const x = btn.offsetLeft;
+      const w = btn.offsetWidth;
+      if (w <= 0) return;
+      setDockPillGeom((prev) =>
+        prev.ready && prev.x === x && prev.w === w ? prev : { x, w, ready: true }
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [activeTab, videoFullscreen, language]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('grove_yt_mode', youtubePlatformMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [youtubePlatformMode]);
+
+  useEffect(() => {
+    if (!ytDrawerOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (ytNavRef.current && !ytNavRef.current.contains(e.target as Node)) {
+        setYtDrawerOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setYtDrawerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [ytDrawerOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (ytOpenTimerRef.current) window.clearTimeout(ytOpenTimerRef.current);
+      if (ytCloseTimerRef.current) window.clearTimeout(ytCloseTimerRef.current);
+      if (ytLongPressTimerRef.current) window.clearTimeout(ytLongPressTimerRef.current);
+    };
+  }, []);
+
+  const clearYtDrawerTimers = useCallback(() => {
+    if (ytOpenTimerRef.current) {
+      window.clearTimeout(ytOpenTimerRef.current);
+      ytOpenTimerRef.current = null;
+    }
+    if (ytCloseTimerRef.current) {
+      window.clearTimeout(ytCloseTimerRef.current);
+      ytCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const openYtDrawerSoon = useCallback(() => {
+    clearYtDrawerTimers();
+    ytOpenTimerRef.current = window.setTimeout(() => {
+      setYtDrawerOpen(true);
+    }, 100);
+  }, [clearYtDrawerTimers]);
+
+  const closeYtDrawerSoon = useCallback(() => {
+    clearYtDrawerTimers();
+    ytCloseTimerRef.current = window.setTimeout(() => {
+      setYtDrawerOpen(false);
+    }, 210);
+  }, [clearYtDrawerTimers]);
+
+  const handleSelectYouTubePlatform = useCallback(
+    (mode: YouTubePlatformMode) => {
+      clearYtDrawerTimers();
+      setYoutubePlatformMode(mode);
+      setYtDrawerOpen(false);
+      if (activeTabRef.current !== 0) {
+        setSwipeDir(-1);
+        activeTabRef.current = 0;
+        setActiveTab(0);
+        setAdminPage('main');
+        setIosGuideOpen(false);
+        setAuthModalOpen(false);
+        subOverlayCloseRef.current = null;
+        pendingReplaceAfterPopRef.current = null;
+        if (navDepthRef.current > 0) {
+          const steps = navDepthRef.current;
+          navDepthRef.current = 0;
+          window.history.go(-steps);
+        }
+      }
+    },
+    [clearYtDrawerTimers]
+  );
 
   useEffect(() => {
     const onFs = (ev: Event) => {
@@ -219,13 +362,13 @@ export default function App() {
     }
   }, [theme]);
 
-  // Sync language & RTL direction with <html>
+  // Sync language with <html> while keeping layout direction fixed (LTR) so button positions stay consistent
   useEffect(() => {
     const root = document.documentElement;
     root.lang = language;
-    root.dir = t.dir;
+    root.dir = 'ltr';
     localStorage.setItem('grove_lang', language);
-  }, [language, t.dir]);
+  }, [language]);
 
   useEffect(() => {
     localStorage.setItem('grove_quality', defaultQuality);
@@ -788,6 +931,9 @@ export default function App() {
   }, []);
 
   const switchTab = (next: TabIndex) => {
+    if (next !== 0) {
+      setYtDrawerOpen(false);
+    }
     if (next === activeTab) {
       if (next === 2 && adminPage !== 'main') {
         handleAdminPageChange('main');
@@ -866,8 +1012,7 @@ export default function App() {
     // Require clear horizontal swipe (> 56px and horizontal dominant)
     if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
 
-    const isRtl = t.dir === 'rtl';
-    const goForward = isRtl ? dx > 0 : dx < 0;
+    const goForward = dx < 0;
     if (goForward) {
       if (activeTab === 0) switchTab(1);
       else if (activeTab === 1) switchTab(2);
@@ -883,6 +1028,50 @@ export default function App() {
     setPendingDownloadUrl({ url, nonce: Date.now() });
     switchTab(1);
   }, [activeTab, adminPage]);
+
+  const handleRequestOpenVideo = useCallback(
+    (track: MusicTrack) => {
+      const ytId = track.youtubeId || track.id;
+      if (!ytId) {
+        handleOpenInDownloader(track.url);
+        return;
+      }
+      setPendingWatchVideo({
+        video: {
+          id: ytId,
+          url: track.url,
+          title: track.title,
+          channelId: track.channelId ?? null,
+          channelName: track.artist || 'YouTube',
+          channelAvatar: null,
+          channelVerified: Boolean(track.channelVerified),
+          durationText: null,
+          durationSeconds: track.durationSeconds ?? null,
+          viewCountText: null,
+          publishedText: null,
+          thumbnail: track.artwork || '',
+          isShort: false,
+          isLive: false,
+        },
+        nonce: Date.now(),
+      });
+      setYoutubePlatformMode('youtube');
+      switchTab(0);
+    },
+    [handleOpenInDownloader]
+  );
+
+  const handleOpenArtistChannel = useCallback((track: MusicTrack) => {
+    if (!track.channelId && !track.youtubeId) return;
+    setPendingChannelSeed({
+      channelId: track.channelId ?? null,
+      videoId: track.youtubeId ?? null,
+      channelName: track.artist || 'YouTube',
+      channelVerified: Boolean(track.channelVerified),
+      nonce: Date.now(),
+    });
+    switchTab(0);
+  }, []);
 
   const handleDownloadStateChange = useCallback(
     (next: { active: boolean; progress: number; stage: 'idle' | 'downloading' | 'processing' | 'ready' }) => {
@@ -903,11 +1092,27 @@ export default function App() {
   }, [activeTab, bgReadySeen]);
 
   const effectiveGlow: ProviderGlow =
-    activeTab === 0 ? 'red' : activeTab === 1 ? providerGlow : 'default';
+    activeTab === 0
+      ? youtubePlatformMode === 'music'
+        ? 'ytmusic'
+        : 'red'
+      : activeTab === 1
+        ? providerGlow
+        : 'default';
 
   const darkSurface = isDarkTheme(theme);
 
   return (
+    <MotionConfig reducedMotion="user">
+    <MusicPlayerProvider
+      apiBase={apiBase}
+      language={language}
+      authToken={authToken}
+      isAuthenticated={Boolean(user)}
+      onRequestOpenVideo={handleRequestOpenVideo}
+      onPushBackOverlay={handlePushBackOverlay}
+      onPopBackOverlay={handlePopBackOverlay}
+    >
     <div
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
@@ -925,13 +1130,17 @@ export default function App() {
           className={`animate-radiant-float absolute top-[-140px] left-1/2 w-[560px] sm:w-[760px] h-[360px] rounded-full blur-[110px] transition-all duration-700 ${
             effectiveGlow === 'red'
               ? 'bg-red-500/25 dark:bg-red-600/30'
-              : effectiveGlow === 'instagram'
-                ? 'bg-gradient-to-r from-[#f58529]/30 via-[#dd2a7b]/35 to-[#8134af]/30 dark:from-[#f58529]/30 dark:via-[#dd2a7b]/35 dark:to-[#8134af]/32'
-                : effectiveGlow === 'pinterest'
-                  ? 'bg-gradient-to-r from-[#e60023]/28 via-[#bd081c]/30 to-[#ff4d5a]/25 dark:from-[#e60023]/30 dark:via-[#bd081c]/32 dark:to-[#ff4d5a]/25'
-                  : effectiveGlow === 'aparat'
-                    ? 'bg-gradient-to-r from-[#ed145b]/28 via-[#ff2e73]/32 to-[#c80b49]/25 dark:from-[#ed145b]/30 dark:via-[#ff2e73]/34 dark:to-[#c80b49]/25'
-                    : ''
+              : effectiveGlow === 'ytmusic'
+                ? 'bg-gradient-to-r from-rose-600/32 via-red-500/30 to-pink-500/26 dark:from-rose-600/34 dark:via-red-500/32 dark:to-pink-500/28'
+                : effectiveGlow === 'instagram'
+                  ? 'bg-gradient-to-r from-[#f58529]/30 via-[#dd2a7b]/35 to-[#8134af]/30 dark:from-[#f58529]/30 dark:via-[#dd2a7b]/35 dark:to-[#8134af]/32'
+                  : effectiveGlow === 'pinterest'
+                    ? 'bg-gradient-to-r from-[#e60023]/28 via-[#bd081c]/30 to-[#ff4d5a]/25 dark:from-[#e60023]/30 dark:via-[#bd081c]/32 dark:to-[#ff4d5a]/25'
+                    : effectiveGlow === 'aparat'
+                      ? 'bg-gradient-to-r from-[#ed145b]/28 via-[#ff2e73]/32 to-[#c80b49]/25 dark:from-[#ed145b]/30 dark:via-[#ff2e73]/34 dark:to-[#c80b49]/25'
+                      : effectiveGlow === 'googleplay'
+                        ? 'bg-gradient-to-r from-[#01875f]/28 via-[#00c853]/30 to-[#00b0ff]/25 dark:from-[#01875f]/30 dark:via-[#10b981]/34 dark:to-[#06b6d4]/25'
+                        : ''
           }`}
         />
         <div
@@ -943,13 +1152,17 @@ export default function App() {
           className={`absolute bottom-[-160px] left-1/2 -translate-x-1/2 w-[480px] h-[280px] rounded-full blur-[120px] transition-all duration-700 ${
             effectiveGlow === 'red'
               ? 'bg-red-500/15 dark:bg-red-600/15'
-              : effectiveGlow === 'instagram'
-                ? 'bg-gradient-to-r from-[#8134af]/20 via-[#dd2a7b]/22 to-[#f58529]/18 dark:from-[#8134af]/22 dark:via-[#dd2a7b]/24 dark:to-[#f58529]/18'
-                : effectiveGlow === 'pinterest'
-                  ? 'bg-gradient-to-r from-[#bd081c]/20 via-[#e60023]/22 to-[#ff4d5a]/16 dark:from-[#bd081c]/22 dark:via-[#e60023]/24 dark:to-[#ff4d5a]/18'
-                  : effectiveGlow === 'aparat'
-                    ? 'bg-gradient-to-r from-[#c80b49]/20 via-[#ed145b]/22 to-[#ff3b7f]/16 dark:from-[#c80b49]/22 dark:via-[#ed145b]/24 dark:to-[#ff3b7f]/18'
-                    : ''
+              : effectiveGlow === 'ytmusic'
+                ? 'bg-gradient-to-r from-pink-500/20 via-rose-600/22 to-red-500/18 dark:from-pink-500/22 dark:via-rose-600/24 dark:to-red-500/18'
+                : effectiveGlow === 'instagram'
+                  ? 'bg-gradient-to-r from-[#8134af]/20 via-[#dd2a7b]/22 to-[#f58529]/18 dark:from-[#8134af]/22 dark:via-[#dd2a7b]/24 dark:to-[#f58529]/18'
+                  : effectiveGlow === 'pinterest'
+                    ? 'bg-gradient-to-r from-[#bd081c]/20 via-[#e60023]/22 to-[#ff4d5a]/16 dark:from-[#bd081c]/22 dark:via-[#e60023]/24 dark:to-[#ff4d5a]/18'
+                    : effectiveGlow === 'aparat'
+                      ? 'bg-gradient-to-r from-[#c80b49]/20 via-[#ed145b]/22 to-[#ff3b7f]/16 dark:from-[#c80b49]/22 dark:via-[#ed145b]/24 dark:to-[#ff3b7f]/18'
+                      : effectiveGlow === 'googleplay'
+                        ? 'bg-gradient-to-r from-[#01875f]/20 via-[#10b981]/22 to-[#06b6d4]/16 dark:from-[#01875f]/22 dark:via-[#10b981]/24 dark:to-[#06b6d4]/18'
+                        : ''
           }`}
         />
       </div>
@@ -975,17 +1188,21 @@ export default function App() {
           className={`pointer-events-auto max-w-6xl mx-auto h-14 sm:h-[60px] px-3 sm:px-4 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 border shadow-[0_8px_32px_rgba(0,0,0,0.07),inset_0_1px_0_rgba(255,255,255,0.78)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.14)] flex items-center justify-between gap-3 transition-all duration-500 ${
             effectiveGlow === 'red'
               ? 'ring-1 ring-inset ring-red-500/20 dark:ring-red-500/25 shadow-[0_10px_34px_rgba(220,38,38,0.10),inset_0_1px_0_rgba(255,255,255,0.72)] dark:shadow-[0_12px_38px_rgba(220,38,38,0.16),inset_0_1px_0_rgba(255,255,255,0.14)]'
-              : effectiveGlow === 'instagram'
-                ? 'ring-1 ring-inset ring-[#dd2a7b]/25 shadow-[0_10px_34px_rgba(221,42,123,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                : effectiveGlow === 'tiktok'
-                  ? 'ring-1 ring-inset ring-cyan-400/25 shadow-[0_10px_34px_rgba(37,244,238,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                  : effectiveGlow === 'x'
-                    ? 'ring-1 ring-inset ring-sky-400/25 shadow-[0_10px_34px_rgba(56,189,248,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                    : effectiveGlow === 'pinterest'
-                      ? 'ring-1 ring-inset ring-[#e60023]/25 shadow-[0_10px_34px_rgba(230,0,35,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                      : effectiveGlow === 'aparat'
-                        ? 'ring-1 ring-inset ring-[#ed145b]/25 shadow-[0_10px_34px_rgba(237,20,91,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                        : ''
+              : effectiveGlow === 'ytmusic'
+                ? 'ring-1 ring-inset ring-rose-500/25 dark:ring-rose-500/30 shadow-[0_10px_34px_rgba(225,29,72,0.12),inset_0_1px_0_rgba(255,255,255,0.72)] dark:shadow-[0_12px_38px_rgba(225,29,72,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]'
+                : effectiveGlow === 'instagram'
+                  ? 'ring-1 ring-inset ring-[#dd2a7b]/25 shadow-[0_10px_34px_rgba(221,42,123,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                  : effectiveGlow === 'tiktok'
+                    ? 'ring-1 ring-inset ring-cyan-400/25 shadow-[0_10px_34px_rgba(37,244,238,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                    : effectiveGlow === 'x'
+                      ? 'ring-1 ring-inset ring-sky-400/25 shadow-[0_10px_34px_rgba(56,189,248,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                      : effectiveGlow === 'pinterest'
+                        ? 'ring-1 ring-inset ring-[#e60023]/25 shadow-[0_10px_34px_rgba(230,0,35,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                        : effectiveGlow === 'aparat'
+                          ? 'ring-1 ring-inset ring-[#ed145b]/25 shadow-[0_10px_34px_rgba(237,20,91,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                          : effectiveGlow === 'googleplay'
+                            ? 'ring-1 ring-inset ring-emerald-500/25 shadow-[0_10px_34px_rgba(16,185,129,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
+                            : ''
           }`}
         >
           <button
@@ -994,20 +1211,24 @@ export default function App() {
             className="group min-h-[42px] px-1.5 py-1 rounded-xl flex items-center gap-2.5 select-none whitespace-nowrap shrink-0 cursor-pointer transition-all duration-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.98]"
           >
             <span className="w-9 h-9 rounded-xl bg-gradient-to-b from-zinc-800 to-black dark:from-white dark:to-zinc-200 text-white dark:text-black flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] dark:shadow-[0_4px_14px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-200 group-hover:scale-105">
-              <svg
-                className="w-4 h-4 transition-transform duration-200 group-hover:translate-y-0.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 4v11" />
-                <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
-                <path d="M5 19h14" />
-              </svg>
+              {bgDownload.active ? (
+                <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-5 h-5" />
+              ) : (
+                <svg
+                  className="w-4 h-4 transition-transform duration-200 group-hover:translate-y-0.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 4v11" />
+                  <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+                  <path d="M5 19h14" />
+                </svg>
+              )}
             </span>
             <span className="flex flex-col items-start text-start gap-0.5">
               <span className="grove-wordmark text-base sm:text-lg font-bold text-black dark:text-white tracking-tight">
@@ -1015,7 +1236,9 @@ export default function App() {
               </span>
               <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 leading-none">
                 {activeTab === 0
-                  ? t.tabYoutubeLabel
+                  ? youtubePlatformMode === 'music'
+                    ? t.tabYoutubeMusicLabel
+                    : t.tabYoutubeLabel
                   : activeTab === 1
                     ? t.tabDownloadLabel
                     : activeTab === 2
@@ -1026,19 +1249,40 @@ export default function App() {
           </button>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.9 }}
               onClick={() => handleThemeChange(darkSurface ? 'light' : 'dark')}
               aria-label={darkSurface ? t.themeWhite : t.themeBlack}
               title={darkSurface ? t.themeWhite : t.themeBlack}
-              className="group w-10 h-10 rounded-full flex items-center justify-center border border-black/10 dark:border-white/15 bg-white/65 dark:bg-white/[0.08] text-zinc-800 dark:text-zinc-100 shadow-[0_2px_10px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-white dark:hover:bg-white/[0.15] hover:border-black/20 dark:hover:border-white/30 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer"
+              className="group w-10 h-10 rounded-full flex items-center justify-center border border-black/10 dark:border-white/15 bg-white/65 dark:bg-white/[0.08] text-zinc-800 dark:text-zinc-100 shadow-[0_2px_10px_rgba(0,0,0,0.05),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-white dark:hover:bg-white/[0.15] hover:border-black/20 dark:hover:border-white/30 hover:scale-105 transition-colors duration-200 cursor-pointer overflow-hidden"
             >
-              {darkSurface ? (
-                <Sun className="w-4 h-4 transition-all duration-300 group-hover:text-amber-400 group-hover:rotate-45" />
-              ) : (
-                <Moon className="w-4 h-4 transition-all duration-300 group-hover:text-indigo-600 group-hover:-rotate-12" />
-              )}
-            </button>
+              <AnimatePresence mode="wait" initial={false}>
+                {darkSurface ? (
+                  <motion.span
+                    key="sun"
+                    initial={{ opacity: 0, rotate: -65, scale: 0.6 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotate: 65, scale: 0.6 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-flex items-center justify-center"
+                  >
+                    <Sun className="w-4 h-4 transition-colors duration-200 group-hover:text-amber-400" />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="moon"
+                    initial={{ opacity: 0, rotate: 65, scale: 0.6 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotate: -65, scale: 0.6 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="inline-flex items-center justify-center"
+                  >
+                    <Moon className="w-4 h-4 transition-colors duration-200 group-hover:text-indigo-600" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </motion.button>
 
             <button
               type="button"
@@ -1123,6 +1367,7 @@ export default function App() {
                 language={language}
                 apiBase={apiBase}
                 defaultQuality={defaultQuality}
+                platformMode={youtubePlatformMode}
                 isAuthenticated={Boolean(user)}
                 isAdmin={user?.role === 'admin'}
                 authLoading={authChecking}
@@ -1131,6 +1376,10 @@ export default function App() {
                 onOpenInDownloader={handleOpenInDownloader}
                 onPushBackOverlay={handlePushBackOverlay}
                 onPopBackOverlay={handlePopBackOverlay}
+                externalWatchRequest={pendingWatchVideo}
+                onExternalWatchConsumed={() => setPendingWatchVideo(null)}
+                externalChannelRequest={pendingChannelSeed}
+                onExternalChannelConsumed={() => setPendingChannelSeed(null)}
               />
             </motion.div>
           ) : activeTab === 2 ? (
@@ -1190,43 +1439,129 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating White-Neon Footer Dock (YouTube Tab + Download Tab + Settings Tab + Info Tab) */}
+      {/* Floating White-Neon Footer Dock (YouTube/Music Tab + Download Tab + Settings Tab + Info Tab) */}
       <nav
+        ref={ytNavRef}
         aria-label="Primary Navigation"
         className={`fixed bottom-4 left-1/2 -translate-x-1/2 h-14 px-2.5 rounded-full bg-white/55 dark:bg-white/[0.08] backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.1] neon-dock flex items-center gap-1.5 sm:gap-2 ${
           videoFullscreen ? 'hidden' : 'z-40'
         }`}
       >
+        {dockPillGeom.ready && (
+          <motion.span
+            aria-hidden="true"
+            initial={false}
+            animate={{ x: dockPillGeom.x, width: dockPillGeom.w }}
+            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.72 }}
+            className={`pointer-events-none absolute left-0 top-[5px] bottom-[5px] rounded-full transition-colors duration-200 ${
+              activeTab === 0
+                ? youtubePlatformMode === 'music'
+                  ? 'bg-gradient-to-tr from-rose-600 to-red-500 shadow-[0_0_22px_rgba(225,29,72,0.5)]'
+                  : 'bg-red-600 shadow-[0_0_20px_rgba(220,38,38,0.48)]'
+                : 'bg-black dark:bg-white shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+            }`}
+          />
+        )}
+
         <button
+          ref={(el) => {
+            dockBtnRefs.current[0] = el;
+          }}
           type="button"
-          onClick={() => switchTab(0)}
-          aria-label={t.tabYoutubeLabel}
+          onMouseEnter={openYtDrawerSoon}
+          onMouseLeave={closeYtDrawerSoon}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse') return;
+            ytLongPressFiredRef.current = false;
+            if (ytLongPressTimerRef.current) window.clearTimeout(ytLongPressTimerRef.current);
+            ytLongPressTimerRef.current = window.setTimeout(() => {
+              ytLongPressFiredRef.current = true;
+              setYtDrawerOpen(true);
+              try {
+                navigator.vibrate?.(12);
+              } catch {}
+            }, 300);
+          }}
+          onPointerUp={() => {
+            if (ytLongPressTimerRef.current) {
+              window.clearTimeout(ytLongPressTimerRef.current);
+              ytLongPressTimerRef.current = null;
+            }
+          }}
+          onPointerCancel={() => {
+            if (ytLongPressTimerRef.current) {
+              window.clearTimeout(ytLongPressTimerRef.current);
+              ytLongPressTimerRef.current = null;
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={() => {
+            if (ytLongPressFiredRef.current) {
+              ytLongPressFiredRef.current = false;
+              return;
+            }
+            if (activeTab === 0) {
+              setYtDrawerOpen((v) => !v);
+            } else {
+              switchTab(0);
+            }
+          }}
+          aria-label={youtubePlatformMode === 'music' ? t.tabYoutubeMusicLabel : t.tabYoutubeLabel}
+          aria-expanded={ytDrawerOpen}
+          aria-haspopup="menu"
           aria-current={activeTab === 0 ? 'page' : undefined}
-          className={`relative min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 select-none touch-manipulation ${
             activeTab === 0
-              ? 'bg-red-600 text-white shadow-[0_0_20px_rgba(220,38,38,0.48)]'
+              ? 'text-white'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400'
           }`}
         >
-          <YouTubeIcon className="w-5 h-5" />
+          <span className="relative z-10 inline-flex items-center justify-center">
+            {youtubePlatformMode === 'music' ? (
+              <YouTubeMusicIcon className="w-5 h-5" />
+            ) : (
+              <YouTubeIcon className="w-5 h-5" />
+            )}
+          </span>
+          <span
+            aria-hidden="true"
+            className={`absolute z-10 top-1 left-1/2 -translate-x-1/2 w-3 h-[2.5px] rounded-full transition-all duration-200 ${
+              ytDrawerOpen
+                ? 'w-4 bg-white dark:bg-white opacity-95'
+                : activeTab === 0
+                  ? 'bg-white/65'
+                  : 'bg-current opacity-35'
+            }`}
+          />
         </button>
 
         <button
+          ref={(el) => {
+            dockBtnRefs.current[1] = el;
+          }}
           type="button"
           onClick={() => switchTab(1)}
           aria-label={t.tabDownloadLabel}
           aria-current={activeTab === 1 ? 'page' : undefined}
-          className={`relative min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
             activeTab === 1
-              ? 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+              ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
           }`}
         >
-          <ArrowDownToLine className="w-5 h-5" />
+          <span className="relative z-10 inline-flex items-center justify-center">
+            {activeTab !== 1 && bgDownload.active ? (
+              <AnimeProgressRing progress={bgDownload.progress} size={32} strokeWidth={2.5} className="text-black dark:text-white">
+                <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-4 h-4" />
+              </AnimeProgressRing>
+            ) : (
+              <ArrowDownToLine className="w-5 h-5" />
+            )}
+          </span>
           {activeTab !== 1 && bgDownload.active && (
             <span
               aria-hidden="true"
-              className="absolute top-1.5 end-2 px-1 min-w-[16px] h-4 rounded-full bg-black text-white dark:bg-white dark:text-black text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow animate-pulse"
+              className="absolute z-10 -top-1 end-0.5 px-1 min-w-[16px] h-4 rounded-full bg-black text-white dark:bg-white dark:text-black text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow"
             >
               {Math.round(bgDownload.progress)}%
             </span>
@@ -1234,45 +1569,125 @@ export default function App() {
           {activeTab !== 1 && !bgDownload.active && bgReadySeen && (
             <span
               aria-hidden="true"
-              className="absolute top-2 end-3 w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"
+              className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"
             />
           )}
         </button>
 
         <button
+          ref={(el) => {
+            dockBtnRefs.current[2] = el;
+          }}
           type="button"
           onClick={() => switchTab(2)}
           aria-label={t.tabSettingsLabel}
           aria-current={activeTab === 2 ? 'page' : undefined}
-          className={`relative min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
             activeTab === 2
-              ? 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+              ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
           }`}
         >
-          <Settings className="w-5 h-5" />
+          <Settings className="relative z-10 w-5 h-5" />
         </button>
 
         <button
+          ref={(el) => {
+            dockBtnRefs.current[3] = el;
+          }}
           type="button"
           onClick={() => switchTab(3)}
           aria-label={t.tabInfoLabel}
           aria-current={activeTab === 3 ? 'page' : undefined}
-          className={`relative min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
             activeTab === 3
-              ? 'bg-black text-white dark:bg-white dark:text-black shadow-[0_0_20px_rgba(255,255,255,0.45)]'
+              ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
           }`}
         >
-          <Info className="w-5 h-5" />
+          <Info className="relative z-10 w-5 h-5" />
           {hasUnreadAnnouncement && (
             <span
               aria-hidden="true"
-              className="absolute top-2 end-3 w-2 h-2 rounded-full bg-black dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.45)] dark:shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+              className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-black dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.45)] dark:shadow-[0_0_8px_rgba(255,255,255,0.9)]"
             />
           )}
         </button>
+
+        {/* Animated Frosted-Glass Platform Switcher Drawer (YouTube <-> YouTube Music) */}
+        <AnimatePresence>
+          {ytDrawerOpen && (
+            <motion.div
+              role="menu"
+              aria-label={t.tabYoutubeLabel}
+              onMouseEnter={() => {
+                clearYtDrawerTimers();
+                setYtDrawerOpen(true);
+              }}
+              onMouseLeave={closeYtDrawerSoon}
+              initial={{ opacity: 0, y: 10, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+              className="absolute bottom-full pb-3 start-0 z-50 ltr:origin-bottom-left rtl:origin-bottom-right"
+            >
+              <div className="min-w-[204px] p-1.5 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/88 dark:bg-zinc-950/88 border border-white/85 dark:border-white/20 ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.1] shadow-[0_14px_40px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-1">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={youtubePlatformMode === 'youtube'}
+                  onClick={() => handleSelectYouTubePlatform('youtube')}
+                  className={`w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-3 text-start transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+                    youtubePlatformMode === 'youtube'
+                      ? 'bg-red-600/12 dark:bg-red-500/20 text-black dark:text-white'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-red-600 text-white flex items-center justify-center shadow-sm shadow-red-600/35 shrink-0">
+                      <YouTubeIcon className="w-4 h-4" />
+                    </span>
+                    <span className="text-xs sm:text-sm font-semibold truncate">{t.tabYoutubeLabel}</span>
+                  </span>
+                  {youtubePlatformMode === 'youtube' && (
+                    <Check className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={youtubePlatformMode === 'music'}
+                  onClick={() => handleSelectYouTubePlatform('music')}
+                  className={`w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-3 text-start transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+                    youtubePlatformMode === 'music'
+                      ? 'bg-rose-600/12 dark:bg-rose-500/20 text-black dark:text-white'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-sm shadow-rose-600/35 shrink-0">
+                      <YouTubeMusicIcon className="w-4 h-4" />
+                    </span>
+                    <span className="text-xs sm:text-sm font-semibold truncate">{t.tabYoutubeMusicLabel}</span>
+                  </span>
+                  {youtubePlatformMode === 'music' && (
+                    <Check className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </nav>
+
+      {/* Persistent Floating Mini Player & Expanded Studio Music Player */}
+      <MusicPlayerShell
+        t={t}
+        hidden={videoFullscreen}
+        onOpenInDownloader={handleOpenInDownloader}
+        onOpenArtistChannel={handleOpenArtistChannel}
+      />
 
       {/* Account Auth Modal (Google + Email/Password + Guest) */}
       <AuthModal
@@ -1299,5 +1714,7 @@ export default function App() {
         onSavePassword={(newPassword) => handleUpdatePassword('', newPassword)}
       />
     </div>
+    </MusicPlayerProvider>
+    </MotionConfig>
   );
 }

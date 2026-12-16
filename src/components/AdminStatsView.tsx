@@ -252,6 +252,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   x: 'X (Twitter)',
   pinterest: 'Pinterest',
   aparat: 'Aparat',
+  google_play: 'Google Play',
   telegram: 'Telegram',
   other: 'Other',
 };
@@ -274,15 +275,14 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [downloadSearch, setDownloadSearch] = useState('');
 
-  const BackArrowIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const BackArrowIcon = ArrowLeft;
   const platformsScrollRef = useRef<HTMLDivElement | null>(null);
   const usersScrollRef = useRef<HTMLDivElement | null>(null);
 
   const scrollHorizontalList = (el: HTMLDivElement | null, direction: 'prev' | 'next') => {
     if (!el) return;
     const step = Math.max(220, Math.round(el.clientWidth * 0.7));
-    const isRtl = t.dir === 'rtl';
-    const delta = direction === 'next' ? (isRtl ? -step : step) : isRtl ? step : -step;
+    const delta = direction === 'next' ? step : -step;
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
   const locale = t.dir === 'rtl' ? 'fa-IR' : 'en-US';
@@ -654,11 +654,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                     aria-label={t.previousPage}
                     className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
                   >
-                    {t.dir === 'rtl' ? (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    )}
+                    <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
@@ -666,11 +662,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                     aria-label={t.nextPage}
                     className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
                   >
-                    {t.dir === 'rtl' ? (
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    )}
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -1024,11 +1016,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                         aria-label={t.previousPage}
                         className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
                       >
-                        {t.dir === 'rtl' ? (
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        )}
+                        <ChevronLeft className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
@@ -1036,11 +1024,7 @@ export const AdminStatsView: React.FC<AdminStatsViewProps> = ({
                         aria-label={t.nextPage}
                         className="w-7 h-7 rounded-lg border border-black/10 dark:border-white/15 bg-white/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:border-black/25 dark:hover:border-white/30 flex items-center justify-center transition cursor-pointer active:scale-95"
                       >
-                        {t.dir === 'rtl' ? (
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        )}
+                        <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}

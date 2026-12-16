@@ -17,6 +17,9 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { AppLanguage, TranslationDict } from '../i18n';
+import { LottieIcon } from './LottieIcon';
+import { LOTTIE_DOWNLOAD_PULSE, LOTTIE_EMPTY_MEDIA } from '../utils/lottieAnimations';
+import { AnimeStaggerStrip } from './AnimeVisuals';
 
 const PLATFORM_ICON_COLORS: Record<string, string> = {
   youtube: 'text-red-500',
@@ -25,6 +28,7 @@ const PLATFORM_ICON_COLORS: Record<string, string> = {
   x: 'text-sky-400',
   pinterest: 'text-[#e60023]',
   aparat: 'text-[#ed145b]',
+  googleplay: 'text-emerald-500',
   telegram: 'text-[#0088cc]',
 };
 
@@ -262,6 +266,17 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
             />
           </svg>
         );
+      case 'googleplay':
+        return (
+          <svg
+            className={`w-4 h-4 ${colorClass}`}
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M3.61 1.814L13.793 12 3.61 22.186a.996.996 0 0 1-.61-.92V2.734a1 1 0 0 1 .61-.92zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.493-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
+          </svg>
+        );
       case 'telegram':
         return (
           <svg
@@ -320,20 +335,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <span className="w-12 h-12 rounded-2xl bg-gradient-to-b from-zinc-800 to-black dark:from-white dark:to-zinc-200 text-white dark:text-black flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] dark:shadow-[0_6px_20px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]">
-                  <svg
-                    className="w-5 h-5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 4v11" />
-                    <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
-                    <path d="M5 19h14" />
-                  </svg>
+                  <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-7 h-7" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
                   <h2
@@ -372,13 +374,17 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
 
             {/* Horizontal Scrollable Supported Platforms Strip */}
             <div className="pt-1">
-              <div className="overflow-x-auto no-scrollbar snap-x snap-mandatory flex items-center gap-2.5 pb-1">
+              <AnimeStaggerStrip
+                triggerKey="info-platforms"
+                className="overflow-x-auto no-scrollbar snap-x snap-mandatory flex items-center gap-2.5 pb-1"
+              >
                 {t.infoFeaturesPlatforms.map((platform) => (
                   <button
                     key={platform.id}
                     type="button"
+                    data-anime-item
                     onClick={handleOpenPlatformFeatures}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:border-black/20 dark:hover:border-white/25 flex items-center gap-2.5 shrink-0 snap-start transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:border-black/20 dark:hover:border-white/25 flex items-center gap-2.5 shrink-0 snap-start transition-colors cursor-pointer whitespace-nowrap active:scale-[0.97]"
                   >
                     {renderPlatformIcon(platform.id)}
                     <span className="text-xs font-semibold text-black dark:text-white">
@@ -386,7 +392,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                     </span>
                   </button>
                 ))}
-              </div>
+              </AnimeStaggerStrip>
             </div>
           </div>
 
@@ -422,13 +428,20 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                           role="tab"
                           aria-selected={active}
                           onClick={() => setFeatureFilter(tab.id)}
-                          className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                          className={`relative min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
                             active
-                              ? 'bg-black text-white dark:bg-white dark:text-black shadow-xs'
+                              ? 'text-white dark:text-black'
                               : 'text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white'
                           }`}
                         >
-                          {tab.label}
+                          {active && (
+                            <motion.span
+                              layoutId="info-feature-tab-pill"
+                              transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                              className="absolute inset-0 rounded-lg bg-black dark:bg-white shadow-xs"
+                            />
+                          )}
+                          <span className="relative z-10">{tab.label}</span>
                         </button>
                       );
                     })}
@@ -545,7 +558,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         <div className="theme-surface rounded-2xl border overflow-hidden transition-colors duration-300">
           {announcements.length === 0 ? (
             <div className="px-6 py-8 flex flex-col items-center justify-center gap-2 text-center">
-              <Megaphone className="w-5 h-5 text-zinc-400 dark:text-zinc-500" />
+              <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-12 h-12 text-zinc-400 dark:text-zinc-500" />
               <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
                 {t.announcementsEmpty}
               </p>
@@ -639,12 +652,13 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <AnimeStaggerStrip triggerKey="info-bots" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {TELEGRAM_BOTS.map((bot) => {
             const accent = BOT_ACCENTS[bot.icon];
             return (
               <a
                 key={bot.url}
+                data-anime-item
                 href={bot.url}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -690,7 +704,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
               </a>
             );
           })}
-        </div>
+        </AnimeStaggerStrip>
       </section>
     </div>
   );
