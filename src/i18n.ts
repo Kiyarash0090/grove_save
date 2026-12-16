@@ -58,6 +58,7 @@ export interface TranslationDict {
   reDownload: string;
   historyPlay: string;
   historyDelete: string;
+  historyMoreOptions: string;
   historyTelegramStream: string;
   historyStreamLoading: string;
   historyStreamError: string;
@@ -641,6 +642,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     reDownload: 'Save again',
     historyPlay: 'Play',
     historyDelete: 'Remove from history',
+    historyMoreOptions: 'More options',
     historyTelegramStream: 'Telegram Stream',
     historyStreamLoading: 'Loading media...',
     historyStreamError: 'Could not play this file right now.',
@@ -1315,6 +1317,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     reDownload: 'دانلود مجدد',
     historyPlay: 'پخش',
     historyDelete: 'حذف از تاریخچه',
+    historyMoreOptions: 'گزینه‌های بیشتر',
     historyTelegramStream: 'استریم تلگرام',
     historyStreamLoading: 'در حال بارگذاری رسانه...',
     historyStreamError: 'پخش این فایل در حال حاضر انجام نشد.',
@@ -1990,6 +1993,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     reDownload: 'Скачать снова',
     historyPlay: 'Воспроизвести',
     historyDelete: 'Удалить из истории',
+    historyMoreOptions: 'Ещё',
     historyTelegramStream: 'Поток Telegram',
     historyStreamLoading: 'Загрузка медиа...',
     historyStreamError: 'Не удалось воспроизвести этот файл.',
@@ -2664,6 +2668,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     reDownload: '重新保存',
     historyPlay: '播放',
     historyDelete: '从历史记录删除',
+    historyMoreOptions: '更多选项',
     historyTelegramStream: 'Telegram 串流',
     historyStreamLoading: '正在加载媒体...',
     historyStreamError: '暂时无法播放此文件。',

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownToLine,
@@ -17,6 +18,7 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  MoreVertical,
   Music,
   Package,
   Pause,
@@ -614,6 +616,58 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     loading: boolean;
     error: string | null;
   } | null>(null);
+  const [historyMenuItem, setHistoryMenuItem] = useState<SavedItem | null>(null);
+  const historyMenuCloseTimerRef = useRef<number | null>(null);
+
+  const openHistoryMenu = (item: SavedItem) => {
+    if (historyMenuCloseTimerRef.current !== null) {
+      window.clearTimeout(historyMenuCloseTimerRef.current);
+      historyMenuCloseTimerRef.current = null;
+    }
+    if (!historyMenuItem) {
+      onPushBackOverlay?.(() => setHistoryMenuItem(null));
+    }
+    setHistoryMenuItem(item);
+  };
+
+  const closeHistoryMenu = () => {
+    if (historyMenuCloseTimerRef.current !== null) {
+      window.clearTimeout(historyMenuCloseTimerRef.current);
+      historyMenuCloseTimerRef.current = null;
+    }
+    if (historyMenuItem) {
+      setHistoryMenuItem(null);
+      onPopBackOverlay?.();
+    }
+  };
+
+  useEffect(() => {
+    if (!historyMenuItem) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeHistoryMenu();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyMenuItem]);
+
+  useEffect(() => {
+    if (!isActiveTab && historyMenuItem) {
+      closeHistoryMenu();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActiveTab]);
+
+  useEffect(() => {
+    return () => {
+      if (historyMenuCloseTimerRef.current !== null) {
+        window.clearTimeout(historyMenuCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   const [adminLogs, setAdminLogs] = useState<AdminLogEntry[]>([]);
   const [adminLogLevel, setAdminLogLevel] = useState<'all' | 'info' | 'warn' | 'error'>('all');
@@ -1337,17 +1391,17 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     }
   };
 
-  const handleHistoryCopyLink = async (item: SavedItem) => {
+  const handleHistoryCopyLink = async (item: SavedItem): Promise<boolean> => {
     setErrorMsg(null);
     if (item.fileId) {
       const absolute = toAbsoluteUrl(`${apiBase}/api/download/${encodeURIComponent(item.fileId)}`);
       const ok = await copyTextToClipboard(absolute);
       if (ok) {
         markHistoryCopied(item.id);
-      } else {
-        setErrorMsg(t.clipboardBlocked);
+        return true;
       }
-      return;
+      setErrorMsg(t.clipboardBlocked);
+      return false;
     }
 
     if (item.jobId && readyJob?.jobId === item.jobId) {
@@ -1357,10 +1411,10 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       const ok = await copyTextToClipboard(toAbsoluteUrl(path));
       if (ok) {
         markHistoryCopied(item.id);
-      } else {
-        setErrorMsg(t.clipboardBlocked);
+        return true;
       }
-      return;
+      setErrorMsg(t.clipboardBlocked);
+      return false;
     }
 
     if (item.jobId) {
@@ -1382,10 +1436,10 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             const ok = await copyTextToClipboard(toAbsoluteUrl(path));
             if (ok) {
               markHistoryCopied(item.id);
-            } else {
-              setErrorMsg(t.clipboardBlocked);
+              return true;
             }
-            return;
+            setErrorMsg(t.clipboardBlocked);
+            return false;
           }
         }
       } catch {
@@ -1405,6 +1459,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     setSelectedQuality(nextQuality);
     setAudioOnlyMode(item.quality === 'audio');
     void startAppDownload(item.url, item.title, item.quality, item.thumbnail, item.author, undefined, true);
+    return false;
   };
 
   const handleHistoryDownload = async (item: SavedItem) => {
@@ -3901,34 +3956,114 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       </div>
                     </div>
                     <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-                      {isPlayable && (
+                      {/* Desktop / Windows inline actions */}
+                      <div className="hidden sm:flex items-center gap-1">
+                        {isPlayable && (
+                          <button
+                            type="button"
+                            onClick={() => void handleHistoryPlay(item)}
+                            aria-label={
+                              activeMusicTrack?.id === item.id && isMusicPlaying
+                                ? t.musicPauseBtn
+                                : t.historyPlay
+                            }
+                            title={
+                              activeMusicTrack?.id === item.id && isMusicPlaying
+                                ? t.musicPauseBtn
+                                : t.historyPlay
+                            }
+                            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
+                              isPlayingThis
+                                ? 'bg-black text-white dark:bg-white dark:text-black'
+                                : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                            }`}
+                          >
+                            {activeMusicTrack?.id === item.id && isMusicPlaying ? (
+                              <Pause className="w-4 h-4 fill-current" />
+                            ) : (
+                              <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => void handleHistoryPlay(item)}
-                          aria-label={t.historyPlay}
-                          title={t.historyPlay}
-                          className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition ${
-                            isPlayingThis
-                              ? 'bg-black text-white dark:bg-white dark:text-black'
-                              : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                          onClick={() => void handleHistoryCopyLink(item)}
+                          disabled={copyingHistoryId === item.id}
+                          aria-label={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
+                          title={copiedHistoryId === item.id ? t.linkCopied : t.copyDownloadLink}
+                          className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition disabled:opacity-60 ${
+                            copiedHistoryId === item.id
+                              ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                              : 'text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10'
                           }`}
                         >
-                          {activeMusicTrack?.id === item.id && isMusicPlaying ? (
-                            <Pause className="w-4 h-4 fill-current" />
+                          {copyingHistoryId === item.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : copiedHistoryId === item.id ? (
+                            <Check className="w-4 h-4" />
                           ) : (
-                            <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                            <Link2 className="w-4 h-4" />
                           )}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleHistoryDelete(item)}
-                        aria-label={t.historyDelete}
-                        title={t.historyDelete}
-                        className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleHistoryDownload(item)}
+                          aria-label={t.reDownload}
+                          title={t.reDownload}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
+                        >
+                          <ArrowDownToLine className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleHistoryDelete(item)}
+                          aria-label={t.historyDelete}
+                          title={t.historyDelete}
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Android / Mobile compact actions + 3-dots menu */}
+                      <div className="flex sm:hidden items-center gap-0.5">
+                        {isPlayable && (
+                          <button
+                            type="button"
+                            onClick={() => void handleHistoryPlay(item)}
+                            aria-label={
+                              activeMusicTrack?.id === item.id && isMusicPlaying
+                                ? t.musicPauseBtn
+                                : t.historyPlay
+                            }
+                            title={
+                              activeMusicTrack?.id === item.id && isMusicPlaying
+                                ? t.musicPauseBtn
+                                : t.historyPlay
+                            }
+                            className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl active:scale-95 transition ${
+                              isPlayingThis
+                                ? 'bg-black text-white dark:bg-white dark:text-black'
+                                : 'text-black dark:text-white hover:bg-black/5 dark:hover:bg-white/10'
+                            }`}
+                          >
+                            {activeMusicTrack?.id === item.id && isMusicPlaying ? (
+                              <Pause className="w-4 h-4 fill-current" />
+                            ) : (
+                              <Play className={`w-4 h-4 ${isPlayingThis ? 'fill-current' : ''}`} />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openHistoryMenu(item)}
+                          aria-label={t.historyMoreOptions}
+                          title={t.historyMoreOptions}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -3937,6 +4072,166 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           )}
         </div>
       </div>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {historyMenuItem && (() => {
+              const menuItem = historyMenuItem;
+              const menuPlayable = !isHistoryItemNonPlayable(menuItem);
+              const menuIsPlaying =
+                activeMusicTrack?.id === menuItem.id && isMusicPlaying;
+              const menuIsActivePlayer =
+                historyPlayer?.item.id === menuItem.id || activeMusicTrack?.id === menuItem.id;
+              const menuIsCopying = copyingHistoryId === menuItem.id;
+              const menuIsCopied = copiedHistoryId === menuItem.id;
+
+              return (
+                <motion.div
+                  key="history-item-menu-backdrop"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={closeHistoryMenu}
+                  className="fixed inset-0 z-[85] bg-black/55 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+                >
+                  <motion.div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={menuItem.title}
+                    initial={{ y: '100%', opacity: 0.9 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: '100%', opacity: 0.9 }}
+                    transition={{ type: 'spring', damping: 30, stiffness: 360 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-zinc-950/95 backdrop-blur-2xl border-t sm:border border-black/10 dark:border-white/15 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] shadow-[0_-12px_48px_rgba(0,0,0,0.35)] overflow-hidden pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4"
+                  >
+                    <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+                      <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20" />
+                    </div>
+
+                    <div className="px-4 py-3 border-b border-black/10 dark:border-white/10 flex items-center gap-3">
+                      <HistoryThumbnail
+                        item={menuItem}
+                        apiBase={apiBase}
+                        className="w-12 h-9 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0 flex items-center justify-center"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-black dark:text-white truncate">
+                          {menuItem.title}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
+                          <span>{formatHistoryQualityBadge(menuItem.quality, t)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatBytes(menuItem.sizeBytes)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{menuItem.savedAt}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={closeHistoryMenu}
+                        aria-label={t.close}
+                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-black/5 dark:hover:bg-white/10 transition shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="p-3 space-y-1.5">
+                      {menuPlayable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = menuItem;
+                            closeHistoryMenu();
+                            window.setTimeout(() => {
+                              void handleHistoryPlay(target);
+                            }, 40);
+                          }}
+                          className={`w-full min-h-[48px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition active:scale-[0.99] ${
+                            menuIsActivePlayer
+                              ? 'bg-black text-white dark:bg-white dark:text-black'
+                              : 'bg-black/[0.04] dark:bg-white/[0.06] text-black dark:text-white hover:bg-black/10 dark:hover:bg-white/12'
+                          }`}
+                        >
+                          {menuIsPlaying ? (
+                            <Pause className="w-4 h-4 shrink-0 fill-current" />
+                          ) : (
+                            <Play className={`w-4 h-4 shrink-0 ${menuIsActivePlayer ? 'fill-current' : ''}`} />
+                          )}
+                          <span className="flex-1 text-start truncate">
+                            {menuIsPlaying ? t.musicPauseBtn : t.historyPlay}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={menuIsCopying}
+                        onClick={async () => {
+                          const target = menuItem;
+                          const copiedNow = await handleHistoryCopyLink(target);
+                          if (copiedNow) {
+                            historyMenuCloseTimerRef.current = window.setTimeout(() => {
+                              closeHistoryMenu();
+                            }, 550);
+                          } else {
+                            closeHistoryMenu();
+                          }
+                        }}
+                        className={`w-full min-h-[48px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition active:scale-[0.99] disabled:opacity-60 ${
+                          menuIsCopied
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-black dark:text-white hover:bg-black/10 dark:hover:bg-white/12'
+                        }`}
+                      >
+                        {menuIsCopying ? (
+                          <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                        ) : menuIsCopied ? (
+                          <Check className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Link2 className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="flex-1 text-start truncate">
+                          {menuIsCopied ? t.linkCopied : t.copyDownloadLink}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = menuItem;
+                          closeHistoryMenu();
+                          void handleHistoryDownload(target);
+                        }}
+                        className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold bg-black/[0.04] dark:bg-white/[0.06] text-black dark:text-white hover:bg-black/10 dark:hover:bg-white/12 transition active:scale-[0.99]"
+                      >
+                        <ArrowDownToLine className="w-4 h-4 shrink-0" />
+                        <span className="flex-1 text-start truncate">{t.reDownload}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = menuItem;
+                          closeHistoryMenu();
+                          handleHistoryDelete(target);
+                        }}
+                        className="w-full min-h-[48px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/15 transition active:scale-[0.99]"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                        <span className="flex-1 text-start truncate">{t.historyDelete}</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              );
+            })()}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

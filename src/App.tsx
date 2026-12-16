@@ -140,8 +140,6 @@ export default function App() {
     w: 56,
     ready: false,
   });
-  const ytOpenTimerRef = useRef<number | null>(null);
-  const ytCloseTimerRef = useRef<number | null>(null);
   const ytLongPressTimerRef = useRef<number | null>(null);
   const ytLongPressFiredRef = useRef(false);
 
@@ -194,40 +192,20 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (ytOpenTimerRef.current) window.clearTimeout(ytOpenTimerRef.current);
-      if (ytCloseTimerRef.current) window.clearTimeout(ytCloseTimerRef.current);
       if (ytLongPressTimerRef.current) window.clearTimeout(ytLongPressTimerRef.current);
     };
   }, []);
 
-  const clearYtDrawerTimers = useCallback(() => {
-    if (ytOpenTimerRef.current) {
-      window.clearTimeout(ytOpenTimerRef.current);
-      ytOpenTimerRef.current = null;
-    }
-    if (ytCloseTimerRef.current) {
-      window.clearTimeout(ytCloseTimerRef.current);
-      ytCloseTimerRef.current = null;
+  const cancelYtLongPress = useCallback(() => {
+    if (ytLongPressTimerRef.current) {
+      window.clearTimeout(ytLongPressTimerRef.current);
+      ytLongPressTimerRef.current = null;
     }
   }, []);
 
-  const openYtDrawerSoon = useCallback(() => {
-    clearYtDrawerTimers();
-    ytOpenTimerRef.current = window.setTimeout(() => {
-      setYtDrawerOpen(true);
-    }, 100);
-  }, [clearYtDrawerTimers]);
-
-  const closeYtDrawerSoon = useCallback(() => {
-    clearYtDrawerTimers();
-    ytCloseTimerRef.current = window.setTimeout(() => {
-      setYtDrawerOpen(false);
-    }, 210);
-  }, [clearYtDrawerTimers]);
-
   const handleSelectYouTubePlatform = useCallback(
     (mode: YouTubePlatformMode) => {
-      clearYtDrawerTimers();
+      cancelYtLongPress();
       setYoutubePlatformMode(mode);
       setYtDrawerOpen(false);
       if (activeTabRef.current !== 0) {
@@ -246,7 +224,7 @@ export default function App() {
         }
       }
     },
-    [clearYtDrawerTimers]
+    [cancelYtLongPress]
   );
 
   useEffect(() => {
@@ -1468,43 +1446,33 @@ export default function App() {
             dockBtnRefs.current[0] = el;
           }}
           type="button"
-          onMouseEnter={openYtDrawerSoon}
-          onMouseLeave={closeYtDrawerSoon}
           onPointerDown={(e) => {
-            if (e.pointerType === 'mouse') return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
             ytLongPressFiredRef.current = false;
-            if (ytLongPressTimerRef.current) window.clearTimeout(ytLongPressTimerRef.current);
+            cancelYtLongPress();
             ytLongPressTimerRef.current = window.setTimeout(() => {
               ytLongPressFiredRef.current = true;
+              ytLongPressTimerRef.current = null;
               setYtDrawerOpen(true);
               try {
                 navigator.vibrate?.(12);
               } catch {}
-            }, 300);
+            }, 550);
           }}
-          onPointerUp={() => {
-            if (ytLongPressTimerRef.current) {
-              window.clearTimeout(ytLongPressTimerRef.current);
-              ytLongPressTimerRef.current = null;
-            }
-          }}
-          onPointerCancel={() => {
-            if (ytLongPressTimerRef.current) {
-              window.clearTimeout(ytLongPressTimerRef.current);
-              ytLongPressTimerRef.current = null;
-            }
-          }}
+          onPointerUp={cancelYtLongPress}
+          onPointerCancel={cancelYtLongPress}
+          onPointerLeave={cancelYtLongPress}
           onContextMenu={(e) => e.preventDefault()}
           onClick={() => {
             if (ytLongPressFiredRef.current) {
               ytLongPressFiredRef.current = false;
               return;
             }
-            if (activeTab === 0) {
-              setYtDrawerOpen((v) => !v);
-            } else {
-              switchTab(0);
+            if (ytDrawerOpen) {
+              setYtDrawerOpen(false);
+              return;
             }
+            switchTab(0);
           }}
           aria-label={youtubePlatformMode === 'music' ? t.tabYoutubeMusicLabel : t.tabYoutubeLabel}
           aria-expanded={ytDrawerOpen}
@@ -1620,11 +1588,6 @@ export default function App() {
             <motion.div
               role="menu"
               aria-label={t.tabYoutubeLabel}
-              onMouseEnter={() => {
-                clearYtDrawerTimers();
-                setYtDrawerOpen(true);
-              }}
-              onMouseLeave={closeYtDrawerSoon}
               initial={{ opacity: 0, y: 10, scale: 0.92 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.94 }}

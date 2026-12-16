@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { animate, stagger } from 'animejs';
 import type { JSAnimation } from 'animejs';
 
@@ -91,13 +91,18 @@ export const AnimeProgressNumber: React.FC<AnimeProgressNumberProps> = ({
   className = 'font-mono tabular-nums',
 }) => {
   const spanRef = useRef<HTMLSpanElement | null>(null);
-  const currentRef = useRef<{ val: number }>({ val: value });
+  const initialVal = Math.max(0, Math.min(100, Math.round(value)));
+  const currentRef = useRef<{ val: number }>({ val: initialVal });
+  const animRef = useRef<JSAnimation | null>(null);
 
   useEffect(() => {
     const el = spanRef.current;
     if (!el) return;
 
     const clamped = Math.max(0, Math.min(100, Math.round(value)));
+    animRef.current?.cancel();
+    animRef.current = null;
+
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -108,7 +113,9 @@ export const AnimeProgressNumber: React.FC<AnimeProgressNumberProps> = ({
       return;
     }
 
-    const anim = animate(currentRef.current, {
+    el.textContent = `${Math.round(currentRef.current.val)}%`;
+
+    animRef.current = animate(currentRef.current, {
       val: clamped,
       duration: 240,
       ease: 'outCubic',
@@ -117,16 +124,23 @@ export const AnimeProgressNumber: React.FC<AnimeProgressNumberProps> = ({
           spanRef.current.textContent = `${Math.round(currentRef.current.val)}%`;
         }
       },
+      onComplete: () => {
+        currentRef.current.val = clamped;
+        if (spanRef.current) {
+          spanRef.current.textContent = `${clamped}%`;
+        }
+      },
     });
 
     return () => {
-      anim.revert();
+      animRef.current?.cancel();
+      animRef.current = null;
     };
   }, [value]);
 
   return (
     <span ref={spanRef} className={className}>
-      {Math.max(0, Math.min(100, Math.round(value)))}%
+      {Math.round(currentRef.current.val)}%
     </span>
   );
 };
@@ -149,6 +163,18 @@ export const AnimeProgressRing: React.FC<AnimeProgressRingProps> = ({
   const circleRef = useRef<SVGCircleElement | null>(null);
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
+  const clampedInitial = Math.max(0, Math.min(100, progress));
+  const offsetStateRef = useRef<{ offset: number }>({
+    offset: circumference - (clampedInitial / 100) * circumference,
+  });
+  const prevCircumferenceRef = useRef<number>(circumference);
+  const animRef = useRef<JSAnimation | null>(null);
+
+  useLayoutEffect(() => {
+    if (circleRef.current) {
+      circleRef.current.style.strokeDashoffset = `${offsetStateRef.current.offset}`;
+    }
+  }, []);
 
   useEffect(() => {
     const circle = circleRef.current;
@@ -157,23 +183,47 @@ export const AnimeProgressRing: React.FC<AnimeProgressRingProps> = ({
     const clamped = Math.max(0, Math.min(100, progress));
     const targetOffset = circumference - (clamped / 100) * circumference;
 
+    if (prevCircumferenceRef.current !== circumference && prevCircumferenceRef.current > 0) {
+      const ratio = offsetStateRef.current.offset / prevCircumferenceRef.current;
+      offsetStateRef.current.offset = ratio * circumference;
+      prevCircumferenceRef.current = circumference;
+    }
+
+    animRef.current?.cancel();
+    animRef.current = null;
+
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (prefersReduced) {
+      offsetStateRef.current.offset = targetOffset;
       circle.style.strokeDashoffset = `${targetOffset}`;
       return;
     }
 
-    const anim = animate(circle, {
-      strokeDashoffset: targetOffset,
+    circle.style.strokeDashoffset = `${offsetStateRef.current.offset}`;
+
+    animRef.current = animate(offsetStateRef.current, {
+      offset: targetOffset,
       duration: 260,
       ease: 'outCubic',
+      onUpdate: () => {
+        if (circleRef.current) {
+          circleRef.current.style.strokeDashoffset = `${offsetStateRef.current.offset}`;
+        }
+      },
+      onComplete: () => {
+        offsetStateRef.current.offset = targetOffset;
+        if (circleRef.current) {
+          circleRef.current.style.strokeDashoffset = `${targetOffset}`;
+        }
+      },
     });
 
     return () => {
-      anim.revert();
+      animRef.current?.cancel();
+      animRef.current = null;
     };
   }, [progress, circumference]);
 
@@ -208,7 +258,6 @@ export const AnimeProgressRing: React.FC<AnimeProgressRingProps> = ({
           strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={circumference}
-          strokeDashoffset={circumference}
         />
       </svg>
       {children && (
