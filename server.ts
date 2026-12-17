@@ -845,6 +845,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     channel_id TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'youtube',
     channel_name TEXT NOT NULL,
     channel_handle TEXT,
     channel_avatar TEXT,
@@ -852,9 +853,8 @@ db.exec(`
     subscriber_count_text TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    UNIQUE(user_id, channel_id)
+    UNIQUE(user_id, channel_id, mode)
   );
-  CREATE INDEX IF NOT EXISTS idx_yt_followed_user_created ON youtube_followed_channels(user_id, created_at DESC);
 `);
 
 function ensureAdminSettingsTable(targetDb: DatabaseSync): void {
@@ -887,6 +887,7 @@ function ensureYouTubeFollowedChannelsTable(targetDb: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       channel_id TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'youtube',
       channel_name TEXT NOT NULL,
       channel_handle TEXT,
       channel_avatar TEXT,
@@ -894,11 +895,69 @@ function ensureYouTubeFollowedChannelsTable(targetDb: DatabaseSync): void {
       subscriber_count_text TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      UNIQUE(user_id, channel_id)
+      UNIQUE(user_id, channel_id, mode)
     );
-    CREATE INDEX IF NOT EXISTS idx_yt_followed_user_created ON youtube_followed_channels(user_id, created_at DESC);
   `);
+
+  try {
+    const cols = targetDb.prepare("PRAGMA table_info('youtube_followed_channels')").all() as Array<{ name?: string }>;
+    const hasModeCol = cols.some((c) => c.name === 'mode');
+    const tableMeta = targetDb
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'youtube_followed_channels' LIMIT 1")
+      .get() as { sql?: string } | undefined;
+    const tableSql = (tableMeta?.sql || '').replace(/\s+/g, ' ').toLowerCase();
+    const hasModeUnique = tableSql.includes('channel_id, mode') || tableSql.includes('user_id, channel_id, mode');
+
+    if (!hasModeCol || !hasModeUnique) {
+      targetDb.exec('BEGIN IMMEDIATE;');
+      try {
+        targetDb.exec(`
+          CREATE TABLE youtube_followed_channels_migrated (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            channel_id TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'youtube',
+            channel_name TEXT NOT NULL,
+            channel_handle TEXT,
+            channel_avatar TEXT,
+            channel_verified INTEGER NOT NULL DEFAULT 0,
+            subscriber_count_text TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(user_id, channel_id, mode)
+          );
+        `);
+        const modeExpr = hasModeCol
+          ? "CASE WHEN lower(trim(mode)) = 'music' THEN 'music' ELSE 'youtube' END"
+          : "'youtube'";
+        targetDb.exec(`
+          INSERT OR IGNORE INTO youtube_followed_channels_migrated (
+            id, user_id, channel_id, mode, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at, updated_at
+          )
+          SELECT
+            id, user_id, channel_id, ${modeExpr}, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at, updated_at
+          FROM youtube_followed_channels;
+        `);
+        targetDb.exec('DROP TABLE youtube_followed_channels;');
+        targetDb.exec('ALTER TABLE youtube_followed_channels_migrated RENAME TO youtube_followed_channels;');
+        targetDb.exec('COMMIT;');
+      } catch (migrationErr) {
+        try {
+          targetDb.exec('ROLLBACK;');
+        } catch {}
+        throw migrationErr;
+      }
+    }
+
+    targetDb.exec(
+      'CREATE INDEX IF NOT EXISTS idx_yt_followed_user_mode_created ON youtube_followed_channels(user_id, mode, created_at DESC);'
+    );
+  } catch {
+    // Keep existing table usable if inspection fails
+  }
 }
+
+ensureYouTubeFollowedChannelsTable(db);
 
 type AnalyticsPlatform =
   | 'youtube'
@@ -1515,9 +1574,16 @@ function deleteUserHistoryItemInDb(userId: string, itemId: string): UserHistoryI
   return getUserHistory(userId);
 }
 
+type YouTubeFollowMode = 'youtube' | 'music';
+
+function normalizeYouTubeFollowMode(raw: unknown): YouTubeFollowMode {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'music' ? 'music' : 'youtube';
+}
+
 interface FollowedYouTubeChannelRecord {
   id: string;
   channelId: string;
+  mode: YouTubeFollowMode;
   channelName: string;
   channelHandle: string | null;
   channelAvatar: string | null;
@@ -1537,20 +1603,22 @@ function sanitizeChannelAvatarForStorage(raw: unknown): string | null {
   return null;
 }
 
-function listUserFollowedChannels(userId: string): FollowedYouTubeChannelRecord[] {
+function listUserFollowedChannels(userId: string, mode: YouTubeFollowMode = 'youtube'): FollowedYouTubeChannelRecord[] {
+  const safeMode = normalizeYouTubeFollowMode(mode);
   const rows = db
     .prepare(`
-      SELECT id, channel_id, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at
+      SELECT id, channel_id, mode, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at
       FROM youtube_followed_channels
-      WHERE user_id = ?
+      WHERE user_id = ? AND mode = ?
       ORDER BY created_at DESC
       LIMIT 200
     `)
-    .all(userId) as Array<Record<string, unknown>>;
+    .all(userId, safeMode) as Array<Record<string, unknown>>;
 
   return rows.map((r) => ({
     id: String(r.id),
     channelId: String(r.channel_id),
+    mode: normalizeYouTubeFollowMode(r.mode),
     channelName: String(r.channel_name),
     channelHandle: typeof r.channel_handle === 'string' && r.channel_handle ? r.channel_handle : null,
     channelAvatar: typeof r.channel_avatar === 'string' && r.channel_avatar ? r.channel_avatar : null,
@@ -1561,10 +1629,15 @@ function listUserFollowedChannels(userId: string): FollowedYouTubeChannelRecord[
   }));
 }
 
-function isChannelFollowedByUser(userId: string, channelId: string): boolean {
+function isChannelFollowedByUser(
+  userId: string,
+  channelId: string,
+  mode: YouTubeFollowMode = 'youtube'
+): boolean {
+  const safeMode = normalizeYouTubeFollowMode(mode);
   const row = db
-    .prepare('SELECT 1 AS found FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ? LIMIT 1')
-    .get(userId, channelId) as { found?: number } | undefined;
+    .prepare('SELECT 1 AS found FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ? AND mode = ? LIMIT 1')
+    .get(userId, channelId, safeMode) as { found?: number } | undefined;
   return Boolean(row?.found);
 }
 
@@ -1577,8 +1650,10 @@ function followChannelForUser(
     channelAvatar?: string | null;
     channelVerified?: boolean;
     subscriberCountText?: string | null;
-  }
+  },
+  mode: YouTubeFollowMode = 'youtube'
 ): FollowedYouTubeChannelRecord {
+  const safeMode = normalizeYouTubeFollowMode(mode);
   const now = Date.now();
   const id = crypto.randomUUID();
   const safeAvatar = sanitizeChannelAvatarForStorage(input.channelAvatar);
@@ -1595,30 +1670,31 @@ function followChannelForUser(
 
   db.prepare(`
     INSERT INTO youtube_followed_channels (
-      id, user_id, channel_id, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, channel_id) DO UPDATE SET
+      id, user_id, channel_id, mode, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, channel_id, mode) DO UPDATE SET
       channel_name = excluded.channel_name,
       channel_handle = COALESCE(excluded.channel_handle, youtube_followed_channels.channel_handle),
       channel_avatar = COALESCE(excluded.channel_avatar, youtube_followed_channels.channel_avatar),
       channel_verified = MAX(youtube_followed_channels.channel_verified, excluded.channel_verified),
       subscriber_count_text = COALESCE(excluded.subscriber_count_text, youtube_followed_channels.subscriber_count_text),
       updated_at = excluded.updated_at
-  `).run(id, userId, input.channelId, safeName, safeHandle, safeAvatar, safeVerified, safeSubscribers, now, now);
+  `).run(id, userId, input.channelId, safeMode, safeName, safeHandle, safeAvatar, safeVerified, safeSubscribers, now, now);
   notifyDatabaseChanged('youtube:follow');
 
   const row = db
     .prepare(`
-      SELECT id, channel_id, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at
+      SELECT id, channel_id, mode, channel_name, channel_handle, channel_avatar, channel_verified, subscriber_count_text, created_at
       FROM youtube_followed_channels
-      WHERE user_id = ? AND channel_id = ?
+      WHERE user_id = ? AND channel_id = ? AND mode = ?
       LIMIT 1
     `)
-    .get(userId, input.channelId) as Record<string, unknown>;
+    .get(userId, input.channelId, safeMode) as Record<string, unknown>;
 
   return {
     id: String(row.id),
     channelId: String(row.channel_id),
+    mode: normalizeYouTubeFollowMode(row.mode),
     channelName: String(row.channel_name),
     channelHandle: typeof row.channel_handle === 'string' && row.channel_handle ? row.channel_handle : null,
     channelAvatar: typeof row.channel_avatar === 'string' && row.channel_avatar ? row.channel_avatar : null,
@@ -1629,10 +1705,11 @@ function followChannelForUser(
   };
 }
 
-function unfollowChannelForUser(userId: string, channelId: string): void {
+function unfollowChannelForUser(userId: string, channelId: string, mode: YouTubeFollowMode = 'youtube'): void {
+  const safeMode = normalizeYouTubeFollowMode(mode);
   const res = db
-    .prepare('DELETE FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ?')
-    .run(userId, channelId) as { changes?: number | bigint };
+    .prepare('DELETE FROM youtube_followed_channels WHERE user_id = ? AND channel_id = ? AND mode = ?')
+    .run(userId, channelId, safeMode) as { changes?: number | bigint };
   if (Number(res?.changes || 0) > 0) {
     notifyDatabaseChanged('youtube:unfollow');
   }
@@ -23096,6 +23173,84 @@ async function startServer() {
     return `/api/media/thumbnail?url=${encodeURIComponent(`https://i.ytimg.com/vi/${fallbackId}/hqdefault.jpg`)}`;
   }
 
+  const youtubeChannelAvatarCache = new Map<string, { avatar: string | null; expiresAt: number }>();
+  const youtubeChannelNameAvatarCache = new Map<string, { avatar: string; expiresAt: number }>();
+  const youtubeChannelAvatarInflight = new Map<string, Promise<string | null>>();
+
+  function cacheChannelAvatar(
+    channelId: string | null | undefined,
+    channelName: string | null | undefined,
+    avatar: string | null | undefined
+  ): void {
+    const cleanAvatar = typeof avatar === 'string' && avatar.trim() ? avatar.trim() : null;
+    if (!cleanAvatar) return;
+    const ttl = Date.now() + 6 * 60 * 60 * 1000;
+    if (channelId && /^UC[a-zA-Z0-9_-]{10,40}$/.test(channelId)) {
+      setBoundedCache(youtubeChannelAvatarCache, channelId, { avatar: cleanAvatar, expiresAt: ttl }, 2000);
+    }
+    if (channelName) {
+      const cleanName = channelName.replace(/\s*-\s*Topic$/i, '').trim().toLowerCase();
+      if (cleanName && cleanName !== 'youtube' && cleanName !== 'youtube music' && cleanName !== 'shorts') {
+        setBoundedCache(youtubeChannelNameAvatarCache, cleanName, { avatar: cleanAvatar, expiresAt: ttl }, 2000);
+      }
+    }
+  }
+
+  function getCachedChannelAvatar(
+    channelId: string | null | undefined,
+    channelName?: string | null | undefined
+  ): string | null {
+    const now = Date.now();
+    if (channelId && /^UC[a-zA-Z0-9_-]{10,40}$/.test(channelId)) {
+      const entry = youtubeChannelAvatarCache.get(channelId);
+      if (entry && entry.expiresAt > now) {
+        if (entry.avatar) return entry.avatar;
+      }
+    }
+    if (channelName) {
+      const cleanName = channelName.replace(/\s*-\s*Topic$/i, '').trim().toLowerCase();
+      const byName = cleanName ? youtubeChannelNameAvatarCache.get(cleanName) : undefined;
+      if (byName && byName.expiresAt > now) {
+        return byName.avatar;
+      }
+    }
+    return null;
+  }
+
+  function extractArtistBrowseIdFromMusicMenu(menuObj: unknown): string | null {
+    const items = (menuObj as { menuRenderer?: { items?: Array<Record<string, unknown>> } } | undefined)?.menuRenderer
+      ?.items;
+    if (!Array.isArray(items)) return null;
+    for (const item of items) {
+      const nav = (
+        item?.menuNavigationItemRenderer as {
+          icon?: { iconType?: string };
+          navigationEndpoint?: {
+            browseEndpoint?: {
+              browseId?: string;
+              browseEndpointContextSupportedConfigs?: {
+                browseEndpointContextMusicConfig?: { pageType?: string };
+              };
+            };
+          };
+        } | undefined
+      );
+      if (!nav) continue;
+      const bId = nav.navigationEndpoint?.browseEndpoint?.browseId || '';
+      const pageType =
+        nav.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig
+          ?.pageType || '';
+      const iconType = nav.icon?.iconType || '';
+      if (
+        /^UC[a-zA-Z0-9_-]{10,}$/.test(bId) &&
+        (iconType === 'ARTIST' || pageType.includes('ARTIST') || pageType.includes('USER_CHANNEL') || !pageType)
+      ) {
+        return bId;
+      }
+    }
+    return null;
+  }
+
   function extractYouTubeMusicItemsFromInnerTube(root: unknown, maxItems = 40): YouTubeDiscoverItem[] {
     const items: YouTubeDiscoverItem[] = [];
     const seen = new Set<string>();
@@ -23196,7 +23351,13 @@ async function startServer() {
             )?.browseEndpoint;
             const pageType = browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType || '';
             const bId = typeof browse?.browseId === 'string' ? browse.browseId : '';
-            if (!artistId && bId && /^UC[a-zA-Z0-9_-]{10,}$/.test(bId) && (pageType.includes('ARTIST') || !pageType)) {
+            if (
+              !artistId &&
+              bId &&
+              /^UC[a-zA-Z0-9_-]{10,}$/.test(bId) &&
+              !pageType.includes('ALBUM') &&
+              !pageType.includes('PLAYLIST')
+            ) {
               artistId = bId;
               artistName = txt;
               continue;
@@ -23214,16 +23375,21 @@ async function startServer() {
             }
           }
 
+          if (!artistId) {
+            artistId = extractArtistBrowseIdFromMusicMenu(mrl.menu);
+          }
+
           const playsText = extractTextField(col2) || null;
           const secondaryStat = [albumName, playsText].filter(Boolean).join(' · ') || null;
+          const finalArtistName = artistName || 'YouTube Music';
 
           pushTrack({
             id: videoId,
             url: `https://music.youtube.com/watch?v=${videoId}`,
             title,
             channelId: artistId,
-            channelName: artistName || 'YouTube Music',
-            channelAvatar: null,
+            channelName: finalArtistName,
+            channelAvatar: getCachedChannelAvatar(artistId, finalArtistName),
             channelVerified: false,
             durationText,
             durationSeconds: parseDurationTextToSeconds(durationText),
@@ -23270,10 +23436,25 @@ async function startServer() {
           for (const run of subtitleRuns) {
             const txt = typeof run?.text === 'string' ? run.text.trim() : '';
             if (!txt || txt === '•' || txt === '·' || txt === '&' || txt === ',') continue;
-            const bId = (
-              run?.navigationEndpoint as { browseEndpoint?: { browseId?: string } } | undefined
-            )?.browseEndpoint?.browseId;
-            if (!artistId && typeof bId === 'string' && /^UC[a-zA-Z0-9_-]{10,}$/.test(bId)) {
+            const browse = (
+              run?.navigationEndpoint as {
+                browseEndpoint?: {
+                  browseId?: string;
+                  browseEndpointContextSupportedConfigs?: {
+                    browseEndpointContextMusicConfig?: { pageType?: string };
+                  };
+                };
+              } | undefined
+            )?.browseEndpoint;
+            const pageType = browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType || '';
+            const bId = typeof browse?.browseId === 'string' ? browse.browseId : '';
+            if (
+              !artistId &&
+              bId &&
+              /^UC[a-zA-Z0-9_-]{10,}$/.test(bId) &&
+              !pageType.includes('ALBUM') &&
+              !pageType.includes('PLAYLIST')
+            ) {
               artistId = bId;
               artistName = txt;
               continue;
@@ -23286,13 +23467,18 @@ async function startServer() {
             }
           }
 
+          if (!artistId) {
+            artistId = extractArtistBrowseIdFromMusicMenu(twoRow.menu);
+          }
+          const finalArtistName = artistName || 'YouTube Music';
+
           pushTrack({
             id: videoId,
             url: `https://music.youtube.com/watch?v=${videoId}`,
             title,
             channelId: artistId,
-            channelName: artistName || 'YouTube Music',
-            channelAvatar: null,
+            channelName: finalArtistName,
+            channelAvatar: getCachedChannelAvatar(artistId, finalArtistName),
             channelVerified: false,
             durationText: null,
             durationSeconds: null,
@@ -23360,12 +23546,14 @@ async function startServer() {
             } | undefined
           )?.musicThumbnailRenderer?.thumbnail?.thumbnails;
           const rawAvatar = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url || thumbs[0]?.url : null;
+          const proxiedAvatar = proxyYtImgUrl(rawAvatar);
           if (name) {
+            cacheChannelAvatar(cid, name, proxiedAvatar);
             out.push({
               channelId: cid,
               channelName: name,
               channelHandle: null,
-              channelAvatar: proxyYtImgUrl(rawAvatar),
+              channelAvatar: proxiedAvatar,
               channelVerified: true,
               subscriberCountText: sub || null,
             });
@@ -23652,13 +23840,17 @@ async function startServer() {
             : Number.isFinite(lengthSecNum) && lengthSecNum > 0
               ? Math.floor(lengthSecNum)
               : parseDurationTextToSeconds(durationText);
+        const resolvedAvatar = proxyYtImgUrl(avatarRaw) || channelFallback?.channelAvatar || getCachedChannelAvatar(channelId, channelName);
+        if (resolvedAvatar) {
+          cacheChannelAvatar(channelId, channelName, resolvedAvatar);
+        }
         pushItem({
           id,
           url: isShort ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
           title,
           channelId,
           channelName,
-          channelAvatar: proxyYtImgUrl(avatarRaw) || channelFallback?.channelAvatar || null,
+          channelAvatar: resolvedAvatar,
           channelVerified: hasVerifiedBadge(vr.ownerBadges) || Boolean(channelFallback?.channelVerified),
           durationText,
           durationSeconds,
@@ -23687,10 +23879,26 @@ async function startServer() {
               };
             }
           )?.decoratedAvatarViewModel;
-          const avatarSources = decoratedAvatar?.avatar?.avatarViewModel?.image?.sources;
-          const avatarRaw = Array.isArray(avatarSources) ? avatarSources[0]?.url || null : null;
+          const stackAvatars = (
+            metaVm?.image as {
+              avatarStackViewModel?: {
+                avatars?: Array<{ avatarViewModel?: { image?: { sources?: Array<{ url?: string }> } } }>;
+                rendererContext?: {
+                  commandContext?: { onTap?: { innertubeCommand?: { browseEndpoint?: { browseId?: string } } } };
+                };
+              };
+            }
+          )?.avatarStackViewModel;
+          const avatarSources =
+            decoratedAvatar?.avatar?.avatarViewModel?.image?.sources ||
+            stackAvatars?.avatars?.[0]?.avatarViewModel?.image?.sources;
+          const avatarRaw = Array.isArray(avatarSources) && avatarSources.length > 0
+            ? avatarSources[avatarSources.length - 1]?.url || avatarSources[0]?.url || null
+            : null;
           const lockupBrowseId =
-            decoratedAvatar?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId || null;
+            decoratedAvatar?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId ||
+            stackAvatars?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId ||
+            null;
 
           const rows = (
             metaVm?.metadata as {
@@ -23749,13 +23957,18 @@ async function startServer() {
             }
           }
           const isShort = contentType === 'LOCKUP_CONTENT_TYPE_SHORT';
+          const resolvedAvatar =
+            proxyYtImgUrl(avatarRaw) || channelFallback?.channelAvatar || getCachedChannelAvatar(channelId, channelName);
+          if (resolvedAvatar) {
+            cacheChannelAvatar(channelId, channelName, resolvedAvatar);
+          }
           pushItem({
             id,
             url: isShort ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
             title,
             channelId,
             channelName,
-            channelAvatar: proxyYtImgUrl(avatarRaw) || channelFallback?.channelAvatar || null,
+            channelAvatar: resolvedAvatar,
             channelVerified: Boolean(channelFallback?.channelVerified),
             durationText,
             durationSeconds: isLive ? null : parseDurationTextToSeconds(durationText),
@@ -23937,7 +24150,20 @@ async function startServer() {
     )?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources;
     const metaAvatarThumbs = (meta?.avatar as { thumbnails?: Array<{ url?: string; width?: number }> })?.thumbnails;
     const c4AvatarThumbs = (c4?.avatar as { thumbnails?: Array<{ url?: string; width?: number }> })?.thumbnails;
-    const avatarList = phAvatarSources || c4AvatarThumbs || metaAvatarThumbs || [];
+    const mHeader = root.header as
+      | {
+          musicImmersiveHeaderRenderer?: {
+            thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> } } };
+          };
+          musicVisualHeaderRenderer?: {
+            thumbnail?: { musicThumbnailRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> } } };
+          };
+        }
+      | undefined;
+    const musicHeaderThumbs =
+      mHeader?.musicVisualHeaderRenderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+      mHeader?.musicImmersiveHeaderRenderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails;
+    const avatarList = phAvatarSources || c4AvatarThumbs || metaAvatarThumbs || musicHeaderThumbs || [];
     const bestAvatarRaw =
       Array.isArray(avatarList) && avatarList.length > 0
         ? avatarList[avatarList.length - 1]?.url || avatarList[0]?.url || null
@@ -23967,12 +24193,15 @@ async function startServer() {
       (typeof meta?.channelUrl === 'string' && meta.channelUrl) ||
       `https://www.youtube.com/channel/${channelId}`;
 
+    const proxiedAvatar = proxyYtImgUrl(bestAvatarRaw);
+    cacheChannelAvatar(channelId, channelName, proxiedAvatar);
+
     return {
       channelId,
       channelName,
       channelHandle,
       channelUrl,
-      channelAvatar: proxyYtImgUrl(bestAvatarRaw),
+      channelAvatar: proxiedAvatar,
       channelBanner: proxyYtImgUrl(bestBannerRaw),
       channelVerified: titleAttachmentVerified,
       subscriberCountText,
@@ -24114,6 +24343,162 @@ async function startServer() {
       }
     }
     return out;
+  }
+
+  async function resolveChannelAvatarById(channelId: string, hl = 'en'): Promise<string | null> {
+    if (!/^UC[a-zA-Z0-9_-]{10,40}$/.test(channelId)) return null;
+    const now = Date.now();
+    const cached = youtubeChannelAvatarCache.get(channelId);
+    if (cached && cached.expiresAt > now) {
+      return cached.avatar;
+    }
+
+    const existingInflight = youtubeChannelAvatarInflight.get(channelId);
+    if (existingInflight) {
+      return await existingInflight;
+    }
+
+    const work = (async (): Promise<string | null> => {
+      let avatar: string | null = null;
+      let resolvedName: string | null = null;
+
+      try {
+        const ytData = await callInnerTubeJson('browse', { browseId: channelId }, hl);
+        const info = extractChannelInfoFromBrowse(ytData, channelId);
+        avatar = info.channelAvatar;
+        resolvedName = info.channelName !== 'YouTube Channel' ? info.channelName : null;
+      } catch {
+        // Fall through to Music browse
+      }
+
+      if (!avatar) {
+        try {
+          const musicData = await callYouTubeMusicInnerTubeJson('browse', { browseId: channelId }, hl);
+          const info = extractChannelInfoFromBrowse(musicData, channelId);
+          avatar = info.channelAvatar;
+          resolvedName = resolvedName || (info.channelName !== 'YouTube Channel' ? info.channelName : null);
+        } catch {
+          // Ignore failure
+        }
+      }
+
+      if (avatar) {
+        cacheChannelAvatar(channelId, resolvedName, avatar);
+      } else {
+        setBoundedCache(
+          youtubeChannelAvatarCache,
+          channelId,
+          { avatar: null, expiresAt: Date.now() + 10 * 60 * 1000 },
+          2000
+        );
+      }
+      return avatar;
+    })();
+
+    youtubeChannelAvatarInflight.set(channelId, work);
+    try {
+      return await work;
+    } finally {
+      if (youtubeChannelAvatarInflight.get(channelId) === work) {
+        youtubeChannelAvatarInflight.delete(channelId);
+      }
+    }
+  }
+
+  async function enrichYouTubeItemsChannelAvatars(
+    items: YouTubeDiscoverItem[],
+    hl = 'en',
+    maxResolveChannels = 18
+  ): Promise<YouTubeDiscoverItem[]> {
+    if (!Array.isArray(items) || items.length === 0) return items;
+
+    // 1. Seed caches from items that already carry channelAvatar, and backfill from cache
+    for (const it of items) {
+      if (it.channelAvatar) {
+        cacheChannelAvatar(it.channelId, it.channelName, it.channelAvatar);
+      }
+    }
+
+    const needChannelIdFromVideo: YouTubeDiscoverItem[] = [];
+    for (const it of items) {
+      if (!it.channelAvatar) {
+        const cached = getCachedChannelAvatar(it.channelId, it.channelName);
+        if (cached) {
+          it.channelAvatar = cached;
+        } else if (!it.channelId && /^[a-zA-Z0-9_-]{11}$/.test(it.id) && needChannelIdFromVideo.length < 6) {
+          needChannelIdFromVideo.push(it);
+        }
+      }
+    }
+
+    // 2. For items missing both channelId and channelAvatar, resolve channelId via fast player metadata
+    if (needChannelIdFromVideo.length > 0) {
+      await Promise.race([
+        Promise.allSettled(
+          needChannelIdFromVideo.map(async (it) => {
+            try {
+              const p = await callInnerTubeJson('player', { videoId: it.id }, hl);
+              const cid = (p?.videoDetails as { channelId?: string } | undefined)?.channelId;
+              const author = (p?.videoDetails as { author?: string } | undefined)?.author;
+              if (typeof cid === 'string' && /^UC[a-zA-Z0-9_-]{10,40}$/.test(cid)) {
+                it.channelId = cid;
+                if ((!it.channelName || it.channelName === 'YouTube Music' || it.channelName === 'YouTube') && author) {
+                  it.channelName = author;
+                }
+              }
+            } catch {
+              // Ignore per-video player failure
+            }
+          })
+        ),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
+
+    // 3. Collect unique channelIds that still need avatar resolution
+    const now = Date.now();
+    const channelIdsToFetch: string[] = [];
+    const seenCids = new Set<string>();
+    for (const it of items) {
+      if (it.channelAvatar) continue;
+      if (it.channelId && /^UC[a-zA-Z0-9_-]{10,40}$/.test(it.channelId) && !seenCids.has(it.channelId)) {
+        const cached = youtubeChannelAvatarCache.get(it.channelId);
+        if (cached && cached.expiresAt > now) {
+          if (cached.avatar) it.channelAvatar = cached.avatar;
+          continue;
+        }
+        seenCids.add(it.channelId);
+        channelIdsToFetch.push(it.channelId);
+        if (channelIdsToFetch.length >= maxResolveChannels) break;
+      }
+    }
+
+    if (channelIdsToFetch.length > 0) {
+      const concurrency = 6;
+      let cursor = 0;
+      const runPool = async () => {
+        const workers = Array.from({ length: Math.min(concurrency, channelIdsToFetch.length) }, async () => {
+          while (cursor < channelIdsToFetch.length) {
+            const idx = cursor++;
+            const cid = channelIdsToFetch[idx];
+            await resolveChannelAvatarById(cid, hl).catch(() => null);
+          }
+        });
+        await Promise.all(workers);
+      };
+      await Promise.race([runPool(), new Promise<void>((resolve) => setTimeout(resolve, 4000))]);
+    }
+
+    // 4. Apply resolved avatars onto all items
+    for (const it of items) {
+      if (!it.channelAvatar) {
+        const resolved = getCachedChannelAvatar(it.channelId, it.channelName);
+        if (resolved) {
+          it.channelAvatar = resolved;
+        }
+      }
+    }
+    return items;
   }
 
   app.get('/api/youtube/feed', requireAuth, async (req: Request, res: Response) => {
@@ -24378,7 +24763,7 @@ async function startServer() {
           await runFeedSearchBatch(batch);
         }
 
-        const items = collectedPool.slice(0, PAGE_SIZE);
+        const items = await enrichYouTubeItemsChannelAvatars(collectedPool.slice(0, PAGE_SIZE), state.hl);
         const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 96);
 
         // Discover additional channel seeds from newly fetched YouTube items if running low
@@ -24731,7 +25116,10 @@ async function startServer() {
         pushBrowseSeeds(collectChannelSeedsFromItems(poolItems, 6));
       }
 
-      const items = poolItems.slice(0, PAGE_SIZE);
+      const items = await enrichYouTubeItemsChannelAvatars(
+        poolItems.slice(0, PAGE_SIZE),
+        category === 'persian' ? 'fa' : hl
+      );
       const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 96);
       const seenIds = new Set(items.map((it) => it.id));
       const nextCursor =
@@ -24912,7 +25300,7 @@ async function startServer() {
           }
         }
 
-        const items = collectedPool.slice(0, PAGE_SIZE);
+        const items = await enrichYouTubeItemsChannelAvatars(collectedPool.slice(0, PAGE_SIZE), state.hl);
         const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 72);
 
         const nextSeen = new Set(workingSeen);
@@ -25056,7 +25444,7 @@ async function startServer() {
         continuationToken = null;
       }
 
-      const items = poolItems.slice(0, PAGE_SIZE);
+      const items = await enrichYouTubeItemsChannelAvatars(poolItems.slice(0, PAGE_SIZE), hl);
       const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 72);
       const browseSeeds = mode === 'youtube' ? collectChannelSeedsFromItems(poolItems, 4) : [];
 
@@ -25180,7 +25568,7 @@ async function startServer() {
           }
         }
 
-        const items = collectedPool.slice(0, PAGE_SIZE);
+        const items = await enrichYouTubeItemsChannelAvatars(collectedPool.slice(0, PAGE_SIZE), state.hl, 8);
         const nextPending = collectedPool.slice(PAGE_SIZE, PAGE_SIZE + 60);
 
         const nextSeen = new Set(workingSeen);
@@ -25340,7 +25728,15 @@ async function startServer() {
         }
       }
 
-      const items = poolItems.slice(0, PAGE_SIZE);
+      const items = await enrichYouTubeItemsChannelAvatars(poolItems.slice(0, PAGE_SIZE), hl, 8);
+      if (details && !details.channelAvatar && details.channelId) {
+        details.channelAvatar =
+          getCachedChannelAvatar(details.channelId, details.channelName) ||
+          (await resolveChannelAvatarById(details.channelId, hl).catch(() => null));
+      }
+      if (details?.channelAvatar) {
+        cacheChannelAvatar(details.channelId, details.channelName, details.channelAvatar);
+      }
       const pendingItems = poolItems.slice(PAGE_SIZE, PAGE_SIZE + 60);
       const browseSeeds = collectChannelSeedsFromItems(poolItems, 6);
       if (playerChannelId && !browseSeeds.includes(playerChannelId)) {
@@ -25511,7 +25907,10 @@ async function startServer() {
         for (let hop = 0; hop < 2 && token && videos.length === 0; hop++) {
           if (state.mode === 'music') {
             const data = await callYouTubeMusicInnerTubeJson('browse', { continuation: token }, state.hl);
-            const extracted = extractYouTubeMusicItemsFromInnerTube(data, 40);
+            const extracted = extractYouTubeMusicItemsFromInnerTube(data, 40).map((v) => ({
+              ...v,
+              channelAvatar: v.channelAvatar || src?.channelFallback?.channelAvatar || null,
+            }));
             videos = extracted.filter((v) => !state.seenIds.has(v.id));
             const rawNextTok = extractMusicContinuationToken(data);
             token = rawNextTok && rawNextTok !== token ? rawNextTok : null;
@@ -25523,6 +25922,7 @@ async function startServer() {
             token = rawNextTok && rawNextTok !== token ? rawNextTok : null;
           }
         }
+        videos = await enrichYouTubeItemsChannelAvatars(videos, state.hl, 8);
 
         const nextSeen = new Set(state.seenIds);
         for (const v of videos) {
@@ -25600,7 +26000,7 @@ async function startServer() {
       const cacheKey = `${mode}::${resolvedChannelId}::${tab}::${hl}`;
       const cached = youtubeChannelCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        const isFollowed = isChannelFollowedByUser(req.authUser!.id, cached.channel.channelId);
+        const isFollowed = isChannelFollowedByUser(req.authUser!.id, cached.channel.channelId, mode);
         const cursorCheck = cached.nextCursor ? getValidYouTubePageCursor(cached.nextCursor, 'channel').state : null;
         const nextCursor = cursorCheck ? cached.nextCursor : null;
         res.json({
@@ -25861,6 +26261,16 @@ async function startServer() {
           }
         }
 
+        if (videos.length > 0) {
+          videos = videos.map((v) => ({
+            ...v,
+            channelAvatar:
+              v.channelAvatar ||
+              ((!v.channelId || v.channelId === channelMeta.channelId) ? channelMeta.channelAvatar : null),
+          }));
+          videos = await enrichYouTubeItemsChannelAvatars(videos, hl, 10);
+        }
+
         const nextCursor =
           continuationToken && videos.length > 0
             ? saveYouTubePageCursor({
@@ -25879,7 +26289,7 @@ async function startServer() {
           50
         );
 
-        const isFollowed = isChannelFollowedByUser(req.authUser!.id, channelMeta.channelId);
+        const isFollowed = isChannelFollowedByUser(req.authUser!.id, channelMeta.channelId, mode);
         res.json({
           channel: { ...channelMeta, isFollowed },
           videos,
@@ -25958,7 +26368,7 @@ async function startServer() {
         50
       );
 
-      const isFollowed = isChannelFollowedByUser(req.authUser!.id, channelMeta.channelId);
+      const isFollowed = isChannelFollowedByUser(req.authUser!.id, channelMeta.channelId, mode);
       res.json({
         channel: { ...channelMeta, isFollowed },
         videos,
@@ -26017,6 +26427,7 @@ async function startServer() {
           thumbnail: t.thumbnail || collectionArt,
         }));
       }
+      tracks = await enrichYouTubeItemsChannelAvatars(tracks, hl, 12);
       res.json({
         id: browseId,
         title: collectionTitle,
@@ -26031,12 +26442,17 @@ async function startServer() {
   });
 
   app.get('/api/youtube/channels/followed', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    const channels = listUserFollowedChannels(req.authUser!.id);
-    res.json({ channels });
+    const mode = normalizeYouTubeFollowMode(req.query.mode);
+    const channels = listUserFollowedChannels(req.authUser!.id, mode).map((ch) => ({
+      ...ch,
+      channelAvatar: ch.channelAvatar || getCachedChannelAvatar(ch.channelId, ch.channelName),
+    }));
+    res.json({ channels, mode });
   });
 
   app.post('/api/youtube/channels/follow', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
+    const mode = normalizeYouTubeFollowMode(body.mode ?? req.query.mode);
     const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
     const channelName = typeof body.channelName === 'string' ? body.channelName.trim() : '';
     if (!/^(UC[a-zA-Z0-9_-]{10,40}|@[a-zA-Z0-9_.-]{2,50})$/.test(channelId)) {
@@ -26048,33 +26464,44 @@ async function startServer() {
       return;
     }
 
-    const channel = followChannelForUser(req.authUser!.id, {
-      channelId,
-      channelName,
-      channelHandle: typeof body.channelHandle === 'string' ? body.channelHandle : null,
-      channelAvatar: typeof body.channelAvatar === 'string' ? body.channelAvatar : null,
-      channelVerified: Boolean(body.channelVerified),
-      subscriberCountText: typeof body.subscriberCountText === 'string' ? body.subscriberCountText : null,
-    });
+    const fallbackAvatar =
+      (typeof body.channelAvatar === 'string' && body.channelAvatar.trim() ? body.channelAvatar : null) ||
+      getCachedChannelAvatar(channelId, channelName);
+
+    const channel = followChannelForUser(
+      req.authUser!.id,
+      {
+        channelId,
+        channelName,
+        channelHandle: typeof body.channelHandle === 'string' ? body.channelHandle : null,
+        channelAvatar: fallbackAvatar,
+        channelVerified: Boolean(body.channelVerified),
+        subscriberCountText: typeof body.subscriberCountText === 'string' ? body.subscriberCountText : null,
+      },
+      mode
+    );
 
     res.json({
       followed: true,
+      mode,
       channel,
-      channels: listUserFollowedChannels(req.authUser!.id),
+      channels: listUserFollowedChannels(req.authUser!.id, mode),
     });
   });
 
   app.delete('/api/youtube/channels/follow/:channelId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const channelId = typeof req.params.channelId === 'string' ? req.params.channelId.trim() : '';
+    const mode = normalizeYouTubeFollowMode(req.query.mode ?? (req.body as Record<string, unknown> | undefined)?.mode);
     if (!/^(UC[a-zA-Z0-9_-]{10,40}|@[a-zA-Z0-9_.-]{2,50})$/.test(channelId)) {
       res.status(400).json({ error: 'Invalid channelId.' });
       return;
     }
-    unfollowChannelForUser(req.authUser!.id, channelId);
+    unfollowChannelForUser(req.authUser!.id, channelId, mode);
     res.json({
       followed: false,
+      mode,
       channelId,
-      channels: listUserFollowedChannels(req.authUser!.id),
+      channels: listUserFollowedChannels(req.authUser!.id, mode),
     });
   });
 

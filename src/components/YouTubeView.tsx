@@ -366,6 +366,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const searchReqSeqRef = useRef(0);
   const channelReqSeqRef = useRef(0);
   const relatedReqSeqRef = useRef(0);
+  const followedReqSeqRef = useRef(0);
 
   const feedLoadingMoreRef = useRef(false);
   const searchLoadingMoreRef = useRef(false);
@@ -460,6 +461,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   }, [authToken]);
 
   const fetchFollowedChannels = useCallback(async () => {
+    const seq = ++followedReqSeqRef.current;
     if (!isAuthenticated) {
       setFollowedChannels([]);
       setFollowedLoading(false);
@@ -467,21 +469,28 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
     setFollowedLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/youtube/channels/followed`, {
-        credentials: 'include',
-        headers: buildAuthHeaders(),
-      });
+      const res = await fetch(
+        `${apiBase}/api/youtube/channels/followed?mode=${encodeURIComponent(platformMode)}`,
+        {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        }
+      );
+      if (seq !== followedReqSeqRef.current) return;
       if (!res.ok) return;
       const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
+      if (seq !== followedReqSeqRef.current) return;
       if (Array.isArray(data.channels)) {
         setFollowedChannels(data.channels);
       }
     } catch {
       // Ignore silent background load error
     } finally {
-      setFollowedLoading(false);
+      if (seq === followedReqSeqRef.current) {
+        setFollowedLoading(false);
+      }
     }
-  }, [apiBase, buildAuthHeaders, isAuthenticated]);
+  }, [apiBase, buildAuthHeaders, isAuthenticated, platformMode]);
 
   const fetchFeed = useCallback(
     async (cat: CategoryId, refresh = false) => {
@@ -680,6 +689,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     setFeedError(null);
     setWatchingVideo(null);
     setActiveChannelSeed(null);
+    setFollowedChannels([]);
+    setFollowBusyIds({});
     setDropdownOpen(false);
     setCategory('all');
     setSearchFilter('all');
@@ -920,6 +931,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }) => {
       if (!isAuthenticated || !target.channelId) return;
       const cid = target.channelId;
+      const reqMode = platformMode;
       if (followBusyIds[cid]) return;
 
       const currentlyFollowed = followedChannelIds.has(cid);
@@ -927,19 +939,24 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
       try {
         if (currentlyFollowed) {
-          const res = await fetch(`${apiBase}/api/youtube/channels/follow/${encodeURIComponent(cid)}`, {
-            method: 'DELETE',
-            credentials: 'include',
-            headers: buildAuthHeaders(),
-          });
+          const res = await fetch(
+            `${apiBase}/api/youtube/channels/follow/${encodeURIComponent(cid)}?mode=${encodeURIComponent(reqMode)}`,
+            {
+              method: 'DELETE',
+              credentials: 'include',
+              headers: buildAuthHeaders(),
+            }
+          );
           if (!res.ok) throw new Error('Unfollow failed');
           const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
-          if (Array.isArray(data.channels)) {
-            setFollowedChannels(data.channels);
-          } else {
-            setFollowedChannels((prev) => prev.filter((c) => c.channelId !== cid));
+          if (prevPlatformModeRef.current === reqMode) {
+            if (Array.isArray(data.channels)) {
+              setFollowedChannels(data.channels);
+            } else {
+              setFollowedChannels((prev) => prev.filter((c) => c.channelId !== cid));
+            }
+            setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: false } : prev));
           }
-          setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: false } : prev));
         } else {
           const res = await fetch(`${apiBase}/api/youtube/channels/follow`, {
             method: 'POST',
@@ -949,6 +966,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
+              mode: reqMode,
               channelId: cid,
               channelName: target.channelName,
               channelHandle: target.channelHandle || null,
@@ -959,10 +977,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           });
           if (!res.ok) throw new Error('Follow failed');
           const data = (await res.json()) as { channels?: FollowedYouTubeChannel[] };
-          if (Array.isArray(data.channels)) {
-            setFollowedChannels(data.channels);
+          if (prevPlatformModeRef.current === reqMode) {
+            if (Array.isArray(data.channels)) {
+              setFollowedChannels(data.channels);
+            }
+            setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: true } : prev));
           }
-          setChannelInfo((prev) => (prev && prev.channelId === cid ? { ...prev, isFollowed: true } : prev));
         }
       } catch {
         // Refresh from server to stay consistent
@@ -975,7 +995,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         });
       }
     },
-    [apiBase, buildAuthHeaders, fetchFollowedChannels, followBusyIds, followedChannelIds, isAuthenticated]
+    [apiBase, buildAuthHeaders, fetchFollowedChannels, followBusyIds, followedChannelIds, isAuthenticated, platformMode]
   );
 
   const executeSearch = useCallback(
@@ -1803,13 +1823,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 }}
                 className="shrink-0 mt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 transition-transform hover:scale-105 cursor-pointer"
               >
-                {video.channelAvatar && !failedAvatars[video.id] ? (
+                {video.channelAvatar && !failedAvatars[`${video.id}::${video.channelAvatar}`] ? (
                   <img
                     src={video.channelAvatar}
                     alt={video.channelName}
                     loading="lazy"
                     referrerPolicy="no-referrer"
-                    onError={() => setFailedAvatars((prev) => ({ ...prev, [video.id]: true }))}
+                    onError={() =>
+                      setFailedAvatars((prev) => ({ ...prev, [`${video.id}::${video.channelAvatar}`]: true }))
+                    }
                     className="w-9 h-9 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800"
                   />
                 ) : (
@@ -2359,12 +2381,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     aria-label={t.youtubeOpenChannelLabel}
                     className="w-full sm:w-auto sm:flex-1 flex items-center gap-3 min-w-0 text-start group cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                   >
-                    {(watchDetails?.channelAvatar || watchingVideo.channelAvatar) && !failedAvatars[watchingVideo.id] ? (
+                    {(watchDetails?.channelAvatar || watchingVideo.channelAvatar) &&
+                    !failedAvatars[
+                      `watch-${watchingVideo.id}::${watchDetails?.channelAvatar || watchingVideo.channelAvatar}`
+                    ] ? (
                       <img
                         src={watchDetails?.channelAvatar || watchingVideo.channelAvatar || ''}
                         alt={watchDetails?.channelName || watchingVideo.channelName}
                         referrerPolicy="no-referrer"
-                        onError={() => setFailedAvatars((prev) => ({ ...prev, [watchingVideo.id]: true }))}
+                        onError={() =>
+                          setFailedAvatars((prev) => ({
+                            ...prev,
+                            [`watch-${watchingVideo.id}::${watchDetails?.channelAvatar || watchingVideo.channelAvatar}`]: true,
+                          }))
+                        }
                         className="w-10 h-10 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 group-hover:scale-105 transition-transform"
                       />
                     ) : (
@@ -2679,7 +2709,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
                   {(channelInfo?.channelAvatar || activeChannelSeed.channelAvatar) &&
-                  !failedAvatars[`ch-${currentChannelId || activeChannelSeed.channelName}`] ? (
+                  !failedAvatars[
+                    `ch-${currentChannelId || activeChannelSeed.channelName}::${channelInfo?.channelAvatar || activeChannelSeed.channelAvatar}`
+                  ] ? (
                     <img
                       src={channelInfo?.channelAvatar || activeChannelSeed.channelAvatar || ''}
                       alt={channelInfo?.channelName || activeChannelSeed.channelName}
@@ -2687,7 +2719,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       onError={() =>
                         setFailedAvatars((prev) => ({
                           ...prev,
-                          [`ch-${currentChannelId || activeChannelSeed.channelName}`]: true,
+                          [`ch-${currentChannelId || activeChannelSeed.channelName}::${channelInfo?.channelAvatar || activeChannelSeed.channelAvatar}`]: true,
                         }))
                       }
                       className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 border-2 border-white/80 dark:border-zinc-900 shadow-md shrink-0"
@@ -3346,13 +3378,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       className="theme-surface rounded-2xl p-4 border border-black/10 dark:border-white/15 hover:border-red-500/40 dark:hover:border-red-500/40 transition flex items-center justify-between gap-3 cursor-pointer group"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {ch.channelAvatar && !failedAvatars[`fol-${ch.channelId}`] ? (
+                        {ch.channelAvatar && !failedAvatars[`fol-${ch.channelId}::${ch.channelAvatar}`] ? (
                           <img
                             src={ch.channelAvatar}
                             alt={ch.channelName}
                             referrerPolicy="no-referrer"
                             onError={() =>
-                              setFailedAvatars((prev) => ({ ...prev, [`fol-${ch.channelId}`]: true }))
+                              setFailedAvatars((prev) => ({ ...prev, [`fol-${ch.channelId}::${ch.channelAvatar}`]: true }))
                             }
                             className="w-12 h-12 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0 group-hover:scale-105 transition-transform"
                           />
@@ -3429,13 +3461,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         onClick={() => openChannelView(ch)}
                         className="min-w-[82px] max-w-[96px] flex flex-col items-center gap-1.5 p-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition shrink-0 cursor-pointer group"
                       >
-                        {ch.channelAvatar && !failedAvatars[`strip-${ch.channelId}`] ? (
+                        {ch.channelAvatar && !failedAvatars[`strip-${ch.channelId}::${ch.channelAvatar}`] ? (
                           <img
                             src={ch.channelAvatar}
                             alt={ch.channelName}
                             referrerPolicy="no-referrer"
                             onError={() =>
-                              setFailedAvatars((prev) => ({ ...prev, [`strip-${ch.channelId}`]: true }))
+                              setFailedAvatars((prev) => ({ ...prev, [`strip-${ch.channelId}::${ch.channelAvatar}`]: true }))
                             }
                             className="w-11 h-11 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 ring-2 ring-red-500/35 group-hover:scale-105 transition-transform"
                           />
@@ -3478,13 +3510,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           className="theme-surface rounded-2xl p-3.5 border border-black/10 dark:border-white/15 hover:border-red-500/40 transition flex items-center justify-between gap-3 cursor-pointer group"
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
-                            {ch.channelAvatar && !failedAvatars[`sc-${ch.channelId}`] ? (
+                            {ch.channelAvatar && !failedAvatars[`sc-${ch.channelId}::${ch.channelAvatar}`] ? (
                               <img
                                 src={ch.channelAvatar}
                                 alt={ch.channelName}
                                 referrerPolicy="no-referrer"
                                 onError={() =>
-                                  setFailedAvatars((prev) => ({ ...prev, [`sc-${ch.channelId}`]: true }))
+                                  setFailedAvatars((prev) => ({ ...prev, [`sc-${ch.channelId}::${ch.channelAvatar}`]: true }))
                                 }
                                 className="w-11 h-11 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
                               />
