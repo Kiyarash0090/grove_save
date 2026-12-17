@@ -1007,38 +1007,6 @@ export default function App() {
     switchTab(1);
   }, [activeTab, adminPage]);
 
-  const handleRequestOpenVideo = useCallback(
-    (track: MusicTrack) => {
-      const ytId = track.youtubeId || track.id;
-      if (!ytId) {
-        handleOpenInDownloader(track.url);
-        return;
-      }
-      setPendingWatchVideo({
-        video: {
-          id: ytId,
-          url: track.url,
-          title: track.title,
-          channelId: track.channelId ?? null,
-          channelName: track.artist || 'YouTube',
-          channelAvatar: null,
-          channelVerified: Boolean(track.channelVerified),
-          durationText: null,
-          durationSeconds: track.durationSeconds ?? null,
-          viewCountText: null,
-          publishedText: null,
-          thumbnail: track.artwork || '',
-          isShort: false,
-          isLive: false,
-        },
-        nonce: Date.now(),
-      });
-      setYoutubePlatformMode('youtube');
-      switchTab(0);
-    },
-    [handleOpenInDownloader]
-  );
-
   const handleOpenArtistChannel = useCallback((track: MusicTrack) => {
     if (!track.channelId && !track.youtubeId) return;
     setPendingChannelSeed({
@@ -1087,7 +1055,6 @@ export default function App() {
       language={language}
       authToken={authToken}
       isAuthenticated={Boolean(user)}
-      onRequestOpenVideo={handleRequestOpenVideo}
       onPushBackOverlay={handlePushBackOverlay}
       onPopBackOverlay={handlePopBackOverlay}
     >

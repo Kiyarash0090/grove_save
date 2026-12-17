@@ -521,6 +521,13 @@ export interface TranslationDict {
   youtubeChannelLiveTab: string;
   youtubeChannelLoadError: string;
   youtubeChannelEmptyVideos: string;
+  youtubeChannelEmptySongs: string;
+  youtubeChannelAlbumsTab: string;
+  youtubeChannelEmptyAlbums: string;
+  youtubeChannelPlayAll: string;
+  youtubeChannelShuffle: string;
+  youtubeChannelTopSongs: string;
+  youtubeChannelBackToAlbums: string;
   youtubeMatchingChannelsTitle: string;
   youtubeShowMore: string;
   youtubeShowLess: string;
@@ -561,6 +568,7 @@ export interface TranslationDict {
   musicQueueEmpty: string;
   musicQueueTracksCount: string;
   musicSwitchToVideo: string;
+  musicSwitchToAudio: string;
   musicListenAudio: string;
   musicSpeedLabel: string;
   musicStreamError: string;
@@ -1200,6 +1208,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeChannelLiveTab: 'Live',
     youtubeChannelLoadError: 'Could not load channel details right now.',
     youtubeChannelEmptyVideos: 'No videos found in this tab.',
+    youtubeChannelEmptySongs: 'No songs found for this artist.',
+    youtubeChannelAlbumsTab: 'Albums & Singles',
+    youtubeChannelEmptyAlbums: 'No albums or singles found for this artist.',
+    youtubeChannelPlayAll: 'Play all',
+    youtubeChannelShuffle: 'Shuffle',
+    youtubeChannelTopSongs: 'Top Songs',
+    youtubeChannelBackToAlbums: 'All releases',
     youtubeMatchingChannelsTitle: 'Channels',
     youtubeShowMore: 'Show more',
     youtubeShowLess: 'Show less',
@@ -1238,6 +1253,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     musicQueueEmpty: 'Queue is empty',
     musicQueueTracksCount: 'tracks',
     musicSwitchToVideo: 'Watch video',
+    musicSwitchToAudio: 'Audio mode',
     musicListenAudio: 'Music Player',
     musicSpeedLabel: 'Speed',
     musicStreamError: 'Could not stream this audio track.',
@@ -1876,6 +1892,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeChannelLiveTab: 'پخش زنده',
     youtubeChannelLoadError: 'دریافت اطلاعات کانال انجام نشد.',
     youtubeChannelEmptyVideos: 'ویدیویی در این بخش از کانال پیدا نشد.',
+    youtubeChannelEmptySongs: 'آهنگی برای این هنرمند پیدا نشد.',
+    youtubeChannelAlbumsTab: 'آلبوم‌ها و تک‌آهنگ‌ها',
+    youtubeChannelEmptyAlbums: 'آلبوم یا تک‌آهنگی برای این هنرمند پیدا نشد.',
+    youtubeChannelPlayAll: 'پخش همه',
+    youtubeChannelShuffle: 'پخش تصادفی',
+    youtubeChannelTopSongs: 'آهنگ‌های محبوب',
+    youtubeChannelBackToAlbums: 'همه آلبوم‌ها',
     youtubeMatchingChannelsTitle: 'کانال‌ها',
     youtubeShowMore: 'نمایش بیشتر',
     youtubeShowLess: 'نمایش کمتر',
@@ -1914,6 +1937,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     musicQueueEmpty: 'صف پخش خالی است',
     musicQueueTracksCount: 'آهنگ',
     musicSwitchToVideo: 'تماشای ویدیو',
+    musicSwitchToAudio: 'پخش صوتی',
     musicListenAudio: 'پخش در موزیک‌پلیر',
     musicSpeedLabel: 'سرعت پخش',
     musicStreamError: 'پخش این فایل صوتی انجام نشد.',
@@ -2552,6 +2576,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeChannelLiveTab: 'Эфиры',
     youtubeChannelLoadError: 'Не удалось загрузить данные канала.',
     youtubeChannelEmptyVideos: 'В этом разделе канала видео не найдено.',
+    youtubeChannelEmptySongs: 'Треки этого исполнителя не найдены.',
+    youtubeChannelAlbumsTab: 'Альбомы и синглы',
+    youtubeChannelEmptyAlbums: 'Альбомы и синглы этого исполнителя не найдены.',
+    youtubeChannelPlayAll: 'Слушать всё',
+    youtubeChannelShuffle: 'Перемешать',
+    youtubeChannelTopSongs: 'Популярные треки',
+    youtubeChannelBackToAlbums: 'Все релизы',
     youtubeMatchingChannelsTitle: 'Каналы',
     youtubeShowMore: 'Показать ещё',
     youtubeShowLess: 'Свернуть',
@@ -2590,6 +2621,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     musicQueueEmpty: 'Очередь пуста',
     musicQueueTracksCount: 'треков',
     musicSwitchToVideo: 'Смотреть видео',
+    musicSwitchToAudio: 'Только аудио',
     musicListenAudio: 'Аудиоплеер',
     musicSpeedLabel: 'Скорость',
     musicStreamError: 'Не удалось воспроизвести этот аудиопоток.',
@@ -3226,6 +3258,13 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     youtubeChannelLiveTab: '直播',
     youtubeChannelLoadError: '暂时无法加载频道信息。',
     youtubeChannelEmptyVideos: '该频道标签页暂无视频。',
+    youtubeChannelEmptySongs: '未找到该艺术家的歌曲。',
+    youtubeChannelAlbumsTab: '专辑与单曲',
+    youtubeChannelEmptyAlbums: '未找到该艺术家的专辑或单曲。',
+    youtubeChannelPlayAll: '全部播放',
+    youtubeChannelShuffle: '随机播放',
+    youtubeChannelTopSongs: '热门歌曲',
+    youtubeChannelBackToAlbums: '全部专辑',
     youtubeMatchingChannelsTitle: '相关频道',
     youtubeShowMore: '展开',
     youtubeShowLess: '收起',
@@ -3264,6 +3303,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     musicQueueEmpty: '播放队列为空',
     musicQueueTracksCount: '首歌曲',
     musicSwitchToVideo: '观看视频',
+    musicSwitchToAudio: '音频模式',
     musicListenAudio: '音乐播放器',
     musicSpeedLabel: '倍速',
     musicStreamError: '暂时无法播放此音频。',

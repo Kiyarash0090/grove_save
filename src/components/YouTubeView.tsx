@@ -10,13 +10,16 @@ import {
   ChevronDown,
   Clock,
   Copy,
+  Disc3,
   Film,
   History,
   Loader2,
   LogIn,
+  Music,
   Play,
   RefreshCw,
   Search,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Tv,
@@ -94,6 +97,15 @@ interface ChannelSeed {
   subscriberCountText?: string | null;
 }
 
+interface MusicReleaseItem {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  artwork: string | null;
+  kind: 'album' | 'single' | 'playlist';
+  year: string | null;
+}
+
 function parseDurationTextToSeconds(text: string | null | undefined): number | null {
   if (!text || typeof text !== 'string') return null;
   const normalized = text
@@ -132,7 +144,7 @@ type CategoryId =
   | 'classical';
 
 type SearchFilterId = 'all' | 'videos' | 'shorts' | 'live' | 'songs';
-type ChannelTabId = 'videos' | 'shorts' | 'live';
+type ChannelTabId = 'songs' | 'albums' | 'videos' | 'shorts' | 'live';
 
 const YOUTUBE_ONLY_CATEGORIES = new Set<CategoryId>([
   'gaming',
@@ -324,6 +336,10 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   const [channelTab, setChannelTab] = useState<ChannelTabId>('videos');
   const [channelInfo, setChannelInfo] = useState<YouTubeChannelInfo | null>(null);
   const [channelVideos, setChannelVideos] = useState<YouTubeVideoItem[]>([]);
+  const [channelAlbums, setChannelAlbums] = useState<MusicReleaseItem[]>([]);
+  const [selectedRelease, setSelectedRelease] = useState<MusicReleaseItem | null>(null);
+  const [releaseTracks, setReleaseTracks] = useState<YouTubeVideoItem[]>([]);
+  const [releaseLoading, setReleaseLoading] = useState(false);
   const [channelLoading, setChannelLoading] = useState(false);
   const [channelError, setChannelError] = useState<string | null>(null);
   const [channelCursor, setChannelCursor] = useState<string | null>(null);
@@ -702,6 +718,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         if (seed.channelId) params.set('channelId', seed.channelId);
         if (seed.videoId) params.set('videoId', seed.videoId);
         if (!seed.channelId && seed.channelName) params.set('q', seed.channelName);
+        params.set('mode', isMusicMode ? 'music' : 'youtube');
         params.set('tab', tab);
         params.set('hl', language);
 
@@ -712,6 +729,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         const data = (await res.json()) as {
           channel?: YouTubeChannelInfo | null;
           videos?: YouTubeVideoItem[];
+          albums?: MusicReleaseItem[];
           nextCursor?: string | null;
           hasMore?: boolean;
           error?: string;
@@ -722,6 +740,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         }
         setChannelInfo(data.channel);
         setChannelVideos(Array.isArray(data.videos) ? data.videos : []);
+        if (Array.isArray(data.albums) && (tab === 'albums' || data.albums.length > 0)) {
+          setChannelAlbums(data.albums);
+        } else if (tab === 'albums') {
+          setChannelAlbums([]);
+        }
         const nextCur = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
         setChannelCursor(nextCur);
         setChannelHasMore(Boolean(data.hasMore && nextCur));
@@ -734,7 +757,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         }
       }
     },
-    [apiBase, buildAuthHeaders, isAuthenticated, language, t.youtubeChannelLoadError]
+    [apiBase, buildAuthHeaders, isAuthenticated, isMusicMode, language, t.youtubeChannelLoadError]
   );
 
   const loadMoreChannel = useCallback(async (manual = false) => {
@@ -752,9 +775,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     setChannelLoadingMore(true);
     try {
       const res = await fetch(
-        `${apiBase}/api/youtube/channel?tab=${encodeURIComponent(channelTab)}&hl=${encodeURIComponent(
-          language
-        )}&cursor=${encodeURIComponent(channelCursor)}`,
+        `${apiBase}/api/youtube/channel?mode=${isMusicMode ? 'music' : 'youtube'}&tab=${encodeURIComponent(
+          channelTab
+        )}&hl=${encodeURIComponent(language)}&cursor=${encodeURIComponent(channelCursor)}`,
         {
           credentials: 'include',
           headers: buildAuthHeaders(),
@@ -793,7 +816,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         setChannelLoadingMore(false);
       }
     }
-  }, [apiBase, buildAuthHeaders, channelCursor, channelHasMore, channelTab, isAuthenticated, language]);
+  }, [apiBase, buildAuthHeaders, channelCursor, channelHasMore, channelTab, isAuthenticated, isMusicMode, language]);
 
   const openChannelView = useCallback(
     (seed: ChannelSeed) => {
@@ -812,10 +835,14 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
       setActiveChannelSeed(nextSeed);
       setChannelInfo(null);
       setChannelVideos([]);
+      setChannelAlbums([]);
+      setSelectedRelease(null);
+      setReleaseTracks([]);
       setChannelCursor(null);
       setChannelHasMore(false);
       setChannelLoadingMore(false);
-      setChannelTab('videos');
+      const initialTab: ChannelTabId = isMusicMode ? 'songs' : 'videos';
+      setChannelTab(initialTab);
       setDescExpanded(false);
       if (!wasInChannel) {
         onPushBackOverlay?.(() => {
@@ -824,6 +851,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           setActiveChannelSeed(null);
           setChannelInfo(null);
           setChannelVideos([]);
+          setChannelAlbums([]);
+          setSelectedRelease(null);
+          setReleaseTracks([]);
           setChannelCursor(null);
           setChannelHasMore(false);
           setChannelLoadingMore(false);
@@ -831,9 +861,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
         });
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      void fetchChannelPage(nextSeed, 'videos');
+      void fetchChannelPage(nextSeed, initialTab);
     },
-    [activeChannelSeed, fetchChannelPage, isAuthenticated, onPushBackOverlay]
+    [activeChannelSeed, fetchChannelPage, isAuthenticated, isMusicMode, onPushBackOverlay]
   );
 
   const closeChannelView = useCallback(() => {
@@ -842,12 +872,42 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     setActiveChannelSeed(null);
     setChannelInfo(null);
     setChannelVideos([]);
+    setChannelAlbums([]);
+    setSelectedRelease(null);
+    setReleaseTracks([]);
     setChannelCursor(null);
     setChannelHasMore(false);
     setChannelLoadingMore(false);
     setChannelError(null);
     onPopBackOverlay?.();
   }, [onPopBackOverlay]);
+
+  const openMusicRelease = useCallback(
+    async (release: MusicReleaseItem) => {
+      if (!isAuthenticated) return;
+      setSelectedRelease(release);
+      setReleaseTracks([]);
+      setReleaseLoading(true);
+      try {
+        const res = await fetch(
+          `${apiBase}/api/youtube/music-collection?browseId=${encodeURIComponent(
+            release.id
+          )}&hl=${encodeURIComponent(language)}`,
+          {
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          }
+        );
+        const data = (await res.json()) as { tracks?: YouTubeVideoItem[] };
+        setReleaseTracks(Array.isArray(data.tracks) ? data.tracks : []);
+      } catch {
+        setReleaseTracks([]);
+      } finally {
+        setReleaseLoading(false);
+      }
+    },
+    [apiBase, buildAuthHeaders, isAuthenticated, language]
+  );
 
   const toggleFollowChannel = useCallback(
     async (target: {
@@ -2672,9 +2732,40 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   </div>
                 </div>
 
-                {/* Follow / Following CTA Button */}
-                {currentChannelId && (
-                  <div className="flex items-center gap-2 shrink-0">
+                {/* Header Action Buttons: Play All, Shuffle (in Music Mode) + Follow / Following */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isMusicMode && channelVideos.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const tracks = channelVideos.filter((v) => !v.isLive).map(toMusicTrack);
+                          if (tracks.length === 0) return;
+                          playMusicTrack(tracks[0], tracks, { expand: true, shuffle: false });
+                        }}
+                        className="min-h-[42px] px-4 rounded-full backdrop-blur-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-[0_6px_20px_rgba(225,29,72,0.34)] active:scale-95 transition whitespace-nowrap cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>{t.youtubeChannelPlayAll}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const tracks = channelVideos.filter((v) => !v.isLive).map(toMusicTrack);
+                          if (tracks.length === 0) return;
+                          const randIdx = Math.floor(Math.random() * tracks.length);
+                          playMusicTrack(tracks[randIdx], tracks, { expand: true, shuffle: true });
+                        }}
+                        className="min-h-[42px] px-4 rounded-full backdrop-blur-xl border border-black/12 dark:border-white/20 bg-black/[0.05] dark:bg-white/[0.08] ring-1 ring-inset ring-white/10 text-black dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] active:scale-95 transition whitespace-nowrap cursor-pointer"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        <span>{t.youtubeChannelShuffle}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {currentChannelId && (
                     <button
                       type="button"
                       disabled={Boolean(followBusyIds[currentChannelId])}
@@ -2691,7 +2782,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                             channelInfo?.subscriberCountText || activeChannelSeed.subscriberCountText || null,
                         })
                       }
-                      className={`min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                      className={`min-h-[42px] px-5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
                         currentChannelFollowed
                           ? 'border border-black/15 dark:border-white/20 bg-black/[0.06] dark:bg-white/[0.1] text-black dark:text-white hover:bg-black/[0.1] dark:hover:bg-white/[0.16]'
                           : 'bg-red-600 hover:bg-red-700 text-white shadow-[0_4px_16px_rgba(220,38,38,0.3)]'
@@ -2706,8 +2797,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       )}
                       <span>{currentChannelFollowed ? t.youtubeFollowingBtn : t.youtubeFollowBtn}</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               {/* Channel Description */}
@@ -2732,14 +2823,19 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 </div>
               )}
 
-              {/* Channel Tabs (Videos / Shorts / Live) */}
+              {/* Channel Tabs (Songs / Albums & Singles / Videos in Music Mode, Videos / Shorts / Live in Video Mode) */}
               <div className="flex items-center gap-1.5 pt-1 overflow-x-auto">
-                {(
-                  [
-                    { id: 'videos', label: t.youtubeChannelVideosTab },
-                    { id: 'shorts', label: t.youtubeChannelShortsTab },
-                    { id: 'live', label: t.youtubeChannelLiveTab },
-                  ] as const
+                {(isMusicMode
+                  ? ([
+                      { id: 'songs', label: t.youtubeSearchFilters.songs },
+                      { id: 'albums', label: t.youtubeChannelAlbumsTab },
+                      { id: 'videos', label: t.youtubeChannelVideosTab },
+                    ] as const)
+                  : ([
+                      { id: 'videos', label: t.youtubeChannelVideosTab },
+                      { id: 'shorts', label: t.youtubeChannelShortsTab },
+                      { id: 'live', label: t.youtubeChannelLiveTab },
+                    ] as const)
                 ).map((tb) => {
                   const active = channelTab === tb.id;
                   return (
@@ -2748,6 +2844,8 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                       type="button"
                       onClick={() => {
                         setChannelTab(tb.id);
+                        setSelectedRelease(null);
+                        setReleaseTracks([]);
                         void fetchChannelPage(
                           {
                             ...activeChannelSeed,
@@ -2756,10 +2854,10 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           tb.id
                         );
                       }}
-                      className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-xl ${
                         active
                           ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
-                          : 'bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+                          : 'border border-black/8 dark:border-white/12 bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
                       }`}
                     >
                       {tb.label}
@@ -2787,10 +2885,20 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
           {/* Channel Loading Skeleton */}
           {channelLoading && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6">
+            <div
+              className={
+                isMusicMode
+                  ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-6'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-6'
+              }
+            >
               {Array.from({ length: 8 }).map((_, idx) => (
                 <div key={idx} className="space-y-3 animate-pulse">
-                  <div className="aspect-video w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80" />
+                  <div
+                    className={`${
+                      isMusicMode ? 'aspect-square' : 'aspect-video'
+                    } w-full rounded-xl bg-zinc-200 dark:bg-zinc-800/80`}
+                  />
                   <div className="space-y-2 py-0.5">
                     <div className="h-3.5 w-11/12 rounded bg-zinc-200 dark:bg-zinc-800/80" />
                     <div className="h-3 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800/80" />
@@ -2800,21 +2908,283 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             </div>
           )}
 
-          {/* Channel Empty Videos */}
-          {!channelLoading && !channelError && channelVideos.length === 0 && (
-            <div className="theme-surface rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-red-600/10 text-red-600 dark:text-red-400 mx-auto flex items-center justify-center">
-                <Film className="w-6 h-6" />
+          {/* Albums & Singles Tab (YouTube Music Mode) */}
+          {!channelLoading && !channelError && isMusicMode && channelTab === 'albums' && (
+            selectedRelease ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRelease(null);
+                        setReleaseTracks([]);
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.07] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{t.youtubeChannelBackToAlbums}</span>
+                    </button>
+                    {selectedRelease.artwork && (
+                      <img
+                        src={selectedRelease.artwork}
+                        alt={selectedRelease.title}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-xl object-cover border border-black/10 dark:border-white/15 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-bold text-black dark:text-white truncate">
+                        {selectedRelease.title}
+                      </h3>
+                      {selectedRelease.subtitle && (
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                          {selectedRelease.subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {releaseTracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tracks = releaseTracks.map(toMusicTrack);
+                        playMusicTrack(tracks[0], tracks, { expand: true, shuffle: false });
+                      }}
+                      className="min-h-[38px] px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shadow-rose-600/30 active:scale-95 transition cursor-pointer shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{t.youtubeChannelPlayAll}</span>
+                    </button>
+                  )}
+                </div>
+
+                {releaseLoading ? (
+                  <div className="rounded-2xl backdrop-blur-2xl bg-white/70 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 p-8 flex items-center justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
+                  </div>
+                ) : releaseTracks.length === 0 ? (
+                  <div className="theme-surface backdrop-blur-2xl rounded-2xl p-8 border border-black/10 dark:border-white/15 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                    {t.youtubeChannelEmptySongs}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-2 space-y-1">
+                    {releaseTracks.map((track, idx) => {
+                      const isPlayingThis = activeMusicTrack?.id === track.id;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          onClick={() => openWatchVideo(track, releaseTracks)}
+                          className={`w-full flex items-center gap-3 p-2 rounded-xl text-start transition cursor-pointer ${
+                            isPlayingThis
+                              ? 'bg-rose-500/14 border border-rose-500/30'
+                              : 'border border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span
+                            className={`w-6 text-center text-xs font-mono tabular-nums shrink-0 ${
+                              isPlayingThis ? 'text-rose-500 font-bold' : 'text-zinc-400 dark:text-zinc-500'
+                            }`}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <img
+                            src={track.thumbnail || selectedRelease.artwork || ''}
+                            alt={track.title}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-lg object-cover bg-zinc-200 dark:bg-zinc-900 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`text-xs sm:text-sm font-semibold truncate ${
+                                isPlayingThis ? 'text-rose-600 dark:text-rose-400' : 'text-black dark:text-white'
+                              }`}
+                            >
+                              {track.title}
+                            </div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                              {track.channelName || channelInfo?.channelName || activeChannelSeed.channelName}
+                            </div>
+                          </div>
+                          {track.durationText && (
+                            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0 pe-1">
+                              {track.durationText}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : channelAlbums.length === 0 ? (
+              <div className="theme-surface backdrop-blur-2xl rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+                <div className="w-12 h-12 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
+                  <Disc3 className="w-6 h-6" />
+                </div>
+                <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+                  {t.youtubeChannelEmptyAlbums}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                {channelAlbums.map((release) => (
+                  <button
+                    key={release.id}
+                    type="button"
+                    onClick={() => void openMusicRelease(release)}
+                    className="group text-start flex flex-col cursor-pointer rounded-2xl p-2 backdrop-blur-xl bg-white/60 dark:bg-white/[0.03] border border-black/8 dark:border-white/10 hover:bg-white/85 dark:hover:bg-white/[0.07] transition"
+                  >
+                    <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
+                      {release.artwork ? (
+                        <img
+                          src={release.artwork}
+                          alt={release.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-zinc-400">
+                          <Disc3 className="w-8 h-8" />
+                        </div>
+                      )}
+                      {release.year && (
+                        <span className="absolute bottom-2 end-2 px-2 py-0.5 rounded-lg bg-black/65 backdrop-blur-md text-[10px] font-mono font-semibold text-white">
+                          {release.year}
+                        </span>
+                      )}
+                    </div>
+                    <div className="pt-2.5 px-0.5 space-y-0.5 min-w-0 w-full">
+                      <div className="text-xs sm:text-sm font-semibold text-black dark:text-white line-clamp-2 leading-snug">
+                        {release.title}
+                      </div>
+                      {release.subtitle && (
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                          {release.subtitle}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          )}
+
+          {/* Channel Empty Tracks / Videos */}
+          {!channelLoading && !channelError && channelTab !== 'albums' && channelVideos.length === 0 && (
+            <div className="theme-surface backdrop-blur-2xl rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
+                {isMusicMode ? <Music className="w-6 h-6" /> : <Film className="w-6 h-6" />}
               </div>
               <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeChannelEmptyVideos}</p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+                {isMusicMode && channelTab === 'songs' ? t.youtubeChannelEmptySongs : t.youtubeChannelEmptyVideos}
+              </p>
             </div>
           )}
 
-          {/* Channel Videos Grid */}
-          {!channelLoading && channelVideos.length > 0 && (
+          {/* Channel Songs / Videos Content */}
+          {!channelLoading && channelTab !== 'albums' && channelVideos.length > 0 && (
             <>
-              {renderVideoGrid(channelVideos, true)}
+              {isMusicMode && channelTab === 'songs' ? (
+                <div className="space-y-6">
+                  {/* Top Songs Ranked Compact Glass List */}
+                  <div className="rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-3 sm:p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-black dark:text-white">
+                        <Music className="w-4 h-4 text-rose-500" />
+                        <span>{t.youtubeChannelTopSongs}</span>
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {Math.min(5, channelVideos.length)} / {channelVideos.length}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      {channelVideos.slice(0, 5).map((song, idx) => {
+                        const isPlayingThis = activeMusicTrack?.id === song.id;
+                        return (
+                          <div
+                            key={song.id}
+                            className={`group flex items-center gap-2.5 sm:gap-3 p-1.5 sm:p-2 rounded-xl transition ${
+                              isPlayingThis
+                                ? 'bg-rose-500/14 border border-rose-500/30'
+                                : 'border border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openWatchVideo(song, channelVideos)}
+                              className="flex-1 min-w-0 flex items-center gap-2.5 sm:gap-3 text-start cursor-pointer"
+                            >
+                              <span
+                                className={`w-6 text-center text-xs font-mono tabular-nums shrink-0 ${
+                                  isPlayingThis
+                                    ? 'text-rose-500 font-bold'
+                                    : 'text-zinc-400 dark:text-zinc-500'
+                                }`}
+                              >
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10 shrink-0">
+                                <img
+                                  src={song.thumbnail}
+                                  alt={song.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className={`text-xs sm:text-sm font-semibold truncate ${
+                                    isPlayingThis
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-black dark:text-white'
+                                  }`}
+                                >
+                                  {song.title}
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                                  <span className="truncate">{song.channelName}</span>
+                                  {song.viewCountText && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="truncate">{song.viewCountText}</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+
+                            {song.durationText && (
+                              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                                {song.durationText}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onOpenInDownloader(getDownloadUrlForVideo(song))}
+                              aria-label={t.youtubeDownloadBtn}
+                              title={t.youtubeDownloadBtn}
+                              className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition cursor-pointer shrink-0"
+                            >
+                              <ArrowDownToLine className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Remaining Tracks in Square Artwork Grid */}
+                  {channelVideos.length > 5 && renderVideoGrid(channelVideos.slice(5), true)}
+                </div>
+              ) : (
+                renderVideoGrid(channelVideos, true)
+              )}
               {renderLoadMoreFooter(
                 channelLoadingMore,
                 channelHasMore,

@@ -27,6 +27,7 @@ import { YouTubeMusicIcon } from './YouTubeView';
 import { AnimeAudioSpectrum } from './AnimeVisuals';
 import { LottieIcon } from './LottieIcon';
 import { LOTTIE_ANALYZING_ORBIT } from '../utils/lottieAnimations';
+import { CustomVideoPlayer } from './CustomVideoPlayer';
 
 interface MusicPlayerShellProps {
   t: TranslationDict;
@@ -71,8 +72,11 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
     shuffle,
     isExpanded,
     error,
+    apiBase,
     canSwitchToVideo,
     togglePlayPause,
+    pauseAudio,
+    resumeAudioFromPosition,
     playNext,
     playPrev,
     seekTo,
@@ -87,7 +91,6 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
     minimizeExpanded,
     closePlayer,
     retryPlayback,
-    switchToVideoMode,
   } = useMusicPlayer();
 
   const [mobileShowQueue, setMobileShowQueue] = useState(false);
@@ -96,12 +99,66 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
   const scrubberRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
 
-  // Reset mobile queue toggle when track changes or sheet closes
+  const [isVideoMode, setIsVideoMode] = useState(false);
+  const [videoStartSeconds, setVideoStartSeconds] = useState(0);
+  const [videoQuality, setVideoQuality] = useState('720p');
+  const [videoRetryNonce, setVideoRetryNonce] = useState(0);
+  const [videoError, setVideoError] = useState<string | null>(null);
+  const [useVideoEmbed, setUseVideoEmbed] = useState(false);
+  const videoPosRef = useRef(0);
+
+  // Reset mobile queue toggle & video overlay when sheet closes
   useEffect(() => {
     if (!isExpanded) {
       setMobileShowQueue(false);
+      setIsVideoMode(false);
+      setVideoError(null);
+      setUseVideoEmbed(false);
     }
   }, [isExpanded]);
+
+  // Reset inline video start position when switching to a different track while in video mode
+  const currentTrackId = currentTrack?.id ?? null;
+  useEffect(() => {
+    setVideoStartSeconds(0);
+    videoPosRef.current = 0;
+    setVideoRetryNonce(0);
+    setVideoError(null);
+    setUseVideoEmbed(false);
+  }, [currentTrackId]);
+
+  const handleEnterVideoMode = useCallback(() => {
+    if (!currentTrack || currentTrack.source === 'history') return;
+    const startSec = Math.max(0, Math.floor(currentTime));
+    pauseAudio();
+    videoPosRef.current = startSec;
+    setVideoStartSeconds(startSec);
+    setVideoRetryNonce(0);
+    setVideoError(null);
+    setUseVideoEmbed(false);
+    setIsVideoMode(true);
+  }, [currentTime, currentTrack, pauseAudio]);
+
+  const handleExitVideoMode = useCallback(() => {
+    const resumeSec = Math.max(0, Math.floor(videoPosRef.current));
+    setIsVideoMode(false);
+    setVideoError(null);
+    setUseVideoEmbed(false);
+    resumeAudioFromPosition(resumeSec);
+  }, [resumeAudioFromPosition]);
+
+  const handleTrackStep = useCallback(
+    (action: () => void) => {
+      if (isVideoMode) {
+        action();
+        // Ensure background audio stays paused while browsing tracks in video mode
+        setTimeout(() => pauseAudio(), 0);
+      } else {
+        action();
+      }
+    },
+    [isVideoMode, pauseAudio]
+  );
 
   // Escape minimizes expanded studio sheet
   useEffect(() => {
@@ -239,7 +296,7 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => playFromQueue(idx)}
+                  onClick={() => handleTrackStep(() => playFromQueue(idx))}
                   className="flex-1 min-w-0 flex items-center gap-2.5 text-start cursor-pointer min-h-[44px]"
                 >
                   <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 shrink-0 border border-black/10 dark:border-white/10">
@@ -543,39 +600,139 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                     mobileShowQueue ? 'hidden lg:block' : 'block'
                   }`}
                 >
-                  {/* Square Album Artwork + Live Anime.js Audio Spectrum */}
-                  <div className="flex flex-col items-center gap-3.5">
-                    <motion.div
-                      animate={{ scale: isPlaying && !isBuffering ? 1 : 0.94 }}
-                      transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-                      className="w-full max-w-[260px] sm:max-w-[320px] aspect-square rounded-3xl overflow-hidden border border-black/10 dark:border-white/15 shadow-[0_22px_58px_rgba(0,0,0,0.28)] dark:shadow-[0_26px_68px_rgba(0,0,0,0.75)]"
-                    >
-                      {!artworkFailed && currentTrack.artwork ? (
-                        <img
-                          src={currentTrack.artwork}
-                          alt={currentTrack.title}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedArtworkIds((prev) => ({
-                              ...prev,
-                              [`${currentTrack.id}:${currentTrack.artwork}`]: true,
-                            }))
-                          }
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        renderFallbackArt('lg')
-                      )}
-                    </motion.div>
+                  {/* Visual Stage: Inline Video Version OR Square Album Artwork + Live Spectrum */}
+                  {isVideoMode && canSwitchToVideo ? (
+                    (() => {
+                      const ytId = currentTrack.youtubeId || null;
+                      const videoMediaUrl = ytId
+                        ? `https://www.youtube.com/watch?v=${ytId}`
+                        : currentTrack.url;
+                      const videoStreamSrc = `${apiBase}/api/media/stream?url=${encodeURIComponent(
+                        videoMediaUrl
+                      )}&quality=${encodeURIComponent(videoQuality)}${
+                        videoRetryNonce > 0 ? `&_r=${videoRetryNonce}` : ''
+                      }`;
+                      return (
+                        <motion.div
+                          key="inline-music-video-stage"
+                          initial={{ opacity: 0, scale: 0.96 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                          className="w-full max-w-md sm:max-w-lg mx-auto space-y-2.5"
+                        >
+                          <div className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black/90 backdrop-blur-2xl border border-black/15 dark:border-white/20 ring-1 ring-inset ring-white/15 shadow-[0_22px_58px_rgba(0,0,0,0.42)] dark:shadow-[0_26px_68px_rgba(0,0,0,0.82)]">
+                            {useVideoEmbed && ytId ? (
+                              <iframe
+                                key={`music-yt-embed-${ytId}`}
+                                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+                                  ytId
+                                )}?autoplay=1&rel=0${
+                                  videoStartSeconds > 0 ? `&start=${videoStartSeconds}` : ''
+                                }`}
+                                title={currentTrack.title}
+                                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                                allowFullScreen
+                                className="w-full h-full border-0 block bg-black"
+                              />
+                            ) : (
+                              <CustomVideoPlayer
+                                key={`music-video-${currentTrack.id}-${videoRetryNonce}`}
+                                src={videoStreamSrc}
+                                poster={currentTrack.artwork || undefined}
+                                title={currentTrack.title}
+                                durationSeconds={
+                                  currentTrack.durationSeconds ?? (duration > 0 ? duration : null)
+                                }
+                                initialStartSeconds={videoStartSeconds}
+                                qualityOptions={['360p', '480p', '720p', '1080p']}
+                                selectedQuality={videoQuality}
+                                onQualityChange={(nextQ) => {
+                                  setVideoStartSeconds(Math.max(0, Math.floor(videoPosRef.current)));
+                                  setVideoQuality(nextQ);
+                                  setVideoError(null);
+                                }}
+                                qualityLabel={t.youtubeQualityLabel}
+                                qualitySubLabels={t.qualityLabels}
+                                apiBase={apiBase}
+                                mediaUrl={videoMediaUrl}
+                                onLoadedData={() => setVideoError(null)}
+                                onCanPlay={() => setVideoError(null)}
+                                onError={() => setVideoError(t.streamFailed)}
+                                onTimePositionChange={(sec) => {
+                                  videoPosRef.current = sec;
+                                }}
+                              />
+                            )}
+                          </div>
 
-                    <AnimeAudioSpectrum
-                      isPlaying={isPlaying}
-                      isBuffering={isBuffering}
-                      bars={16}
-                      className="h-5 flex items-end justify-center gap-[3px]"
-                      barClassName="w-[3px] h-full rounded-full bg-rose-500 dark:bg-rose-400"
-                    />
-                  </div>
+                          {videoError && !useVideoEmbed && (
+                            <div className="rounded-2xl backdrop-blur-xl bg-amber-500/12 border border-amber-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200">
+                              <span className="truncate">{videoError}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVideoError(null);
+                                    setVideoStartSeconds(Math.max(0, Math.floor(videoPosRef.current)));
+                                    setVideoRetryNonce((n) => n + 1);
+                                  }}
+                                  className="min-h-[32px] px-2.5 rounded-xl bg-black/10 dark:bg-white/15 font-semibold hover:opacity-85 transition cursor-pointer"
+                                >
+                                  {t.retryPlayback}
+                                </button>
+                                {ytId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVideoError(null);
+                                      setVideoStartSeconds(Math.max(0, Math.floor(videoPosRef.current)));
+                                      setUseVideoEmbed(true);
+                                    }}
+                                    className="min-h-[32px] px-2.5 rounded-xl bg-rose-600 text-white font-semibold hover:bg-rose-700 transition cursor-pointer"
+                                  >
+                                    {t.youtubeUseEmbedBtn}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </motion.div>
+                      );
+                    })()
+                  ) : (
+                    <div className="flex flex-col items-center gap-3.5">
+                      <motion.div
+                        animate={{ scale: isPlaying && !isBuffering ? 1 : 0.94 }}
+                        transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                        className="w-full max-w-[260px] sm:max-w-[320px] aspect-square rounded-3xl overflow-hidden border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/15 shadow-[0_22px_58px_rgba(0,0,0,0.28)] dark:shadow-[0_26px_68px_rgba(0,0,0,0.75)]"
+                      >
+                        {!artworkFailed && currentTrack.artwork ? (
+                          <img
+                            src={currentTrack.artwork}
+                            alt={currentTrack.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedArtworkIds((prev) => ({
+                                ...prev,
+                                [`${currentTrack.id}:${currentTrack.artwork}`]: true,
+                              }))
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          renderFallbackArt('lg')
+                        )}
+                      </motion.div>
+
+                      <AnimeAudioSpectrum
+                        isPlaying={isPlaying}
+                        isBuffering={isBuffering}
+                        bars={16}
+                        className="h-5 flex items-end justify-center gap-[3px]"
+                        barClassName="w-[3px] h-full rounded-full bg-rose-500 dark:bg-rose-400"
+                      />
+                    </div>
+                  )}
 
                   {/* Track Title & Artist */}
                   <div className="max-w-md mx-auto text-center space-y-1.5">
@@ -620,189 +777,228 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                     )}
                   </div>
 
-                  {/* Interactive Audio Scrubber (always LTR for consistent timeline scrubbing) */}
-                  <div className="max-w-md mx-auto space-y-1.5">
-                    <div
-                      ref={scrubberRef}
-                      dir="ltr"
-                      role="slider"
-                      aria-label={t.musicPlayerTitle}
-                      aria-valuemin={0}
-                      aria-valuemax={Math.round(duration || 0)}
-                      aria-valuenow={Math.round(displayedTime || 0)}
-                      tabIndex={0}
-                      onPointerDown={handleScrubPointerDown}
-                      onPointerMove={handleScrubPointerMove}
-                      onPointerUp={handleScrubPointerUp}
-                      onPointerCancel={handleScrubPointerUp}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowRight') {
-                          e.preventDefault();
-                          seekTo(currentTime + 5);
-                        } else if (e.key === 'ArrowLeft') {
-                          e.preventDefault();
-                          seekTo(currentTime - 5);
-                        }
-                      }}
-                      className="relative h-8 flex items-center cursor-pointer touch-none select-none group"
-                    >
-                      <div className="relative w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
+                  {/* Interactive Audio Scrubber & Transport Controls (hidden while video player provides its own controls) */}
+                  {!isVideoMode && (
+                    <>
+                      <div className="max-w-md mx-auto space-y-1.5">
                         <div
-                          className="absolute inset-y-0 left-0 bg-black/15 dark:bg-white/20 rounded-full"
-                          style={{ width: `${Math.round(bufferedFraction * 1000) / 10}%` }}
-                        />
+                          ref={scrubberRef}
+                          dir="ltr"
+                          role="slider"
+                          aria-label={t.musicPlayerTitle}
+                          aria-valuemin={0}
+                          aria-valuemax={Math.round(duration || 0)}
+                          aria-valuenow={Math.round(displayedTime || 0)}
+                          tabIndex={0}
+                          onPointerDown={handleScrubPointerDown}
+                          onPointerMove={handleScrubPointerMove}
+                          onPointerUp={handleScrubPointerUp}
+                          onPointerCancel={handleScrubPointerUp}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowRight') {
+                              e.preventDefault();
+                              seekTo(currentTime + 5);
+                            } else if (e.key === 'ArrowLeft') {
+                              e.preventDefault();
+                              seekTo(currentTime - 5);
+                            }
+                          }}
+                          className="relative h-8 flex items-center cursor-pointer touch-none select-none group"
+                        >
+                          <div className="relative w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
+                            <div
+                              className="absolute inset-y-0 left-0 bg-black/15 dark:bg-white/20 rounded-full"
+                              style={{ width: `${Math.round(bufferedFraction * 1000) / 10}%` }}
+                            />
+                            <div
+                              className="absolute inset-y-0 left-0 bg-gradient-to-r from-rose-600 to-red-500 rounded-full"
+                              style={{ width: `${Math.round(progressFraction * 1000) / 10}%` }}
+                            />
+                          </div>
+                          <span
+                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-rose-600 dark:bg-white ring-2 ring-white dark:ring-rose-500 shadow-md transition-transform group-hover:scale-125 pointer-events-none"
+                            style={{ left: `${Math.round(progressFraction * 1000) / 10}%` }}
+                          />
+                        </div>
+
                         <div
-                          className="absolute inset-y-0 left-0 bg-gradient-to-r from-rose-600 to-red-500 rounded-full"
-                          style={{ width: `${Math.round(progressFraction * 1000) / 10}%` }}
-                        />
+                          dir="ltr"
+                          className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400"
+                        >
+                          <span>{formatTrackTime(displayedTime)}</span>
+                          {isBuffering && (
+                            <span className="font-sans text-[11px] text-rose-500 dark:text-rose-400">
+                              {t.musicLoadingAudio}
+                            </span>
+                          )}
+                          <span>{duration > 0 ? formatTrackTime(duration) : '--:--'}</span>
+                        </div>
                       </div>
-                      <span
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-rose-600 dark:bg-white ring-2 ring-white dark:ring-rose-500 shadow-md transition-transform group-hover:scale-125 pointer-events-none"
-                        style={{ left: `${Math.round(progressFraction * 1000) / 10}%` }}
-                      />
-                    </div>
 
-                    <div
-                      dir="ltr"
-                      className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400"
-                    >
-                      <span>{formatTrackTime(displayedTime)}</span>
-                      {isBuffering && (
-                        <span className="font-sans text-[11px] text-rose-500 dark:text-rose-400">
-                          {t.musicLoadingAudio}
-                        </span>
-                      )}
-                      <span>{duration > 0 ? formatTrackTime(duration) : '--:--'}</span>
-                    </div>
-                  </div>
+                      <div className="max-w-md mx-auto flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={toggleShuffle}
+                          aria-label={t.musicShuffleLabel}
+                          title={t.musicShuffleLabel}
+                          aria-pressed={shuffle}
+                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
+                            shuffle
+                              ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
+                              : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+                          }`}
+                        >
+                          <Shuffle className="w-4 h-4" />
+                        </button>
 
-                  {/* Transport Controls */}
-                  <div className="max-w-md mx-auto flex items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={toggleShuffle}
-                      aria-label={t.musicShuffleLabel}
-                      title={t.musicShuffleLabel}
-                      aria-pressed={shuffle}
-                      className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
-                        shuffle
-                          ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
-                          : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
-                      }`}
-                    >
-                      <Shuffle className="w-4 h-4" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={playPrev}
+                          aria-label={t.musicPrevBtn}
+                          title={t.musicPrevBtn}
+                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                        >
+                          <SkipBack className="w-6 h-6 fill-current" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={playPrev}
-                      aria-label={t.musicPrevBtn}
-                      title={t.musicPrevBtn}
-                      className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
-                    >
-                      <SkipBack className="w-6 h-6 fill-current" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={error ? retryPlayback : togglePlayPause}
+                          aria-label={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
+                          title={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
+                          className="w-16 h-16 rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.44)] hover:brightness-110 active:scale-95 transition cursor-pointer shrink-0"
+                        >
+                          {error ? (
+                            <RotateCw className="w-6 h-6" />
+                          ) : isBuffering ? (
+                            <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-7 h-7" />
+                          ) : isPlaying ? (
+                            <Pause className="w-7 h-7 fill-current" />
+                          ) : (
+                            <Play className="w-7 h-7 fill-current ms-0.5" />
+                          )}
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={error ? retryPlayback : togglePlayPause}
-                      aria-label={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
-                      title={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
-                      className="w-16 h-16 rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.44)] hover:brightness-110 active:scale-95 transition cursor-pointer shrink-0"
-                    >
-                      {error ? (
-                        <RotateCw className="w-6 h-6" />
-                      ) : isBuffering ? (
-                        <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-7 h-7" />
-                      ) : isPlaying ? (
-                        <Pause className="w-7 h-7 fill-current" />
-                      ) : (
-                        <Play className="w-7 h-7 fill-current ms-0.5" />
-                      )}
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => playNext(false)}
+                          aria-label={t.musicNextBtn}
+                          title={t.musicNextBtn}
+                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                        >
+                          <SkipForward className="w-6 h-6 fill-current" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => playNext(false)}
-                      aria-label={t.musicNextBtn}
-                      title={t.musicNextBtn}
-                      className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
-                    >
-                      <SkipForward className="w-6 h-6 fill-current" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={cycleRepeatMode}
+                          aria-label={repeatTitle}
+                          title={repeatTitle}
+                          aria-pressed={repeatMode !== 'off'}
+                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
+                            repeatMode !== 'off'
+                              ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
+                              : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+                          }`}
+                        >
+                          {repeatMode === 'one' ? (
+                            <Repeat1 className="w-4 h-4" />
+                          ) : (
+                            <Repeat className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  )}
 
-                    <button
-                      type="button"
-                      onClick={cycleRepeatMode}
-                      aria-label={repeatTitle}
-                      title={repeatTitle}
-                      aria-pressed={repeatMode !== 'off'}
-                      className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
-                        repeatMode !== 'off'
-                          ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
-                          : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
-                      }`}
-                    >
-                      {repeatMode === 'one' ? (
-                        <Repeat1 className="w-4 h-4" />
-                      ) : (
-                        <Repeat className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Utility Actions Strip: Speed, Volume, Watch Video, Download */}
+                  {/* Minimal Glassmorphic Utility Strip */}
                   <div className="max-w-md mx-auto pt-1 flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleCycleSpeed}
-                      title={t.musicSpeedLabel}
-                      className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] text-xs font-bold font-mono tabular-nums text-black dark:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
-                    >
-                      {playbackRate}x
-                    </button>
+                    {isVideoMode ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleTrackStep(playPrev)}
+                          aria-label={t.musicPrevBtn}
+                          title={t.musicPrevBtn}
+                          className="min-h-[40px] min-w-[40px] rounded-xl backdrop-blur-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] ring-1 ring-inset ring-white/10 text-black dark:text-white flex items-center justify-center hover:bg-black/[0.08] dark:hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+                        >
+                          <SkipBack className="w-4 h-4 fill-current" />
+                        </button>
 
-                    <div className="flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06]">
-                      <button
-                        type="button"
-                        onClick={toggleMute}
-                        aria-label={isMuted ? 'Unmute' : 'Mute'}
-                        className="text-zinc-700 dark:text-zinc-200 hover:text-black dark:hover:text-white transition cursor-pointer p-1"
-                      >
-                        {isMuted || volume === 0 ? (
-                          <VolumeX className="w-4 h-4" />
-                        ) : (
-                          <Volume2 className="w-4 h-4" />
+                        <button
+                          type="button"
+                          onClick={handleExitVideoMode}
+                          className="min-h-[40px] px-3.5 rounded-xl backdrop-blur-xl border border-rose-500/35 bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/25 active:scale-95 transition cursor-pointer"
+                        >
+                          <Music className="w-3.5 h-3.5" />
+                          <span>{t.musicSwitchToAudio}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleTrackStep(() => playNext(false))}
+                          aria-label={t.musicNextBtn}
+                          title={t.musicNextBtn}
+                          className="min-h-[40px] min-w-[40px] rounded-xl backdrop-blur-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] ring-1 ring-inset ring-white/10 text-black dark:text-white flex items-center justify-center hover:bg-black/[0.08] dark:hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+                        >
+                          <SkipForward className="w-4 h-4 fill-current" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleCycleSpeed}
+                          title={t.musicSpeedLabel}
+                          className="min-h-[40px] px-3 rounded-xl backdrop-blur-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] ring-1 ring-inset ring-white/10 text-xs font-bold font-mono tabular-nums text-black dark:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+                        >
+                          {playbackRate}x
+                        </button>
+
+                        <div className="flex items-center gap-1.5 min-h-[40px] px-2.5 rounded-xl backdrop-blur-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] ring-1 ring-inset ring-white/10">
+                          <button
+                            type="button"
+                            onClick={toggleMute}
+                            aria-label={isMuted ? 'Unmute' : 'Mute'}
+                            className="text-zinc-700 dark:text-zinc-200 hover:text-black dark:hover:text-white transition cursor-pointer p-1"
+                          >
+                            {isMuted || volume === 0 ? (
+                              <VolumeX className="w-4 h-4" />
+                            ) : (
+                              <Volume2 className="w-4 h-4" />
+                            )}
+                          </button>
+                          <input
+                            dir="ltr"
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={isMuted ? 0 : volume}
+                            onChange={(e) => setVolume(Number(e.target.value))}
+                            aria-label="Volume"
+                            className="hidden sm:block w-20 accent-rose-600 cursor-pointer"
+                          />
+                        </div>
+
+                        {currentTrack.source !== 'history' && canSwitchToVideo && (
+                          <button
+                            type="button"
+                            onClick={handleEnterVideoMode}
+                            className="min-h-[40px] px-3 rounded-xl backdrop-blur-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] ring-1 ring-inset ring-white/10 text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+                          >
+                            <Tv className="w-3.5 h-3.5" />
+                            <span>{t.musicSwitchToVideo}</span>
+                          </button>
                         )}
-                      </button>
-                      <input
-                        dir="ltr"
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => setVolume(Number(e.target.value))}
-                        aria-label="Volume"
-                        className="hidden sm:block w-20 accent-rose-600 cursor-pointer"
-                      />
-                    </div>
-
-                    {currentTrack.source !== 'history' && canSwitchToVideo && switchToVideoMode && (
-                      <button
-                        type="button"
-                        onClick={switchToVideoMode}
-                        className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.04] dark:bg-white/[0.06] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
-                      >
-                        <Tv className="w-3.5 h-3.5" />
-                        <span>{t.musicSwitchToVideo}</span>
-                      </button>
+                      </>
                     )}
 
                     {currentTrack.source !== 'history' && (
                       <button
                         type="button"
                         onClick={() => {
+                          setIsVideoMode(false);
                           minimizeExpanded();
                           const targetUrl =
                             currentTrack.source === 'youtube_music' &&
@@ -812,7 +1008,7 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                               : currentTrack.url;
                           onOpenInDownloader(targetUrl);
                         }}
-                        className="min-h-[40px] px-3.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition cursor-pointer shadow-sm"
                       >
                         <ArrowDownToLine className="w-3.5 h-3.5" />
                         <span>{t.youtubeDownloadBtn}</span>

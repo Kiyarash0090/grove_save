@@ -43,13 +43,16 @@ interface MusicPlayerContextValue {
   shuffle: boolean;
   isExpanded: boolean;
   error: string | null;
+  apiBase: string;
   canSwitchToVideo: boolean;
   playTrack: (
     track: MusicTrack,
     nextQueue?: MusicTrack[],
-    options?: { expand?: boolean; startSeconds?: number }
+    options?: { expand?: boolean; startSeconds?: number; shuffle?: boolean }
   ) => void;
   togglePlayPause: () => void;
+  pauseAudio: () => void;
+  resumeAudioFromPosition: (seconds: number) => void;
   playNext: (fromEnded?: boolean) => void;
   playPrev: () => void;
   seekTo: (seconds: number) => void;
@@ -315,7 +318,7 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({
     (
       track: MusicTrack,
       nextQueue?: MusicTrack[],
-      options?: { expand?: boolean; startSeconds?: number }
+      options?: { expand?: boolean; startSeconds?: number; shuffle?: boolean }
     ) => {
       let targetQueue: MusicTrack[];
       let targetIndex = 0;
@@ -350,6 +353,10 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({
           targetQueue = [track, ...existing];
           targetIndex = 0;
         }
+      }
+
+      if (typeof options?.shuffle === 'boolean') {
+        setShuffle(options.shuffle);
       }
 
       setQueue(targetQueue);
@@ -462,6 +469,51 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({
       audio.pause();
     }
   }, [retryNonce, startAudioElement]);
+
+  const pauseAudio = useCallback(() => {
+    const audio = audioRef.current;
+    userPausedRef.current = true;
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+  }, []);
+
+  const resumeAudioFromPosition = useCallback(
+    (seconds: number) => {
+      const cur = currentTrackRef.current;
+      if (!cur) return;
+      const safeSec = Math.max(0, Math.floor(seconds));
+      const audio = audioRef.current;
+      if (audio && audio.src) {
+        const localTarget = safeSec - streamOffsetRef.current;
+        let canLocal = Boolean(cur.directAudioUrl);
+        if (!canLocal && localTarget >= 0 && audio.seekable && audio.seekable.length > 0) {
+          for (let i = 0; i < audio.seekable.length; i++) {
+            const s = audio.seekable.start(i);
+            const e = audio.seekable.end(i);
+            if (localTarget >= s && localTarget <= e + 0.5) {
+              canLocal = true;
+              break;
+            }
+          }
+        }
+        if (canLocal) {
+          try {
+            audio.currentTime = Math.max(0, localTarget);
+            setLocalTime(Math.max(0, localTarget));
+            userPausedRef.current = false;
+            setError(null);
+            void audio.play().catch(() => {});
+            return;
+          } catch {
+            // Fall back to server seek below
+          }
+        }
+      }
+      startAudioElement(cur, safeSec, retryNonce);
+    },
+    [retryNonce, startAudioElement]
+  );
 
   const triggerServerSeek = useCallback(
     (targetAbsolute: number) => {
@@ -774,9 +826,14 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({
       shuffle,
       isExpanded,
       error,
-      canSwitchToVideo: Boolean(switchToVideoMode),
+      apiBase,
+      canSwitchToVideo: Boolean(
+        currentTrack && currentTrack.source !== 'history' && (currentTrack.youtubeId || currentTrack.url)
+      ),
       playTrack,
       togglePlayPause,
+      pauseAudio,
+      resumeAudioFromPosition,
       playNext,
       playPrev,
       seekTo,
@@ -812,9 +869,12 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({
       shuffle,
       isExpanded,
       error,
+      apiBase,
       switchToVideoMode,
       playTrack,
       togglePlayPause,
+      pauseAudio,
+      resumeAudioFromPosition,
       playNext,
       playPrev,
       seekTo,
