@@ -6,13 +6,26 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildTime = process.env.GROVE_BUILD_TIME || new Date().toISOString();
+  const buildId = `v${buildTime.replace(/[-:TZ.]/g, '').slice(0, 12)}`;
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+      __APP_BUILD_TIME__: JSON.stringify(buildTime),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'fonts/GroveSans-Regular.woff2',
+        ],
         manifest: {
           id: '/',
           name: 'Grove Save',
@@ -48,6 +61,19 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          runtimeCaching: [
+            {
+              urlPattern: /\/(?:fonts\/|pwa-|icon\.svg|apple-touch-icon\.png).*\.(?:woff2?|ttf|png|svg|ico)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'grove-static-assets',
+                expiration: {
+                  maxEntries: 32,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+              },
+            },
+          ],
         },
         devOptions: {
           enabled: true,
@@ -63,6 +89,13 @@ export default defineConfig(() => {
           }
           const rootDir = import.meta.dirname;
           const distDir = path.resolve(rootDir, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'build-info.json'),
+              JSON.stringify({ buildId, buildTime }, null, 2),
+              'utf8'
+            );
+          }
           const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {

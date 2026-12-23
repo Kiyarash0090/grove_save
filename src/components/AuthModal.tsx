@@ -275,10 +275,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           onClick={onClose}
         >
           <motion.div
-            initial={{ y: 40, opacity: 0, scale: 0.98 }}
+            initial={{ y: 32, opacity: 0, scale: 0.96 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 40, opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ y: 24, opacity: 0, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 32, mass: 0.82 }}
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl backdrop-blur-2xl backdrop-saturate-150 bg-white/75 dark:bg-zinc-950/65 border border-black/15 dark:border-white/20 p-6 neon-white-box max-h-[90dvh] overflow-y-auto"
           >
@@ -370,14 +370,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </label>
 
-              {error && (
-                <p className="text-xs text-red-600 dark:text-red-400 font-medium pt-1 flex items-center gap-1">
-                  <svg className="w-3 h-3 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                  </svg>
-                  {error}
-                </p>
-              )}
+              <AnimatePresence>
+                {error && (
+                  <motion.p
+                    key="auth-error"
+                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="text-xs text-red-600 dark:text-red-400 font-medium pt-1 flex items-center gap-1"
+                  >
+                    <svg className="w-3 h-3 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                    </svg>
+                    {error}
+                  </motion.p>
+                )}
+              </AnimatePresence>
 
               <button
                 type="submit"

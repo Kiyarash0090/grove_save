@@ -618,10 +618,10 @@ export const YouTubeDownloadModal: React.FC<YouTubeDownloadModalProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={isMusicAccent ? t.youtubeMusicDownloadTitle : t.youtubeDownloadTitle}
-            initial={{ opacity: 0, y: 28, scale: 0.98 }}
+            initial={{ opacity: 0, y: 28, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: 22, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 32, mass: 0.82 }}
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-xl max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-zinc-950/95 backdrop-blur-2xl border border-black/12 dark:border-white/18 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] shadow-[0_24px_70px_rgba(0,0,0,0.38)] overflow-hidden"
           >
@@ -974,11 +974,20 @@ export const YouTubeDownloadModal: React.FC<YouTubeDownloadModalProps> = ({
                 </div>
               )}
 
-              {(errorMsg || inspectError) && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-600 dark:text-red-300 leading-relaxed">
-                  {errorMsg || inspectError}
-                </div>
-              )}
+              <AnimatePresence>
+                {(errorMsg || inspectError) && (
+                  <motion.div
+                    key="yt-dl-error"
+                    initial={{ opacity: 0, y: -6, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.985 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="rounded-xl border border-red-500/30 bg-red-500/10 backdrop-blur-md px-3.5 py-2.5 text-xs text-red-600 dark:text-red-300 leading-relaxed"
+                  >
+                    {errorMsg || inspectError}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Sticky Bottom Download Action Footer */}
@@ -1076,10 +1085,11 @@ export const YouTubeDownloadModal: React.FC<YouTubeDownloadModalProps> = ({
               {isBusy && (
                 <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
                   <motion.div
-                    initial={{ width: '4%' }}
-                    animate={{ width: `${jobProgress}%` }}
-                    transition={{ duration: 0.2 }}
-                    className={`h-full rounded-full ${
+                    initial={{ scaleX: 0.04 }}
+                    animate={{ scaleX: Math.max(0.04, Math.min(1, jobProgress / 100)) }}
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ transformOrigin: 'left' }}
+                    className={`h-full w-full rounded-full will-change-transform ${
                       isMusicAccent
                         ? 'bg-gradient-to-r from-rose-600 to-red-500'
                         : 'bg-red-600'

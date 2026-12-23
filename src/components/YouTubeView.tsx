@@ -2197,7 +2197,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             <button
               type="button"
               onClick={closeWatchVideo}
-              className="min-h-[40px] max-w-[46vw] sm:max-w-[280px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0"
+              className="min-h-[40px] max-w-[54vw] sm:max-w-[300px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] backdrop-blur-md text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span className="truncate">
@@ -2205,7 +2205,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               </span>
             </button>
 
-            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            <div className="flex items-center gap-2 shrink-0 justify-end">
               {!watchingVideo.isLive && (
                 <button
                   type="button"
@@ -2217,34 +2217,72 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     onPopBackOverlay?.();
                     playMusicTrack(track, queueTracks, { expand: true, startSeconds: startPos });
                   }}
-                  className="min-h-[40px] px-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/20 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-xl border border-rose-500/30 bg-rose-500/10 backdrop-blur-md text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/20 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <YouTubeMusicIcon className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t.musicListenAudio}</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => void handleCopyVideoLink(watchingVideo)}
-                className="min-h-[40px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0"
+              {/* Split Glassmorphic Download + Compact Copy Link Button */}
+              <div
+                className={`inline-flex items-stretch rounded-xl overflow-hidden backdrop-blur-xl ring-1 ring-inset ring-white/25 transition-shadow shrink-0 ${
+                  isMusicMode
+                    ? 'bg-gradient-to-b from-rose-500 to-rose-600 shadow-[0_6px_20px_rgba(225,29,72,0.32),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                    : 'bg-gradient-to-b from-red-500 to-red-600 shadow-[0_6px_20px_rgba(220,38,38,0.32),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                }`}
               >
-                {copiedId === watchingVideo.id ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedId === watchingVideo.id ? t.linkCopied : t.youtubeCopyLinkBtn}</span>
-              </button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => onOpenInDownloader(getDownloadUrlForVideo(watchingVideo))}
+                  className="min-h-[40px] ps-3.5 pe-3 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-4 h-4 shrink-0" />
+                  <span>{t.youtubeDownloadBtn}</span>
+                </motion.button>
 
-              <button
-                type="button"
-                onClick={() => onOpenInDownloader(getDownloadUrlForVideo(watchingVideo))}
-                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm shadow-red-600/25 active:scale-95 transition whitespace-nowrap shrink-0"
-              >
-                <ArrowDownToLine className="w-4 h-4" />
-                <span>{t.youtubeDownloadBtn}</span>
-              </button>
+                <span aria-hidden="true" className="w-px my-2 bg-white/25 shrink-0" />
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => void handleCopyVideoLink(watchingVideo)}
+                  aria-label={copiedId === watchingVideo.id ? t.linkCopied : t.youtubeCopyLinkBtn}
+                  title={copiedId === watchingVideo.id ? t.linkCopied : t.youtubeCopyLinkBtn}
+                  className={`min-h-[40px] min-w-[40px] px-2.5 text-white inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    copiedId === watchingVideo.id
+                      ? 'bg-emerald-500/85'
+                      : 'bg-black/15 hover:bg-black/25'
+                  }`}
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    {copiedId === watchingVideo.id ? (
+                      <motion.span
+                        key="copied"
+                        initial={{ scale: 0.5, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.5, opacity: 0 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                        className="inline-flex"
+                      >
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="copy"
+                        initial={{ scale: 0.8, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.8, opacity: 0 }}
+                        transition={{ duration: 0.14 }}
+                        className="inline-flex"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </motion.button>
+              </div>
             </div>
           </div>
 

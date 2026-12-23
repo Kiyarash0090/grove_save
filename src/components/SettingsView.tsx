@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -25,6 +26,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Send,
   Server,
   Shield,
@@ -42,7 +44,12 @@ import { isDarkTheme, THEME_LIST } from '../themes';
 import type { AuthUser } from './AuthModal';
 import type { AnnouncementItem } from './InfoView';
 import { AdminStatsView, type AdminStatsPayload } from './AdminStatsView';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  CLIENT_BUILD_ID,
+  syncAppWithServer,
+  usePWAInstall,
+  type AppVersionSyncState,
+} from '../hooks/usePWAInstall';
 
 export type AdminPage = 'main' | 'stats' | 'xray' | 'pot' | 'engine' | 'telegram' | 'announcements';
 
@@ -69,6 +76,7 @@ interface SettingsViewProps {
   onAdminPageChange?: (page: AdminPage) => void;
   showIOSGuide?: boolean;
   onShowIOSGuideChange?: (open: boolean) => void;
+  appVersionSync?: AppVersionSyncState;
 }
 
 const LANGUAGES: { code: AppLanguage; label: string }[] = [
@@ -103,12 +111,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onAdminPageChange,
   showIOSGuide: controlledShowIOSGuide,
   onShowIOSGuideChange,
+  appVersionSync,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [internalShowIOSGuide, setInternalShowIOSGuide] = useState(false);
   const showIOSGuide = controlledShowIOSGuide ?? internalShowIOSGuide;
   const setShowIOSGuide = onShowIOSGuideChange ?? setInternalShowIOSGuide;
   const [clearedFeedback, setClearedFeedback] = useState(false);
+  const [localSyncState, setLocalSyncState] = useState<'idle' | 'syncing' | 'done' | 'error'>('idle');
+  const appSyncState = appVersionSync?.syncState ?? localSyncState;
+  const clientBuildId = appVersionSync?.clientBuildId ?? CLIENT_BUILD_ID;
+  const serverBuildId = appVersionSync?.serverBuildId ?? null;
+  const hasAppUpdate = appVersionSync?.hasUpdate ?? false;
+
+  const handleSyncAppVersion = async () => {
+    if (appVersionSync) {
+      await appVersionSync.syncNow();
+      return;
+    }
+    if (localSyncState === 'syncing' || localSyncState === 'done') return;
+    setLocalSyncState('syncing');
+    const result = await syncAppWithServer(apiBase);
+    if (!result.ok) {
+      setLocalSyncState('error');
+      window.setTimeout(() => {
+        setLocalSyncState((prev) => (prev === 'error' ? 'idle' : prev));
+      }, 2800);
+      return;
+    }
+    setLocalSyncState('done');
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 380);
+  };
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -4155,15 +4190,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             background: `linear-gradient(90deg, ${item.ringPrimary}, ${item.ringSecondary})`,
                           }}
                         />
-                        {active && (
-                          <span
-                            className={`w-4 h-4 rounded-full flex items-center justify-center shadow-xs ${
-                              item.isDark ? 'bg-white text-black' : 'bg-black text-white'
-                            }`}
-                          >
-                            <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                          </span>
-                        )}
+                        <AnimatePresence>
+                          {active && (
+                            <motion.span
+                              initial={{ scale: 0.4, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.4, opacity: 0 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                              className={`w-4 h-4 rounded-full flex items-center justify-center shadow-xs ${
+                                item.isDark ? 'bg-white text-black' : 'bg-black text-white'
+                              }`}
+                            >
+                              <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
                       </div>
 
                       <div
@@ -4224,20 +4265,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>{t.languageLabel}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {LANGUAGES.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => onLanguageChange(item.code)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition whitespace-nowrap ${
-                    language === item.code
-                      ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
-                      : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+              {LANGUAGES.map((item) => {
+                const active = language === item.code;
+                return (
+                  <motion.button
+                    key={item.code}
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => onLanguageChange(item.code)}
+                    className={`relative min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'text-white dark:text-black border-transparent'
+                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settings-lang-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-black dark:bg-white shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{item.label}</span>
+                  </motion.button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -4258,20 +4310,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>{t.defaultQualityLabel}</span>
             </div>
             <div className="grid grid-cols-5 gap-1.5">
-              {DEFAULT_QUALITIES.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => onDefaultQualityChange(q)}
-                  className={`min-h-[40px] px-2 rounded-xl text-xs font-mono font-semibold border transition whitespace-nowrap ${
-                    defaultQuality === q
-                      ? 'bg-black text-white border-black dark:bg-white dark:text-black dark:border-white'
-                      : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
-                  }`}
-                >
-                  {q}
-                </button>
-              ))}
+              {DEFAULT_QUALITIES.map((q) => {
+                const active = defaultQuality === q;
+                return (
+                  <motion.button
+                    key={q}
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => onDefaultQualityChange(q)}
+                    className={`relative min-h-[40px] px-2 rounded-xl text-xs font-mono font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'text-white dark:text-black border-transparent'
+                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settings-quality-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                        className="absolute inset-0 rounded-xl bg-black dark:bg-white shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{q}</span>
+                  </motion.button>
+                );
+              })}
             </div>
           </div>
 
@@ -4293,33 +4356,113 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Section 4: App (only shown when installable) */}
-      {!isInstalled && (isInstallable || isIOS) && (
-        <section aria-labelledby="settings-engine">
-          <h2
-            id="settings-engine"
-            className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+      {/* Section 4: App (visible to all users for version sync, plus install action when installable) */}
+      <section aria-labelledby="settings-engine">
+        <h2
+          id="settings-engine"
+          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+        >
+          {t.sectionAppServer}
+        </h2>
+        <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.99 }}
+            disabled={appSyncState === 'syncing' || appSyncState === 'done'}
+            onClick={() => void handleSyncAppVersion()}
+            className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-80"
           >
-            {t.sectionAppServer}
-          </h2>
-          <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
-            <button
-              type="button"
-              onClick={() => (isInstallable ? install() : setShowIOSGuide(true))}
-              className="w-full min-h-[52px] px-4 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
-            >
-              <span className="flex items-center gap-3 text-sm font-medium text-black dark:text-white">
-                <Smartphone className="w-4 h-4" />
-                <span>{t.installAppLabel}</span>
+            <span className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <RefreshCw
+                  className={`w-4 h-4 text-black dark:text-white ${
+                    appSyncState === 'syncing' ? 'animate-spin' : ''
+                  }`}
+                />
               </span>
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-black dark:text-white">
-                <Download className="w-3.5 h-3.5" />
-                <span>{isInstallable ? t.installAppAction : t.installIOSAction}</span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-black dark:text-white truncate">
+                  {t.syncAppVersionLabel}
+                </span>
+                <span
+                  className={`block text-xs truncate mt-0.5 ${
+                    appSyncState === 'error'
+                      ? 'text-red-600 dark:text-red-400'
+                      : appSyncState === 'done'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-zinc-500 dark:text-zinc-400'
+                  }`}
+                >
+                  {appSyncState === 'syncing'
+                    ? t.syncAppVersionSyncing
+                    : appSyncState === 'done'
+                      ? t.syncAppVersionDone
+                      : appSyncState === 'error'
+                        ? t.syncAppVersionError
+                        : t.syncAppVersionDesc}
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    {t.syncClientVersion}: {clientBuildId}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t.syncServerVersion}: {serverBuildId ?? '…'}
+                  </span>
+                  {(hasAppUpdate || serverBuildId) && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          hasAppUpdate
+                            ? 'font-sans font-semibold text-emerald-600 dark:text-emerald-400'
+                            : 'font-sans text-zinc-500 dark:text-zinc-400'
+                        }
+                      >
+                        {hasAppUpdate ? t.syncUpdateAvailable : t.syncUpToDate}
+                      </span>
+                    </>
+                  )}
+                </span>
               </span>
-            </button>
-          </div>
-        </section>
-      )}
+            </span>
+            <span className="min-h-[34px] px-3 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs">
+              {appSyncState === 'done' ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <RefreshCw className={`w-3.5 h-3.5 ${appSyncState === 'syncing' ? 'animate-spin' : ''}`} />
+              )}
+              <span>
+                {appSyncState === 'syncing'
+                  ? t.syncAppVersionSyncing
+                  : appSyncState === 'done'
+                    ? t.clearHistoryDone
+                    : t.syncAppVersionAction}
+              </span>
+            </span>
+          </motion.button>
+
+          {!isInstalled && (isInstallable || isIOS) && (
+            <>
+              <div className="h-px bg-black/10 dark:bg-white/10 ms-16" />
+              <button
+                type="button"
+                onClick={() => (isInstallable ? install() : setShowIOSGuide(true))}
+                className="w-full min-h-[52px] px-4 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3 text-sm font-medium text-black dark:text-white">
+                  <Smartphone className="w-4 h-4" />
+                  <span>{t.installAppLabel}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-black dark:text-white">
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isInstallable ? t.installAppAction : t.installIOSAction}</span>
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      </section>
 
       {/* Admin-Only Navigation Buttons (Hidden completely from guests and standard users; open full pages, never popups) */}
       {isAdmin && (
@@ -4486,31 +4629,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       )}
 
-      {showIOSGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setShowIOSGuide(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/75 dark:bg-zinc-950/65 border border-black/15 dark:border-white/20 p-6"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {showIOSGuide && (
+          <motion.div
+            key="ios-guide-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+            onClick={() => setShowIOSGuide(false)}
           >
-            <h3 className="text-base font-bold text-black dark:text-white">
-              {t.installIOSGuideTitle}
-            </h3>
-            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
-              {t.installIOSGuideBody}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="mt-4 w-full min-h-[44px] rounded-xl bg-black text-white dark:bg-white dark:text-black text-sm font-semibold"
+            <motion.div
+              key="ios-guide-card"
+              initial={{ opacity: 0, y: 20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }}
+              className="w-full max-w-sm rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/80 dark:bg-zinc-950/75 border border-black/15 dark:border-white/20 p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
             >
-              {t.close}
-            </button>
-          </div>
-        </div>
-      )}
+              <h3 className="text-base font-bold text-black dark:text-white">
+                {t.installIOSGuideTitle}
+              </h3>
+              <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                {t.installIOSGuideBody}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowIOSGuide(false)}
+                className="mt-4 w-full min-h-[44px] rounded-xl bg-black text-white dark:bg-white dark:text-black text-sm font-semibold active:scale-[0.98] transition cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

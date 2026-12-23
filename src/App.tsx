@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { ArrowDownToLine, Check, Info, Moon, Settings, Sun, User, WifiOff } from 'lucide-react';
+import { ArrowDownToLine, Check, Info, Moon, RefreshCw, Settings, Sun, User, WifiOff, X } from 'lucide-react';
 import { LottieIcon } from './components/LottieIcon';
 import { LOTTIE_DOWNLOAD_PULSE } from './utils/lottieAnimations';
 import { AnimeProgressRing } from './components/AnimeVisuals';
@@ -21,7 +21,7 @@ import { SetPasswordModal } from './components/SetPasswordModal';
 import { AmbientTwinkleDots } from './components/AmbientTwinkleDots';
 import { MusicPlayerProvider, type MusicTrack } from './contexts/MusicPlayerContext';
 import { MusicPlayerShell } from './components/MusicPlayerShell';
-import { useOnlineStatus } from './hooks/usePWAInstall';
+import { useAppVersionSync, useOnlineStatus } from './hooks/usePWAInstall';
 import {
   consumeGoogleOAuthRedirectResult,
   initTelegramMiniAppShell,
@@ -62,8 +62,19 @@ function normalizeDefaultQuality(q: string | undefined): string {
   return '1080p';
 }
 
+const TAB_TRANSITION = {
+  duration: 0.16,
+  ease: [0.16, 1, 0.3, 1] as const,
+};
+
+const TAB_VARIANTS = {
+  enter: (dir: 1 | -1) => ({ opacity: 0, x: dir * 18, scale: 0.99 }),
+  center: { opacity: 1, x: 0, scale: 1 },
+  exit: (dir: 1 | -1) => ({ opacity: 0, x: dir * -14, scale: 0.99 }),
+};
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabIndex>(0);
+  const [activeTab, setActiveTab] = useState<TabIndex>(1);
   const [swipeDir, setSwipeDir] = useState<1 | -1>(1);
   const [theme, setTheme] = useState<AppTheme>(() => {
     return normalizeAppTheme(localStorage.getItem('grove_theme'));
@@ -116,7 +127,7 @@ export default function App() {
     }
   });
   const authEpochRef = useRef(0);
-  const activeTabRef = useRef<TabIndex>(0);
+  const activeTabRef = useRef<TabIndex>(1);
   activeTabRef.current = activeTab;
   const navDepthRef = useRef<number>(0);
   const pendingReplaceAfterPopRef = useRef<NavHistoryState | null>(null);
@@ -142,6 +153,30 @@ export default function App() {
   });
   const ytLongPressTimerRef = useRef<number | null>(null);
   const ytLongPressFiredRef = useRef(false);
+
+  const tabScrollRef = useRef<Record<TabIndex, number>>({ 0: 0, 1: 0, 2: 0, 3: 0 });
+  const restoringScrollRef = useRef(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      if (restoringScrollRef.current || videoFullscreenRef.current) return;
+      tabScrollRef.current[activeTabRef.current] = window.scrollY;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    restoringScrollRef.current = true;
+    const targetY = tabScrollRef.current[activeTab] ?? 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      window.scrollTo(0, targetY);
+      window.requestAnimationFrame(() => {
+        restoringScrollRef.current = false;
+      });
+    });
+    return () => window.cancelAnimationFrame(raf1);
+  }, [activeTab]);
 
   useLayoutEffect(() => {
     if (videoFullscreen) return;
@@ -217,9 +252,24 @@ export default function App() {
         setAuthModalOpen(false);
         subOverlayCloseRef.current = null;
         pendingReplaceAfterPopRef.current = null;
-        if (navDepthRef.current > 0) {
-          const steps = navDepthRef.current;
-          navDepthRef.current = 0;
+        const nextSnap: NavHistoryState = {
+          groveNav: true,
+          tab: 0,
+          adminPage: 'main',
+          authModal: false,
+          iosGuide: false,
+          subOverlay: false,
+          depth: 1,
+        };
+        if (navDepthRef.current === 0) {
+          navDepthRef.current = 1;
+          window.history.pushState(nextSnap, '');
+        } else if (navDepthRef.current === 1) {
+          window.history.replaceState(nextSnap, '');
+        } else {
+          const steps = navDepthRef.current - 1;
+          navDepthRef.current = 1;
+          pendingReplaceAfterPopRef.current = nextSnap;
           window.history.go(-steps);
         }
       }
@@ -267,6 +317,9 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const t = TRANSLATIONS[language];
   const apiBase = '';
+  const appVersionSync = useAppVersionSync(apiBase);
+  const [dismissedUpdateKey, setDismissedUpdateKey] = useState<string | null>(null);
+  const activeUpdateKey = appVersionSync.serverBuildId || 'sw-waiting';
 
   const buildAuthHeaders = useCallback(
     (withJson = false, tokenOverride?: string | null): Record<string, string> => {
@@ -480,7 +533,7 @@ export default function App() {
   useEffect(() => {
     const initialSnapshot: NavHistoryState = {
       groveNav: true,
-      tab: 0,
+      tab: 1,
       adminPage: 'main',
       authModal: false,
       iosGuide: false,
@@ -507,7 +560,7 @@ export default function App() {
 
       if (state && state.groveNav) {
         const targetTab: TabIndex =
-          state.tab === 1 || state.tab === 2 || state.tab === 3 ? state.tab : 0;
+          state.tab === 0 || state.tab === 2 || state.tab === 3 ? state.tab : 1;
         const targetAdmin: AdminPage = targetTab === 2 && state.adminPage ? state.adminPage : 'main';
 
         navDepthRef.current = typeof state.depth === 'number' ? state.depth : 0;
@@ -530,7 +583,7 @@ export default function App() {
         return;
       }
 
-      // Fallback: return cleanly to the main page
+      // Fallback: return cleanly to the main page (Download tab)
       navDepthRef.current = 0;
       if (subOverlayCloseRef.current) {
         const closeFn = subOverlayCloseRef.current;
@@ -538,11 +591,11 @@ export default function App() {
         closeFn();
       }
       const prevTab = activeTabRef.current;
-      if (prevTab !== 0) {
-        setSwipeDir(-1);
+      if (prevTab !== 1) {
+        setSwipeDir(1 > prevTab ? 1 : -1);
       }
-      activeTabRef.current = 0;
-      setActiveTab(0);
+      activeTabRef.current = 1;
+      setActiveTab(1);
       setAdminPage('main');
       setAuthModalOpen(false);
       setIosGuideOpen(false);
@@ -927,7 +980,7 @@ export default function App() {
     subOverlayCloseRef.current = null;
     pendingReplaceAfterPopRef.current = null;
 
-    if (next === 0) {
+    if (next === 1) {
       if (navDepthRef.current > 0) {
         const steps = navDepthRef.current;
         navDepthRef.current = 0;
@@ -1152,7 +1205,7 @@ export default function App() {
         >
           <button
             type="button"
-            onClick={() => switchTab(0)}
+            onClick={() => switchTab(1)}
             className="group min-h-[42px] px-1.5 py-1 rounded-xl flex items-center gap-2.5 select-none whitespace-nowrap shrink-0 cursor-pointer transition-all duration-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.98]"
           >
             <span className="w-9 h-9 rounded-xl bg-gradient-to-b from-zinc-800 to-black dark:from-white dark:to-zinc-200 text-white dark:text-black flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] dark:shadow-[0_4px_14px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.9)] transition-transform duration-200 group-hover:scale-105">
@@ -1179,17 +1232,26 @@ export default function App() {
               <span className="grove-wordmark text-base sm:text-lg font-bold text-black dark:text-white tracking-tight">
                 Grove Save
               </span>
-              <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 leading-none">
-                {activeTab === 0
-                  ? youtubePlatformMode === 'music'
-                    ? t.tabYoutubeMusicLabel
-                    : t.tabYoutubeLabel
-                  : activeTab === 1
-                    ? t.tabDownloadLabel
-                    : activeTab === 2
-                      ? t.tabSettingsLabel
-                      : t.tabInfoLabel}
-              </span>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={`${activeTab}-${activeTab === 0 ? youtubePlatformMode : 'std'}`}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 leading-none"
+                >
+                  {activeTab === 0
+                    ? youtubePlatformMode === 'music'
+                      ? t.tabYoutubeMusicLabel
+                      : t.tabYoutubeLabel
+                    : activeTab === 1
+                      ? t.tabDownloadLabel
+                      : activeTab === 2
+                        ? t.tabSettingsLabel
+                        : t.tabInfoLabel}
+                </motion.span>
+              </AnimatePresence>
             </span>
           </button>
 
@@ -1267,43 +1329,50 @@ export default function App() {
 
       {/* Main Swipeable Viewport */}
       <main className={`relative px-4 sm:px-6 pt-4 sm:pt-5 ${videoFullscreen ? 'z-[100]' : 'z-10'}`}>
-        {/* Keep DownloaderView mounted across tab switches so active downloads never stop or reset */}
-        <motion.div
-          initial={false}
-          animate={activeTab === 1 ? { opacity: 1, x: 0 } : { opacity: 0, x: swipeDir * -24 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          transformTemplate={videoFullscreen && activeTab === 1 ? () => 'none' : undefined}
-          style={videoFullscreen && activeTab === 1 ? { transform: 'none' } : undefined}
-          className={activeTab === 1 ? 'block' : 'hidden'}
-          aria-hidden={activeTab !== 1}
-        >
-          <DownloaderView
-            t={t}
-            apiBase={apiBase}
-            defaultQuality={defaultQuality}
-            history={history}
-            onAddHistory={handleAddHistory}
-            onDeleteHistoryItem={handleDeleteHistoryItem}
-            onProviderGlowChange={setProviderGlow}
-            isGuest={!user}
-            isAdmin={user?.role === 'admin'}
-            authToken={authToken}
-            onPushBackOverlay={handlePushBackOverlay}
-            onPopBackOverlay={handlePopBackOverlay}
-            externalUrlRequest={pendingDownloadUrl}
-            onExternalUrlConsumed={() => setPendingDownloadUrl(null)}
-            isActiveTab={activeTab === 1}
-            onDownloadStateChange={handleDownloadStateChange}
-          />
-        </motion.div>
+        {/* Keep DownloaderView mounted across tab switches so active downloads never stop or reset, while collapsing layout immediately when inactive */}
+        <div className={activeTab === 1 ? 'block' : 'hidden'} aria-hidden={activeTab !== 1}>
+          <motion.div
+            initial={false}
+            animate={
+              activeTab === 1
+                ? { opacity: 1, x: 0, scale: 1 }
+                : { opacity: 0, x: swipeDir * -14, scale: 0.99 }
+            }
+            transition={TAB_TRANSITION}
+            transformTemplate={videoFullscreen && activeTab === 1 ? () => 'none' : undefined}
+            style={videoFullscreen && activeTab === 1 ? { transform: 'none' } : undefined}
+          >
+            <DownloaderView
+              t={t}
+              apiBase={apiBase}
+              defaultQuality={defaultQuality}
+              history={history}
+              onAddHistory={handleAddHistory}
+              onDeleteHistoryItem={handleDeleteHistoryItem}
+              onProviderGlowChange={setProviderGlow}
+              isGuest={!user}
+              isAdmin={user?.role === 'admin'}
+              authToken={authToken}
+              onPushBackOverlay={handlePushBackOverlay}
+              onPopBackOverlay={handlePopBackOverlay}
+              externalUrlRequest={pendingDownloadUrl}
+              onExternalUrlConsumed={() => setPendingDownloadUrl(null)}
+              isActiveTab={activeTab === 1}
+              onDownloadStateChange={handleDownloadStateChange}
+            />
+          </motion.div>
+        </div>
 
-        <AnimatePresence custom={swipeDir}>
+        <AnimatePresence mode="wait" custom={swipeDir} initial={false}>
           {activeTab === 0 ? (
             <motion.div
               key="tab-youtube"
-              initial={{ opacity: 0, x: swipeDir * -24 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              custom={swipeDir}
+              variants={TAB_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={TAB_TRANSITION}
               transformTemplate={videoFullscreen ? () => 'none' : undefined}
               style={videoFullscreen ? { transform: 'none' } : undefined}
             >
@@ -1330,9 +1399,12 @@ export default function App() {
           ) : activeTab === 2 ? (
             <motion.div
               key="tab-settings"
-              initial={{ opacity: 0, x: swipeDir * 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              custom={swipeDir}
+              variants={TAB_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={TAB_TRANSITION}
             >
               <SettingsView
                 t={t}
@@ -1357,14 +1429,18 @@ export default function App() {
                 onAdminPageChange={handleAdminPageChange}
                 showIOSGuide={iosGuideOpen}
                 onShowIOSGuideChange={handleIosGuideChange}
+                appVersionSync={appVersionSync}
               />
             </motion.div>
           ) : activeTab === 3 ? (
             <motion.div
               key="tab-info"
-              initial={{ opacity: 0, x: swipeDir * 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              custom={swipeDir}
+              variants={TAB_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={TAB_TRANSITION}
             >
               <InfoView
                 t={t}
@@ -1377,12 +1453,80 @@ export default function App() {
       </main>
 
       {/* Offline Indicator */}
-      {!isOnline && !videoFullscreen && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-black text-white dark:bg-white dark:text-black px-3.5 py-2 text-xs font-medium flex items-center gap-2 shadow-lg">
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>{t.offlineBanner}</span>
-        </div>
-      )}
+      <AnimatePresence>
+        {!isOnline && !videoFullscreen && (
+          <motion.div
+            key="offline-banner"
+            initial={{ opacity: 0, y: -12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-black/90 text-white dark:bg-white/90 dark:text-black backdrop-blur-xl px-3.5 py-2 text-xs font-medium flex items-center gap-2 shadow-lg border border-white/15 dark:border-black/15"
+          >
+            <WifiOff className="w-3.5 h-3.5" />
+            <span>{t.offlineBanner}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Subtle Glass Update Available Banner */}
+      <AnimatePresence>
+        {appVersionSync.hasUpdate &&
+          isOnline &&
+          !videoFullscreen &&
+          dismissedUpdateKey !== activeUpdateKey && (
+            <motion.div
+              key="app-update-banner"
+              initial={{ opacity: 0, y: -14, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+              role="status"
+              aria-live="polite"
+              className="fixed top-20 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white/75 dark:bg-zinc-900/75 backdrop-blur-2xl backdrop-saturate-150 border border-black/10 dark:border-white/20 ring-1 ring-inset ring-white/40 dark:ring-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.16)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-black dark:text-white truncate">
+                    {t.syncUpdateBannerTitle}
+                  </p>
+                  {appVersionSync.serverBuildId && (
+                    <p className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
+                      {appVersionSync.serverBuildId}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  disabled={appVersionSync.syncState === 'syncing' || appVersionSync.syncState === 'done'}
+                  onClick={() => void appVersionSync.syncNow()}
+                  className="min-h-[30px] px-2.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-75"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${appVersionSync.syncState === 'syncing' ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {appVersionSync.syncState === 'syncing'
+                      ? t.syncAppVersionSyncing
+                      : t.syncUpdateBannerAction}
+                  </span>
+                </motion.button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedUpdateKey(activeUpdateKey)}
+                  aria-label={t.close}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+      </AnimatePresence>
 
       {/* Floating White-Neon Footer Dock (YouTube/Music Tab + Download Tab + Settings Tab + Info Tab) */}
       <nav
@@ -1408,11 +1552,14 @@ export default function App() {
           />
         )}
 
-        <button
+        <motion.button
           ref={(el) => {
             dockBtnRefs.current[0] = el;
           }}
           type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 28 }}
           onPointerDown={(e) => {
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             ytLongPressFiredRef.current = false;
@@ -1445,19 +1592,25 @@ export default function App() {
           aria-expanded={ytDrawerOpen}
           aria-haspopup="menu"
           aria-current={activeTab === 0 ? 'page' : undefined}
-          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 select-none touch-manipulation ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 select-none touch-manipulation cursor-pointer ${
             activeTab === 0
               ? 'text-white'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400'
           }`}
         >
-          <span className="relative z-10 inline-flex items-center justify-center">
+          <motion.span
+            key={youtubePlatformMode}
+            initial={{ scale: 0.8, opacity: 0.6 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 26 }}
+            className="relative z-10 inline-flex items-center justify-center"
+          >
             {youtubePlatformMode === 'music' ? (
               <YouTubeMusicIcon className="w-5 h-5" />
             ) : (
               <YouTubeIcon className="w-5 h-5" />
             )}
-          </span>
+          </motion.span>
           <span
             aria-hidden="true"
             className={`absolute z-10 top-1 left-1/2 -translate-x-1/2 w-3 h-[2.5px] rounded-full transition-all duration-200 ${
@@ -1468,17 +1621,20 @@ export default function App() {
                   : 'bg-current opacity-35'
             }`}
           />
-        </button>
+        </motion.button>
 
-        <button
+        <motion.button
           ref={(el) => {
             dockBtnRefs.current[1] = el;
           }}
           type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 28 }}
           onClick={() => switchTab(1)}
           aria-label={t.tabDownloadLabel}
           aria-current={activeTab === 1 ? 'page' : undefined}
-          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 1
               ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
@@ -1490,64 +1646,109 @@ export default function App() {
                 <LottieIcon animationData={LOTTIE_DOWNLOAD_PULSE} className="w-4 h-4" />
               </AnimeProgressRing>
             ) : (
-              <ArrowDownToLine className="w-5 h-5" />
+              <motion.span
+                animate={activeTab === 1 ? { y: [0, 2, 0] } : { y: 0 }}
+                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                className="inline-flex"
+              >
+                <ArrowDownToLine className="w-5 h-5" />
+              </motion.span>
             )}
           </span>
-          {activeTab !== 1 && bgDownload.active && (
-            <span
-              aria-hidden="true"
-              className="absolute z-10 -top-1 end-0.5 px-1 min-w-[16px] h-4 rounded-full bg-black text-white dark:bg-white dark:text-black text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow"
-            >
-              {Math.round(bgDownload.progress)}%
-            </span>
-          )}
-          {activeTab !== 1 && !bgDownload.active && bgReadySeen && (
-            <span
-              aria-hidden="true"
-              className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"
-            />
-          )}
-        </button>
+          <AnimatePresence>
+            {activeTab !== 1 && bgDownload.active && (
+              <motion.span
+                key="dock-dl-pct"
+                initial={{ opacity: 0, scale: 0.6 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.6 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+                aria-hidden="true"
+                className="absolute z-10 -top-1 end-0.5 px-1 min-w-[16px] h-4 rounded-full bg-black text-white dark:bg-white dark:text-black text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow"
+              >
+                {Math.round(bgDownload.progress)}%
+              </motion.span>
+            )}
+          </AnimatePresence>
+          <AnimatePresence>
+            {activeTab !== 1 && !bgDownload.active && bgReadySeen && (
+              <motion.span
+                key="dock-dl-ready"
+                initial={{ opacity: 0, scale: 0.4 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.4 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 24 }}
+                aria-hidden="true"
+                className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"
+              />
+            )}
+          </AnimatePresence>
+        </motion.button>
 
-        <button
+        <motion.button
           ref={(el) => {
             dockBtnRefs.current[2] = el;
           }}
           type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 28 }}
           onClick={() => switchTab(2)}
           aria-label={t.tabSettingsLabel}
           aria-current={activeTab === 2 ? 'page' : undefined}
-          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 2
               ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
           }`}
         >
-          <Settings className="relative z-10 w-5 h-5" />
-        </button>
+          <motion.span
+            animate={{ rotate: activeTab === 2 ? 45 : 0 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className="relative z-10 inline-flex"
+          >
+            <Settings className="w-5 h-5" />
+          </motion.span>
+        </motion.button>
 
-        <button
+        <motion.button
           ref={(el) => {
             dockBtnRefs.current[3] = el;
           }}
           type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={{ type: 'spring', stiffness: 520, damping: 28 }}
           onClick={() => switchTab(3)}
           aria-label={t.tabInfoLabel}
           aria-current={activeTab === 3 ? 'page' : undefined}
-          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 active:scale-95 ${
+          className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 3
               ? 'text-white dark:text-black'
               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
           }`}
         >
-          <Info className="relative z-10 w-5 h-5" />
-          {hasUnreadAnnouncement && (
-            <span
-              aria-hidden="true"
-              className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-black dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.45)] dark:shadow-[0_0_8px_rgba(255,255,255,0.9)]"
-            />
-          )}
-        </button>
+          <motion.span
+            animate={activeTab === 3 ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 inline-flex"
+          >
+            <Info className="w-5 h-5" />
+          </motion.span>
+          <AnimatePresence>
+            {hasUnreadAnnouncement && (
+              <motion.span
+                key="dock-unread"
+                initial={{ opacity: 0, scale: 0.4 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.4 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 24 }}
+                aria-hidden="true"
+                className="absolute z-10 top-2 end-3 w-2 h-2 rounded-full bg-black dark:bg-white shadow-[0_0_6px_rgba(0,0,0,0.45)] dark:shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+              />
+            )}
+          </AnimatePresence>
+        </motion.button>
 
         {/* Animated Frosted-Glass Platform Switcher Drawer (YouTube <-> YouTube Music) */}
         <AnimatePresence>

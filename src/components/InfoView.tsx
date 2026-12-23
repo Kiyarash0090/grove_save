@@ -169,7 +169,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
               fill="currentColor"
               fontSize="9.5"
               fontWeight="800"
-              fontFamily="system-ui, -apple-system, sans-serif"
+              fontFamily="'Grove Sans', system-ui, -apple-system, sans-serif"
               direction="ltr"
             >
               +18
@@ -447,12 +447,21 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                     })}
                   </div>
 
-                  {/* Section A: Supported Platforms */}
-                  {(featureFilter === 'all' || featureFilter === 'platforms') && (
-                    <div className="space-y-3">
-                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                        {t.infoFeaturesPlatformsTitle}
-                      </h3>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.div
+                      key={featureFilter}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                      className="space-y-6"
+                    >
+                      {/* Section A: Supported Platforms */}
+                      {(featureFilter === 'all' || featureFilter === 'platforms') && (
+                        <div className="space-y-3">
+                          <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                            {t.infoFeaturesPlatformsTitle}
+                          </h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
                         {t.infoFeaturesPlatforms.map((platform) => (
                           <div
@@ -529,8 +538,10 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                           </div>
                         ))}
                       </div>
-                    </div>
-                  )}
+                        </div>
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </motion.div>
             )}
@@ -599,11 +610,14 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         >
           {t.infoChannelTitle}
         </h2>
-        <a
+        <motion.a
           href={CREATOR_CHANNEL_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="theme-surface group relative block rounded-2xl border p-4 sm:p-5 overflow-hidden hover:border-black/25 dark:hover:border-white/30 transition-all duration-200"
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.985 }}
+          transition={{ type: 'spring', stiffness: 440, damping: 30 }}
+          className="theme-surface group relative block rounded-2xl border p-4 sm:p-5 overflow-hidden hover:border-black/25 dark:hover:border-white/30 transition-colors duration-200"
         >
           <div
             aria-hidden="true"
@@ -635,7 +649,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
               <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </span>
           </div>
-        </a>
+        </motion.a>
       </section>
 
       {/* Section 4: Telegram Bots Grid */}
@@ -656,13 +670,16 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
           {TELEGRAM_BOTS.map((bot) => {
             const accent = BOT_ACCENTS[bot.icon];
             return (
-              <a
+              <motion.a
                 key={bot.url}
                 data-anime-item
                 href={bot.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="theme-surface group relative rounded-2xl border p-4 min-h-[82px] flex items-center justify-between gap-3 overflow-hidden hover:border-black/25 dark:hover:border-white/30 hover:-translate-y-0.5 transition-all duration-200"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+                className="theme-surface group relative rounded-2xl border p-4 min-h-[82px] flex items-center justify-between gap-3 overflow-hidden hover:border-black/25 dark:hover:border-white/30 transition-colors duration-200"
               >
                 <div
                   aria-hidden="true"
@@ -701,7 +718,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                   </span>
                 </span>
                 <ArrowUpRight className="relative w-4 h-4 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
-              </a>
+              </motion.a>
             );
           })}
         </AnimeStaggerStrip>

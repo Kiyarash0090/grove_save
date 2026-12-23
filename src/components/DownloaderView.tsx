@@ -2107,15 +2107,20 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </span>
         </AnimeStaggerStrip>
 
-        {errorMsg && (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300"
-          >
-            {errorMsg}
-          </motion.div>
-        )}
+        <AnimatePresence>
+          {errorMsg && (
+            <motion.div
+              key="downloader-error"
+              initial={{ opacity: 0, y: -6, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.985 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="rounded-xl border border-red-500/30 bg-red-500/10 backdrop-blur-md px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {errorMsg}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Loading Shimmer */}
         <AnimatePresence mode="wait">
@@ -3607,10 +3612,11 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 {isBusy && (
                   <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
                     <motion.div
-                      initial={{ width: '4%' }}
-                      animate={{ width: `${jobProgress}%` }}
-                      transition={{ duration: 0.2 }}
-                      className={`h-full rounded-full ${
+                      initial={{ scaleX: 0.04 }}
+                      animate={{ scaleX: Math.max(0.04, Math.min(1, jobProgress / 100)) }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      style={{ transformOrigin: 'left' }}
+                      className={`h-full w-full rounded-full will-change-transform ${
                         providerGlow === 'red'
                           ? 'bg-red-500'
                           : providerGlow === 'ytmusic'

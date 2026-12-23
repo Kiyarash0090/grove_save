@@ -12273,14 +12273,53 @@ async function startServer() {
     next();
   });
 
+  const devServerBuildTime = new Date().toISOString();
+  if (process.env.NODE_ENV !== 'production' && !process.env.GROVE_BUILD_TIME) {
+    process.env.GROVE_BUILD_TIME = devServerBuildTime;
+  }
+
+  const getServerBuildInfo = (): { buildId: string; buildTime: string } => {
+    if (process.env.NODE_ENV === 'production') {
+      try {
+        const infoPath = path.resolve(process.cwd(), 'dist', 'build-info.json');
+        if (fs.existsSync(infoPath)) {
+          const parsed = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+            buildId?: string;
+            buildTime?: string;
+          };
+          if (parsed.buildId && parsed.buildTime) {
+            return { buildId: parsed.buildId, buildTime: parsed.buildTime };
+          }
+        }
+        const idxPath = path.resolve(process.cwd(), 'dist', 'index.html');
+        if (fs.existsSync(idxPath)) {
+          const mtime = fs.statSync(idxPath).mtime.toISOString();
+          return {
+            buildId: `v${mtime.replace(/[-:TZ.]/g, '').slice(0, 12)}`,
+            buildTime: mtime,
+          };
+        }
+      } catch {}
+    }
+    const bt = process.env.GROVE_BUILD_TIME || devServerBuildTime;
+    return {
+      buildId: `v${bt.replace(/[-:TZ.]/g, '').slice(0, 12)}`,
+      buildTime: bt,
+    };
+  };
+
   app.get('/api/health', async (_req: Request, res: Response) => {
     const ytdlpVersion = await getYtDlpVersion();
     const ytdlpAvailable = Boolean(ytdlpVersion);
+    const buildInfo = getServerBuildInfo();
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       status: 'ok',
       engine: ytdlpAvailable ? 'express-ytdlp' : 'express-ytdl-core',
       ytdlpAvailable,
       ytdlpVersion,
+      buildId: buildInfo.buildId,
+      buildTime: buildInfo.buildTime,
     });
   });
 

@@ -125,6 +125,18 @@ export interface TranslationDict {
   installIOSAction: string;
   installIOSGuideTitle: string;
   installIOSGuideBody: string;
+  syncAppVersionLabel: string;
+  syncAppVersionDesc: string;
+  syncAppVersionAction: string;
+  syncAppVersionSyncing: string;
+  syncAppVersionDone: string;
+  syncAppVersionError: string;
+  syncClientVersion: string;
+  syncServerVersion: string;
+  syncUpdateAvailable: string;
+  syncUpToDate: string;
+  syncUpdateBannerTitle: string;
+  syncUpdateBannerAction: string;
   close: string;
   aboutLabel: string;
   aboutValue: string;
@@ -717,6 +729,18 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSAction: 'Add to Home Screen',
     installIOSGuideTitle: 'Install on iPhone / iPad',
     installIOSGuideBody: 'Tap Share in Safari, then choose Add to Home Screen.',
+    syncAppVersionLabel: 'Sync App Version',
+    syncAppVersionDesc: 'Update this device to the latest server version',
+    syncAppVersionAction: 'Sync',
+    syncAppVersionSyncing: 'Syncing...',
+    syncAppVersionDone: 'Updated · Reloading...',
+    syncAppVersionError: 'Could not reach server',
+    syncClientVersion: 'Device',
+    syncServerVersion: 'Server',
+    syncUpdateAvailable: 'New version available',
+    syncUpToDate: 'Up to date',
+    syncUpdateBannerTitle: 'A new app version is ready',
+    syncUpdateBannerAction: 'Update',
     close: 'Close',
     aboutLabel: 'Engine',
     aboutValue: 'Ad-free · Fast Media Engine',
@@ -1400,6 +1424,18 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSAction: 'افزودن به صفحه اصلی',
     installIOSGuideTitle: 'نصب در آیفون و آیپد',
     installIOSGuideBody: 'در مرورگر سافاری دکمه Share را بزنید و گزینه Add to Home Screen را انتخاب کنید.',
+    syncAppVersionLabel: 'همگام‌سازی نسخه با سرور',
+    syncAppVersionDesc: 'دریافت و همگام‌سازی آخرین نسخه برنامه روی دستگاه',
+    syncAppVersionAction: 'همگام‌سازی',
+    syncAppVersionSyncing: 'در حال بررسی...',
+    syncAppVersionDone: 'همگام شد · بارگذاری مجدد...',
+    syncAppVersionError: 'اتصال به سرور برقرار نشد',
+    syncClientVersion: 'دستگاه',
+    syncServerVersion: 'سرور',
+    syncUpdateAvailable: 'نسخه جدید موجود است',
+    syncUpToDate: 'به‌روز',
+    syncUpdateBannerTitle: 'نسخه جدید برنامه منتشر شد',
+    syncUpdateBannerAction: 'به‌روزرسانی',
     close: 'بستن',
     aboutLabel: 'موتور پردازش',
     aboutValue: 'بدون تبلیغات · سریع و یکپارچه',
@@ -2084,6 +2120,18 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSAction: 'На экран Домой',
     installIOSGuideTitle: 'Установка на iPhone / iPad',
     installIOSGuideBody: 'Нажмите «Поделиться» в Safari и выберите «На экран Домой».',
+    syncAppVersionLabel: 'Синхронизация с сервером',
+    syncAppVersionDesc: 'Обновить приложение до актуальной версии сервера',
+    syncAppVersionAction: 'Обновить',
+    syncAppVersionSyncing: 'Проверка...',
+    syncAppVersionDone: 'Обновлено · Перезапуск...',
+    syncAppVersionError: 'Нет связи с сервером',
+    syncClientVersion: 'Устройство',
+    syncServerVersion: 'Сервер',
+    syncUpdateAvailable: 'Доступна новая версия',
+    syncUpToDate: 'Актуальная версия',
+    syncUpdateBannerTitle: 'Доступна новая версия',
+    syncUpdateBannerAction: 'Обновить',
     close: 'Закрыть',
     aboutLabel: 'Движок',
     aboutValue: 'Без рекламы · Быстрый движок',
@@ -2767,6 +2815,18 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     installIOSAction: '添加到主屏幕',
     installIOSGuideTitle: '在 iPhone / iPad 上安装',
     installIOSGuideBody: '在 Safari 中点击“共享”按钮，然后选择“添加到主屏幕”。',
+    syncAppVersionLabel: '同步服务器版本',
+    syncAppVersionDesc: '将设备上的应用更新至服务器最新版本',
+    syncAppVersionAction: '立即同步',
+    syncAppVersionSyncing: '同步中...',
+    syncAppVersionDone: '已更新 · 正在刷新...',
+    syncAppVersionError: '无法连接服务器',
+    syncClientVersion: '当前设备',
+    syncServerVersion: '服务器',
+    syncUpdateAvailable: '发现新版本',
+    syncUpToDate: '已是最新',
+    syncUpdateBannerTitle: '有新版本可用',
+    syncUpdateBannerAction: '立即更新',
     close: '关闭',
     aboutLabel: '核心引擎',
     aboutValue: '无广告 · 高速媒体引擎',

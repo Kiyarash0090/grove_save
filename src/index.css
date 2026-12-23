@@ -1,11 +1,24 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: 'Grove Sans';
+  src:
+    url('/fonts/GroveSans-Regular.woff2') format('woff2'),
+    url('/fonts/GroveSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: 'Grove Sans', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Grove Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 @layer base {
   :root {
-    --font-display: 'Syne', 'Vazirmatn', sans-serif;
-    --font-sans: 'Outfit', 'Vazirmatn', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
     --app-bg: #ffffff;
     --app-header-bg: rgba(255, 255, 255, 0.52);
     --app-header-border: rgba(0, 0, 0, 0.07);
@@ -215,6 +228,7 @@
 
   html {
     font-family: var(--font-sans);
+    font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     overflow-x: clip;
@@ -228,6 +242,14 @@
     min-height: 100dvh;
     overflow-x: clip;
     background-color: var(--app-bg);
+    font-family: var(--font-sans);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: var(--font-sans);
   }
 
   /* Keep button/flex layout LTR in Persian while ensuring Persian text, punctuation, and mixed runs render naturally */

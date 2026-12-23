@@ -68,10 +68,10 @@ export const SetPasswordModal: React.FC<SetPasswordModalProps> = ({
           onClick={onClose}
         >
           <motion.div
-            initial={{ y: 40, opacity: 0, scale: 0.98 }}
+            initial={{ y: 32, opacity: 0, scale: 0.96 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 40, opacity: 0, scale: 0.98 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ y: 24, opacity: 0, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 32, mass: 0.82 }}
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl backdrop-blur-2xl backdrop-saturate-150 bg-white/80 dark:bg-zinc-950/75 border border-black/15 dark:border-white/20 p-6 neon-white-box max-h-[90dvh] overflow-y-auto"
           >

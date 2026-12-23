@@ -384,10 +384,10 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
           <motion.aside
             key="floating-mini-player"
             aria-label={t.musicPlayerTitle}
-            initial={{ opacity: 0, y: 18, scale: 0.97 }}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 18, scale: 0.97 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: 18, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 32, mass: 0.8 }}
             className="fixed bottom-[80px] inset-x-3 mx-auto max-w-md md:bottom-5 md:inset-x-auto md:end-5 md:w-[372px] md:mx-0 z-[38]"
           >
             <div className="relative rounded-2xl overflow-hidden backdrop-blur-2xl backdrop-saturate-150 bg-white/86 dark:bg-zinc-950/88 border border-black/12 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] shadow-[0_14px_40px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.14)]">
@@ -398,8 +398,8 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                 className="h-[2.5px] w-full bg-black/10 dark:bg-white/10 overflow-hidden"
               >
                 <div
-                  className="h-full bg-gradient-to-r from-rose-600 to-red-500 transition-[width] duration-150 ease-linear"
-                  style={{ width: `${Math.round(progressFraction * 1000) / 10}%` }}
+                  className="h-full w-full origin-left bg-gradient-to-r from-rose-600 to-red-500 transition-transform duration-150 ease-linear will-change-transform"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressFraction))})` }}
                 />
               </div>
 
@@ -412,22 +412,33 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                   className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-start rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] px-1 transition cursor-pointer"
                 >
                   <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/15 shadow-sm">
-                    {!artworkFailed && currentTrack.artwork ? (
-                      <img
-                        src={currentTrack.artwork}
-                        alt={currentTrack.title}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedArtworkIds((prev) => ({
-                            ...prev,
-                            [`${currentTrack.id}:${currentTrack.artwork}`]: true,
-                          }))
-                        }
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      renderFallbackArt('sm')
-                    )}
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={currentTrack.id}
+                        initial={{ opacity: 0, scale: 0.92 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.92 }}
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="w-full h-full"
+                      >
+                        {!artworkFailed && currentTrack.artwork ? (
+                          <img
+                            src={currentTrack.artwork}
+                            alt={currentTrack.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedArtworkIds((prev) => ({
+                                ...prev,
+                                [`${currentTrack.id}:${currentTrack.artwork}`]: true,
+                              }))
+                            }
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          renderFallbackArt('sm')
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -522,10 +533,10 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={t.musicPlayerTitle}
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 28, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 28, scale: 0.985 }}
+            transition={{ type: 'spring', stiffness: 370, damping: 32, mass: 0.85 }}
             className="fixed inset-0 z-[60] flex flex-col bg-white/95 dark:bg-zinc-950/95 backdrop-blur-3xl overflow-hidden"
           >
             {/* Soft Ambient Blurred Artwork Backdrop */}
