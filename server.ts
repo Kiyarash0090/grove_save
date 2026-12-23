@@ -34,6 +34,8 @@ import {
   utils as tgUtils,
   client as tgClientLib,
   password as tgPassword,
+  errors as tgErrors,
+  helpers as tgHelpers,
 } from 'telegram';
 import bigInt from 'big-integer';
 
@@ -2280,13 +2282,23 @@ const telegramState: {
   connecting: Promise<TelegramClient> | null;
   lastError: string | null;
   selfLabel: string | null;
+  uploadSenders: any[];
+  uploadSendersKey: string;
+  uploadSendersConnecting: Promise<any[]> | null;
 } = {
   client: null,
   clientKey: '',
   connecting: null,
   lastError: null,
   selfLabel: null,
+  uploadSenders: [],
+  uploadSendersKey: '',
+  uploadSendersConnecting: null,
 };
+
+const telegramWritablePeerCache = new Map<string, { peer: unknown; expiresAt: number }>();
+const TELEGRAM_WRITABLE_PEER_TTL_MS = 5 * 60 * 1000;
+const telegramBotUploadAgent = new https.Agent({ keepAlive: true, maxSockets: 8 });
 
 let pendingTelegramLogin: PendingTelegramLogin | null = null;
 
@@ -2396,7 +2408,26 @@ async function telegramDiscoverBotChatId(botToken: string): Promise<string | nul
   }
 }
 
+async function disposeTelegramUploadSenders(): Promise<void> {
+  const senders = telegramState.uploadSenders;
+  telegramState.uploadSenders = [];
+  telegramState.uploadSendersKey = '';
+  telegramState.uploadSendersConnecting = null;
+  if (senders.length === 0) return;
+  await Promise.all(
+    senders.map(async (s) => {
+      try {
+        await s?.disconnect?.();
+      } catch {
+        // Ignore dead upload sockets
+      }
+    })
+  );
+}
+
 async function disposeTelegramClient(): Promise<void> {
+  telegramWritablePeerCache.clear();
+  await disposeTelegramUploadSenders();
   const existing = telegramState.client;
   telegramState.client = null;
   telegramState.clientKey = '';
@@ -2669,6 +2700,12 @@ function parseTelegramPostUrl(parsed: URL): ParsedTelegramPostLink | null {
 }
 
 async function assertTelegramTargetWritable(client: TelegramClient, channel: string): Promise<unknown> {
+  const cacheKey = `${telegramState.clientKey}:${channel}`;
+  const cached = telegramWritablePeerCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.peer;
+  }
+
   const targetInput = await client.getInputEntity(channel);
   try {
     const entity = (await client.getEntity(targetInput)) as
@@ -2722,6 +2759,10 @@ async function assertTelegramTargetWritable(client: TelegramClient, channel: str
       throw err;
     }
   }
+  telegramWritablePeerCache.set(cacheKey, {
+    peer: targetInput,
+    expiresAt: Date.now() + TELEGRAM_WRITABLE_PEER_TTL_MS,
+  });
   return targetInput;
 }
 
@@ -2792,7 +2833,8 @@ async function uploadStreamToTelegramBotApi(
   fileName: string,
   mimeType: string,
   caption: string,
-  onProgress?: (uploadedBytes: number) => void
+  onProgress?: (uploadedBytes: number) => void,
+  knownFileSize?: number
 ): Promise<{ messageId: number; chatId: string; botFileId: string | null; sizeBytes: number }> {
   const MAX_BOT_API_BYTES = TELEGRAM_BOT_MAX_BYTES;
   const boundary = '----GroveSaveTg' + crypto.randomBytes(16).toString('hex');
@@ -2810,6 +2852,15 @@ async function uploadStreamToTelegramBotApi(
   );
   const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
 
+  const headers: Record<string, string | number> = {
+    'Content-Type': `multipart/form-data; boundary=${boundary}`,
+  };
+  if (typeof knownFileSize === 'number' && knownFileSize > 0) {
+    headers['Content-Length'] = preamble.length + knownFileSize + epilogue.length;
+  } else {
+    headers['Transfer-Encoding'] = 'chunked';
+  }
+
   let sizeBytes = 0;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -2826,10 +2877,8 @@ async function uploadStreamToTelegramBotApi(
         port: 443,
         path: `/bot${botToken}/sendDocument`,
         method: 'POST',
-        headers: {
-          'Content-Type': `multipart/form-data; boundary=${boundary}`,
-          'Transfer-Encoding': 'chunked',
-        },
+        agent: telegramBotUploadAgent,
+        headers,
         timeout: 180000,
       },
       (res) => {
@@ -2915,6 +2964,243 @@ async function uploadStreamToTelegramBotApi(
   });
 }
 
+const TELEGRAM_UPLOAD_PART_SIZE = 512 * 1024;
+const TELEGRAM_UPLOAD_LARGE_FILE_THRESHOLD = 10 * 1024 * 1024;
+const TELEGRAM_UPLOAD_MAX_POOL_SIZE = 4;
+
+async function createConnectedUploadSender(client: TelegramClient, dcId: number): Promise<any> {
+  const c = client as any;
+  const sender = c._createExportedSender(dcId);
+  sender._isMainSender = false;
+  sender._onConnectionBreak = undefined;
+  sender._updateCallback = undefined;
+  const dc = await c.getDC(dcId, true);
+  const ok = await sender.connect(
+    new c._connection({
+      ip: dc.ipAddress,
+      port: dc.port,
+      dcId,
+      loggers: c._log,
+      proxy: c._proxy,
+      testServers: c.testServers,
+      socket: c.networkSocket,
+    }),
+    false
+  );
+  if (!ok || !sender.isConnected()) {
+    try {
+      await sender.disconnect();
+    } catch {}
+    throw new Error('Failed to connect Telegram upload sender');
+  }
+  sender.dcId = dcId;
+  sender.userDisconnected = false;
+  sender._authenticated = true;
+  return sender;
+}
+
+async function getTelegramUploadSenders(client: TelegramClient, desiredCount: number): Promise<any[]> {
+  const dcId = client.session.dcId;
+  const targetCount = Math.max(1, Math.min(TELEGRAM_UPLOAD_MAX_POOL_SIZE, desiredCount));
+  const poolKey = `${telegramState.clientKey}:${dcId}`;
+
+  if (telegramState.uploadSendersKey !== poolKey) {
+    await disposeTelegramUploadSenders();
+    telegramState.uploadSendersKey = poolKey;
+  }
+
+  // Ensure primary DC authKey is ready before spawning extra upload sockets
+  if (!client.session.getAuthKey(dcId)?.getKey()) {
+    await client.getSender(dcId);
+  }
+
+  if (telegramState.uploadSendersConnecting) {
+    await telegramState.uploadSendersConnecting.catch(() => {});
+  }
+
+  const healthy = telegramState.uploadSenders.filter((s) => s && s.isConnected());
+  if (healthy.length < telegramState.uploadSenders.length) {
+    const stale = telegramState.uploadSenders.filter((s) => s && !s.isConnected());
+    telegramState.uploadSenders = healthy;
+    for (const s of stale) {
+      s.disconnect?.().catch(() => {});
+    }
+  }
+
+  if (telegramState.uploadSenders.length < targetCount) {
+    const needed = targetCount - telegramState.uploadSenders.length;
+    const connectPromise = (async () => {
+      const results = await Promise.allSettled(
+        Array.from({ length: needed }, () => createConnectedUploadSender(client, dcId))
+      );
+      const added: any[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value) {
+          added.push(r.value);
+        }
+      }
+      if (telegramState.uploadSendersKey === poolKey) {
+        telegramState.uploadSenders.push(...added);
+      } else {
+        for (const s of added) {
+          s.disconnect?.().catch(() => {});
+        }
+      }
+      return telegramState.uploadSenders;
+    })();
+    telegramState.uploadSendersConnecting = connectPromise;
+    try {
+      await connectPromise;
+    } finally {
+      if (telegramState.uploadSendersConnecting === connectPromise) {
+        telegramState.uploadSendersConnecting = null;
+      }
+    }
+  }
+
+  const active = telegramState.uploadSenders.filter((s) => s && s.isConnected());
+  if (active.length > 0) {
+    return active.slice(0, targetCount);
+  }
+  return [await client.getSender(dcId)];
+}
+
+/**
+ * High-throughput MTProto uploader:
+ * - Always uses max 512 KB chunks (instead of GramJS's 128/256 KB defaults)
+ * - Keeps a single open file descriptor across the whole upload
+ * - Streams parts through a continuous sliding-window worker pool (no batch barriers)
+ * - Spreads concurrent requests across multiple parallel MTProtoSender sockets
+ */
+async function fastUploadFileToTelegram(
+  client: TelegramClient,
+  filePath: string,
+  fileName: string,
+  fileSize: number,
+  progressCallback?: ((progress: number) => void) & { isCanceled?: boolean }
+): Promise<Api.InputFile | Api.InputFileBig> {
+  const partSize = TELEGRAM_UPLOAD_PART_SIZE;
+  const isLarge = fileSize > TELEGRAM_UPLOAD_LARGE_FILE_THRESHOLD;
+  const partCount = Math.max(1, Math.ceil(fileSize / partSize));
+  const fileId = tgHelpers.readBigIntFromBuffer(crypto.randomBytes(8), true, true);
+
+  const desiredSenders = partCount <= 2 ? 1 : partCount <= 6 ? 2 : TELEGRAM_UPLOAD_MAX_POOL_SIZE;
+  const senders = await getTelegramUploadSenders(client, desiredSenders);
+  const workerCount = Math.min(partCount, Math.max(4, senders.length * 4), 16);
+
+  if (progressCallback) {
+    progressCallback(0);
+    if (progressCallback.isCanceled) {
+      throw new Error('USER_CANCELED');
+    }
+  }
+
+  let nextPart = 0;
+  let completedParts = 0;
+  const fHandle = await fs.promises.open(filePath, 'r');
+
+  try {
+    const runWorker = async (workerId: number) => {
+      while (true) {
+        if (progressCallback?.isCanceled) {
+          throw new Error('USER_CANCELED');
+        }
+        const partIdx = nextPart++;
+        if (partIdx >= partCount) return;
+
+        const offset = partIdx * partSize;
+        const len = Math.min(partSize, fileSize - offset);
+        if (len <= 0) return;
+
+        const rawBuf = Buffer.allocUnsafe(len);
+        const { bytesRead } = await fHandle.read(rawBuf, 0, len, offset);
+        const bytes = bytesRead === len ? rawBuf : rawBuf.subarray(0, bytesRead);
+
+        const request = isLarge
+          ? new Api.upload.SaveBigFilePart({
+              fileId,
+              filePart: partIdx,
+              fileTotalParts: partCount,
+              bytes,
+            })
+          : new Api.upload.SaveFilePart({
+              fileId,
+              filePart: partIdx,
+              bytes,
+            });
+
+        let attempt = 0;
+        while (true) {
+          if (progressCallback?.isCanceled) {
+            throw new Error('USER_CANCELED');
+          }
+          const sender =
+            attempt < 4
+              ? senders[(workerId + attempt) % senders.length]
+              : await client.getSender(client.session.dcId);
+          try {
+            if (!sender || (typeof sender.isConnected === 'function' && !sender.isConnected())) {
+              throw new Error('UPLOAD_SENDER_DISCONNECTED');
+            }
+            await sender.send(request);
+            break;
+          } catch (err: any) {
+            if (progressCallback?.isCanceled) {
+              throw new Error('USER_CANCELED');
+            }
+            if (err instanceof tgErrors.FloodWaitError || typeof err?.seconds === 'number') {
+              const waitMs = Math.max(1000, ((Number(err.seconds) || 1) + 1) * 1000);
+              const deadline = Date.now() + waitMs;
+              while (Date.now() < deadline) {
+                if (progressCallback?.isCanceled) throw new Error('USER_CANCELED');
+                await new Promise((r) => setTimeout(r, Math.min(500, deadline - Date.now())));
+              }
+              continue;
+            }
+            attempt += 1;
+            const transient =
+              attempt <= 6 &&
+              (/UPLOAD_SENDER_DISCONNECTED|TIMEOUT|ECONNRESET|EPIPE|ETIMEDOUT|Connection|disconnect/i.test(
+                err?.message || ''
+              ) ||
+                !sender?.isConnected?.());
+            if (transient) {
+              await new Promise((r) => setTimeout(r, 300 * attempt));
+              continue;
+            }
+            throw err;
+          }
+        }
+
+        completedParts += 1;
+        if (progressCallback) {
+          if (progressCallback.isCanceled) {
+            throw new Error('USER_CANCELED');
+          }
+          progressCallback(completedParts / partCount);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, (_, idx) => runWorker(idx)));
+  } finally {
+    await fHandle.close().catch(() => {});
+  }
+
+  return isLarge
+    ? new Api.InputFileBig({
+        id: fileId,
+        parts: partCount,
+        name: fileName,
+      })
+    : new Api.InputFile({
+        id: fileId,
+        parts: partCount,
+        name: fileName,
+        md5Checksum: '',
+      });
+}
+
 /**
  * Uploads a temporary file on `/tmp` into the configured/locked Telegram channel
  * using GramJS `CustomFile` + `client.sendFile(..., { workers: 16 })`, or falls
@@ -2984,7 +3270,7 @@ async function uploadTmpFileToLockedTelegramChannel(
     let sentMessage: any = null;
 
     if (telegramUsesBotHttpApi(cfg)) {
-      const rs = fs.createReadStream(tmpFilePath);
+      const rs = fs.createReadStream(tmpFilePath, { highWaterMark: 512 * 1024 });
       cancelUpload = () => rs.destroy(new Error('Download cancelled'));
       const result = await uploadStreamToTelegramBotApi(
         cfg.botToken,
@@ -3001,7 +3287,8 @@ async function uploadTmpFileToLockedTelegramChannel(
           );
           job.progress = Math.max(job.progress, pct);
           job.downloadedBytes = Math.max(job.downloadedBytes, uploadedBytes);
-        }
+        },
+        stat.size
       );
       chatId = result.chatId;
       messageId = result.messageId;
@@ -3009,38 +3296,47 @@ async function uploadTmpFileToLockedTelegramChannel(
     } else {
       const client = await getTelegramClient();
       const targetPeer = await assertTelegramTargetWritable(client, cfg.channel);
-      const customFile = new tgClientLib.uploads.CustomFile(fileName, stat.size, tmpFilePath);
       const isImage = ['png', 'jpg', 'webp'].includes(job.ext);
 
-      const sendWithMode = async (forceDoc: boolean) => {
-        const progressCallback = ((fraction: number) => {
-          if (job.cancelled) {
-            progressCallback.isCanceled = true;
-            return;
-          }
-          const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
-          const pct = Math.min(
-            progressEnd,
-            Math.max(progressStart, Math.floor(progressStart + clamped * (progressEnd - progressStart)))
-          );
-          job.progress = Math.max(job.progress, pct);
-          job.downloadedBytes = Math.max(job.downloadedBytes, Math.round(stat.size * clamped));
-        }) as ((progress: number) => void) & { isCanceled?: boolean };
-
-        cancelUpload = () => {
-          progressCallback.isCanceled = true;
-        };
+      const uploadProgressCallback = ((fraction: number) => {
         if (job.cancelled) {
-          progressCallback.isCanceled = true;
-          throw new Error('Download cancelled');
+          uploadProgressCallback.isCanceled = true;
+          return;
         }
+        const clamped = Math.max(0, Math.min(1, Number(fraction) || 0));
+        const pct = Math.min(
+          progressEnd,
+          Math.max(progressStart, Math.floor(progressStart + clamped * (progressEnd - progressStart)))
+        );
+        job.progress = Math.max(job.progress, pct);
+        job.downloadedBytes = Math.max(job.downloadedBytes, Math.round(stat.size * clamped));
+      }) as ((progress: number) => void) & { isCanceled?: boolean };
 
+      cancelUpload = () => {
+        uploadProgressCallback.isCanceled = true;
+      };
+      if (job.cancelled) {
+        uploadProgressCallback.isCanceled = true;
+        throw new Error('Download cancelled');
+      }
+
+      const uploadedInputFile = await fastUploadFileToTelegram(
+        client,
+        tmpFilePath,
+        fileName,
+        stat.size,
+        uploadProgressCallback
+      );
+
+      if (job.cancelled) {
+        throw new Error('Download cancelled');
+      }
+
+      const sendWithMode = async (forceDoc: boolean) => {
         return (await client.sendFile(targetPeer as never, {
-          file: customFile,
+          file: uploadedInputFile,
           caption,
           forceDocument: forceDoc,
-          workers: 16,
-          progressCallback,
           ...(forceDoc ? { attributes: [new Api.DocumentAttributeFilename({ fileName })] } : {}),
         })) as { id: number; peerId?: unknown; media?: unknown };
       };
@@ -3050,6 +3346,9 @@ async function uploadTmpFileToLockedTelegramChannel(
         sent = await sendWithMode(!isImage);
       } catch (sendErr) {
         const msg = sendErr instanceof Error ? sendErr.message : String(sendErr ?? '');
+        if (/CHANNEL|CHAT|PEER|FORBIDDEN|RESTRICTED/i.test(msg)) {
+          telegramWritablePeerCache.delete(`${telegramState.clientKey}:${cfg.channel}`);
+        }
         if (
           isImage &&
           !job.cancelled &&
