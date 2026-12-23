@@ -25,6 +25,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'fonts/GroveSans-Regular.woff2',
+          'fonts/GroveSans-Bold.woff2',
         ],
         manifest: {
           id: '/',

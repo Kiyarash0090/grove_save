@@ -6,7 +6,17 @@
   src:
     url('/fonts/GroveSans-Regular.woff2') format('woff2'),
     url('/fonts/GroveSans-Regular.ttf') format('truetype');
-  font-weight: 400;
+  font-weight: 100 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Grove Sans';
+  src:
+    url('/fonts/GroveSans-Bold.woff2') format('woff2'),
+    url('/fonts/GroveSans-Bold.ttf') format('truetype');
+  font-weight: 600 900;
   font-style: normal;
   font-display: swap;
 }
@@ -14,7 +24,7 @@
 @theme {
   --font-display: 'Grove Sans', system-ui, -apple-system, sans-serif;
   --font-sans: 'Grove Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: 'Grove Sans', system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
@@ -248,7 +258,11 @@
   button,
   input,
   select,
-  textarea {
+  textarea,
+  code,
+  kbd,
+  samp,
+  pre {
     font-family: var(--font-sans);
   }
 
@@ -277,7 +291,7 @@
     unicode-bidi: isolate;
   }
 
-  html[lang="fa"] :where(*:not(.grove-wordmark):not(.font-mono):not([dir="ltr"]):not([dir="ltr"] *)) {
+  html[lang="fa"] :where(*:not(.grove-wordmark):not([dir="ltr"]):not([dir="ltr"] *)) {
     letter-spacing: 0;
   }
 
