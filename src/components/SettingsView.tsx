@@ -68,8 +68,19 @@ interface SettingsViewProps {
   onOpenAuth: () => void;
   onSignOut: () => void;
   onUpdateDisplayName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
-  onUpdateTelegramId: (nextTelegramId: string) => Promise<{ ok: boolean; error?: string; avatarFound?: boolean }>;
-  onRefreshTelegramAvatar: () => Promise<{ ok: boolean; avatarFound?: boolean }>;
+  onUpdateTelegramId: (nextTelegramId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    avatarFound?: boolean;
+    avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+    botUsername?: string | null;
+  }>;
+  onRefreshTelegramAvatar: () => Promise<{
+    ok: boolean;
+    avatarFound?: boolean;
+    avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+    botUsername?: string | null;
+  }>;
   onUpdatePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   apiBase: string;
   announcements: AnnouncementItem[];
@@ -167,7 +178,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [telegramIdSaving, setTelegramIdSaving] = useState(false);
   const [avatarRefreshing, setAvatarRefreshing] = useState(false);
   const [settingsAvatarFailed, setSettingsAvatarFailed] = useState(false);
-  const [telegramIdFeedback, setTelegramIdFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [telegramIdFeedback, setTelegramIdFeedback] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+    botUsername?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setSettingsAvatarFailed(false);
@@ -1997,6 +2012,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTelegramIdFeedback(null);
   };
 
+  const formatMissingAvatarFeedback = (
+    avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo',
+    botUsername?: string | null
+  ): { type: 'info'; text: string; botUsername?: string | null } => {
+    if (avatarReason === 'bot_needs_start') {
+      return {
+        type: 'info',
+        text: t.telegramAvatarNeedsBotStart,
+        botUsername: botUsername ?? null,
+      };
+    }
+    if (avatarReason === 'telegram_not_configured') {
+      return { type: 'info', text: t.telegramAvatarNeedsAdmin };
+    }
+    return { type: 'info', text: t.telegramAvatarNotFound };
+  };
+
   const submitTelegramIdChange = async (e?: React.FormEvent, clear = false) => {
     if (e) e.preventDefault();
     if (!user || telegramIdSaving) return;
@@ -2017,13 +2049,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setTelegramIdSaving(false);
     if (result.ok) {
       setEditingTelegramId(false);
-      setTelegramIdFeedback({
-        type: 'success',
-        text: raw ? t.telegramIdSaved : t.telegramIdCleared,
-      });
-      setTimeout(() => {
-        setTelegramIdFeedback((prev) => (prev?.type === 'success' ? null : prev));
-      }, 2600);
+      if (!raw) {
+        setTelegramIdFeedback({ type: 'success', text: t.telegramIdCleared });
+        setTimeout(() => {
+          setTelegramIdFeedback((prev) => (prev?.type === 'success' ? null : prev));
+        }, 2600);
+      } else if (result.avatarFound) {
+        setTelegramIdFeedback({ type: 'success', text: t.telegramIdSaved });
+        setTimeout(() => {
+          setTelegramIdFeedback((prev) => (prev?.type === 'success' ? null : prev));
+        }, 2600);
+      } else {
+        setTelegramIdFeedback(formatMissingAvatarFeedback(result.avatarReason, result.botUsername));
+      }
     } else {
       setTelegramIdFeedback({ type: 'error', text: result.error || t.telegramIdUpdateFailed });
     }
@@ -2032,8 +2070,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRefreshAvatar = async () => {
     if (!user || avatarRefreshing) return;
     setAvatarRefreshing(true);
-    await onRefreshTelegramAvatar();
+    const result = await onRefreshTelegramAvatar();
     setAvatarRefreshing(false);
+    if (result.ok && result.avatarFound) {
+      setTelegramIdFeedback({ type: 'success', text: t.telegramIdSaved });
+      setTimeout(() => {
+        setTelegramIdFeedback((prev) => (prev?.type === 'success' ? null : prev));
+      }, 2600);
+    } else if (result.ok) {
+      setTelegramIdFeedback(formatMissingAvatarFeedback(result.avatarReason, result.botUsername));
+    }
   };
 
   const handleClear = () => {
@@ -4236,18 +4282,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               {telegramIdFeedback && (
                 <div
-                  className={`mx-4 my-2.5 rounded-xl px-3.5 py-2 text-xs flex items-center gap-2 ${
+                  className={`mx-4 my-2.5 rounded-xl px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
                     telegramIdFeedback.type === 'success'
                       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
-                      : 'bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/25'
+                      : telegramIdFeedback.type === 'info'
+                        ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25'
+                        : 'bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/25'
                   }`}
                 >
-                  {telegramIdFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {telegramIdFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="min-w-0 break-words">{telegramIdFeedback.text}</span>
+                  </div>
+                  {telegramIdFeedback.type === 'info' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {telegramIdFeedback.botUsername && (
+                        <a
+                          href={`https://t.me/${telegramIdFeedback.botUsername.replace(/^@/, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[32px] px-2.5 rounded-lg bg-sky-500 text-white font-semibold inline-flex items-center gap-1 hover:bg-sky-600 transition-colors"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>{t.sendToTelegramOpenBot}</span>
+                        </a>
+                      )}
+                      {user.telegramId && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshAvatar()}
+                          disabled={avatarRefreshing}
+                          className="min-h-[32px] px-2.5 rounded-lg border border-sky-500/30 bg-white/70 dark:bg-white/10 font-semibold inline-flex items-center gap-1 hover:opacity-85 transition-opacity disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${avatarRefreshing ? 'animate-spin' : ''}`} />
+                          <span>{t.telegramRefreshAvatar}</span>
+                        </button>
+                      )}
+                    </div>
                   )}
-                  <span className="min-w-0 break-words">{telegramIdFeedback.text}</span>
                 </div>
               )}
 

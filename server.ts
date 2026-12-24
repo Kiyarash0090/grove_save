@@ -3554,13 +3554,14 @@ async function syncBotPeersFromUpdates(botToken: string): Promise<void> {
         message?: { from?: { id?: number; username?: string; first_name?: string }; chat?: { id?: number; username?: string; first_name?: string } };
         edited_message?: { from?: { id?: number; username?: string; first_name?: string }; chat?: { id?: number; username?: string; first_name?: string } };
         callback_query?: { from?: { id?: number; username?: string; first_name?: string } };
+        my_chat_member?: { from?: { id?: number; username?: string; first_name?: string }; chat?: { id?: number; username?: string; first_name?: string } };
       }>
     >(botToken, 'getUpdates', {
       limit: 100,
-      allowed_updates: JSON.stringify(['message', 'edited_message', 'callback_query']),
+      allowed_updates: JSON.stringify(['message', 'edited_message', 'callback_query', 'my_chat_member']),
     });
     for (const u of updates || []) {
-      const msg = u.message || u.edited_message;
+      const msg = u.message || u.edited_message || u.my_chat_member;
       if (msg?.from?.username && msg.from.id) {
         upsertBotPeerMapping(msg.from.username, String(msg.from.id), msg.from.first_name);
       }
@@ -3642,7 +3643,7 @@ async function fetchPublicTelegramAvatarFallback(usernameWithAt: string): Promis
   try {
     const pageRes = await fetch(`https://t.me/${uname}`, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; GroveSave/1.0)',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         Accept: 'text/html',
       },
       signal: AbortSignal.timeout(8000),
@@ -3650,8 +3651,11 @@ async function fetchPublicTelegramAvatarFallback(usernameWithAt: string): Promis
     if (!pageRes.ok) return null;
     const html = await pageRes.text();
     const imgMatch =
-      html.match(/<img[^>]*class="[^"]*tgme_page_photo_image[^"]*"[^>]*src="([^"]+)"/i) ||
-      html.match(/<meta[^>]*property="og:image"[^>]*content="([^"]+)"/i);
+      html.match(/<img[^>]*class=["'][^"']*tgme_page_photo_image[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
+      html.match(/<img[^>]*src=["']([^"']+)["'][^>]*class=["'][^"']*tgme_page_photo_image[^"']*["']/i) ||
+      html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i) ||
+      html.match(/<meta[^>]*name=["']twitter:image["'][^>]*content=["']([^"']+)["']/i);
     const rawImgUrl = imgMatch?.[1]?.replace(/&amp;/g, '&').trim();
     if (!rawImgUrl) return null;
     let parsed: URL;
@@ -3661,9 +3665,17 @@ async function fetchPublicTelegramAvatarFallback(usernameWithAt: string): Promis
       return null;
     }
     const host = parsed.hostname.toLowerCase();
+    if (host === 'telegram.org' && parsed.pathname.startsWith('/img/')) {
+      return null;
+    }
     if (
       parsed.protocol !== 'https:' ||
-      !(host.endsWith('.telesco.pe') || host.endsWith('.cdn-telegram.org') || host === 't.me')
+      !(
+        host.endsWith('.telesco.pe') ||
+        host.endsWith('.cdn-telegram.org') ||
+        host.endsWith('.telegram-cdn.org') ||
+        host === 't.me'
+      )
     ) {
       return null;
     }
@@ -3689,22 +3701,48 @@ async function resolveMtprotoEntity(client: TelegramClient, telegramId: string):
       return await client.getEntity(idVal as never);
     }
   }
+  const cleanUsername = telegramId.replace(/^@/, '').trim();
+  if (cleanUsername) {
+    try {
+      const resolved = (await client.invoke(
+        new Api.contacts.ResolveUsername({ username: cleanUsername })
+      )) as { users?: unknown[]; chats?: unknown[] };
+      if (resolved?.users?.[0]) return resolved.users[0];
+      if (resolved?.chats?.[0]) return resolved.chats[0];
+    } catch {}
+  }
   return await client.getEntity(telegramId);
 }
 
-async function resolveAndCacheTelegramAvatar(userId: string, telegramId: string): Promise<boolean> {
+type TelegramAvatarResolveResult = {
+  found: boolean;
+  reason: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+  botUsername?: string | null;
+};
+
+const avatarAutoSyncAttemptAt = new Map<string, number>();
+
+async function resolveAndCacheTelegramAvatar(
+  userId: string,
+  telegramId: string
+): Promise<TelegramAvatarResolveResult> {
   const avatarPath = userTelegramAvatarPath(userId);
-  if (!avatarPath) return false;
+  if (!avatarPath) return { found: false, reason: 'no_photo' };
   const cfg = adminConfig.telegram;
   let imgBuf: Buffer | null = null;
+  let botNeedsStart = false;
+  let botUsername: string | null = null;
 
   if (telegramIsConfigured(cfg) && !telegramUsesBotHttpApi(cfg)) {
     try {
       const client = await getTelegramClient();
       const entity = await resolveMtprotoEntity(client, telegramId);
-      const downloaded = await client.downloadProfilePhoto(entity as never, { isBig: false });
-      if (Buffer.isBuffer(downloaded) && downloaded.length > 0) {
-        imgBuf = downloaded;
+      let downloaded = await client.downloadProfilePhoto(entity as never, { isBig: false });
+      if (!downloaded || (downloaded as Uint8Array).length === 0) {
+        downloaded = await client.downloadProfilePhoto(entity as never, { isBig: true });
+      }
+      if (downloaded && typeof downloaded !== 'string' && (Buffer.isBuffer(downloaded) || ArrayBuffer.isView(downloaded)) && downloaded.byteLength > 0) {
+        imgBuf = Buffer.from(downloaded.buffer, downloaded.byteOffset, downloaded.byteLength);
       }
     } catch {
       // Fall through to public fallback if username
@@ -3734,6 +3772,9 @@ async function resolveAndCacheTelegramAvatar(userId: string, telegramId: string)
             imgBuf = await downloadBotFileBuffer(cfg.botToken, chatFileId);
           }
         }
+      } else if (targetRes.code === 'BOT_NEEDS_START') {
+        botNeedsStart = true;
+        botUsername = targetRes.botUsername ?? null;
       }
     } catch {}
   }
@@ -3745,9 +3786,37 @@ async function resolveAndCacheTelegramAvatar(userId: string, telegramId: string)
   if (imgBuf && imgBuf.length > 0) {
     await fs.promises.mkdir(AVATAR_CACHE_DIR, { recursive: true });
     await fs.promises.writeFile(avatarPath, imgBuf);
-    return true;
+    return { found: true, reason: 'ok' };
   }
-  return false;
+
+  if (botNeedsStart) {
+    return { found: false, reason: 'bot_needs_start', botUsername };
+  }
+  if (!telegramIsConfigured(cfg)) {
+    return { found: false, reason: 'telegram_not_configured' };
+  }
+  return { found: false, reason: 'no_photo' };
+}
+
+async function maybeAutoSyncUserTelegramAvatar(user: StoredUser, timeoutMs = 2500): Promise<void> {
+  if (!user.telegramId || hasCachedUserTelegramAvatar(user.id)) return;
+  if (!telegramIsConfigured(adminConfig.telegram)) return;
+  const now = Date.now();
+  const prev = avatarAutoSyncAttemptAt.get(user.id) || 0;
+  if (now - prev < 60_000) return;
+  avatarAutoSyncAttemptAt.set(user.id, now);
+  try {
+    const res = await Promise.race([
+      resolveAndCacheTelegramAvatar(user.id, user.telegramId),
+      new Promise<TelegramAvatarResolveResult>((resolve) =>
+        setTimeout(() => resolve({ found: false, reason: 'no_photo' }), timeoutMs)
+      ),
+    ]);
+    if (res.found) {
+      user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
+      updateUserTelegramIdInDb(user.id, user.telegramId, user.telegramAvatarV);
+    }
+  } catch {}
 }
 
 async function sendMediaToUserTelegram(opts: {
@@ -3792,6 +3861,9 @@ async function sendMediaToUserTelegram(opts: {
       };
     }
     const targetChatId = resolvedTarget.chatId;
+    if (!hasCachedUserTelegramAvatar(opts.user.id)) {
+      void maybeAutoSyncUserTelegramAvatar(opts.user, 6000);
+    }
 
     if (opts.stored?.bot_file_id) {
       try {
@@ -13275,8 +13347,9 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const freshUser = getUserById(req.authUser!.id) || req.authUser!;
+    await maybeAutoSyncUserTelegramAvatar(freshUser, 2500);
     res.json({ user: publicUserView(freshUser) });
   });
 
@@ -13378,14 +13451,21 @@ async function startServer() {
     if (user.telegramId !== normalized && avatarPath) {
       await fs.promises.rm(avatarPath, { force: true }).catch(() => {});
     }
-    const avatarFound = await Promise.race([
+    const avatarResult = await Promise.race([
       resolveAndCacheTelegramAvatar(user.id, normalized),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
+      new Promise<TelegramAvatarResolveResult>((resolve) =>
+        setTimeout(() => resolve({ found: false, reason: 'no_photo' }), 12000)
+      ),
     ]);
     user.telegramId = normalized;
     user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
     updateUserTelegramIdInDb(user.id, normalized, user.telegramAvatarV);
-    res.json({ user: publicUserView(user), avatarFound });
+    res.json({
+      user: publicUserView(user),
+      avatarFound: avatarResult.found,
+      avatarReason: avatarResult.reason,
+      botUsername: avatarResult.botUsername ?? null,
+    });
   });
 
   app.post('/api/user/telegram/refresh-avatar', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -13394,13 +13474,20 @@ async function startServer() {
       res.status(400).json({ error: 'Telegram ID is not set.' });
       return;
     }
-    const avatarFound = await Promise.race([
+    const avatarResult = await Promise.race([
       resolveAndCacheTelegramAvatar(user.id, user.telegramId),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
+      new Promise<TelegramAvatarResolveResult>((resolve) =>
+        setTimeout(() => resolve({ found: false, reason: 'no_photo' }), 12000)
+      ),
     ]);
     user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
     updateUserTelegramIdInDb(user.id, user.telegramId, user.telegramAvatarV);
-    res.json({ user: publicUserView(user), avatarFound });
+    res.json({
+      user: publicUserView(user),
+      avatarFound: avatarResult.found,
+      avatarReason: avatarResult.reason,
+      botUsername: avatarResult.botUsername ?? null,
+    });
   });
 
   app.get('/api/user/telegram-avatar/:userId', (req: Request, res: Response) => {

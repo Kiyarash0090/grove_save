@@ -112,6 +112,9 @@ export interface TranslationDict {
   telegramIdHint: string;
   telegramRefreshAvatar: string;
   telegramRemoveIdBtn: string;
+  telegramAvatarNeedsBotStart: string;
+  telegramAvatarNeedsAdmin: string;
+  telegramAvatarNotFound: string;
   sendToTelegramBtn: string;
   sendingToTelegram: string;
   sentToTelegram: string;
@@ -733,6 +736,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     telegramIdHint: 'Uses your Telegram photo as your profile avatar and lets you send downloads directly to Telegram.',
     telegramRefreshAvatar: 'Sync photo',
     telegramRemoveIdBtn: 'Remove',
+    telegramAvatarNeedsBotStart: 'ID saved. Send /start to the Telegram bot first, then tap Sync photo to load your avatar.',
+    telegramAvatarNeedsAdmin: 'ID saved, but your Telegram photo is not public on t.me and Telegram is not connected in Admin yet.',
+    telegramAvatarNotFound: 'ID saved, but no visible Telegram profile photo was found for this account.',
     sendToTelegramBtn: 'Send to Telegram',
     sendingToTelegram: 'Sending…',
     sentToTelegram: 'Sent to Telegram',
@@ -1445,6 +1451,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     telegramIdHint: 'پروفایل تلگرام شما به عنوان عکس پروفایل برنامه نمایش داده می‌شود و فایل‌ها به این آیدی ارسال می‌شوند.',
     telegramRefreshAvatar: 'به‌روزرسانی عکس',
     telegramRemoveIdBtn: 'حذف',
+    telegramAvatarNeedsBotStart: 'آیدی ذخیره شد. برای دریافت عکس پروفایل، ابتدا ربات تلگرام را Start بزنید و سپس «به‌روزرسانی عکس» را بزنید.',
+    telegramAvatarNeedsAdmin: 'آیدی ذخیره شد، اما عکس پروفایل شما در t.me عمومی نیست و تلگرام در پنل ادمین هم متصل نشده است.',
+    telegramAvatarNotFound: 'آیدی ذخیره شد، اما عکس پروفایل قابل دسترسی در تلگرام برای این حساب پیدا نشد.',
     sendToTelegramBtn: 'ارسال به تلگرام',
     sendingToTelegram: 'در حال ارسال…',
     sentToTelegram: 'به تلگرام ارسال شد',
@@ -2158,6 +2167,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     telegramIdHint: 'Фото Telegram используется для аватара профиля, а файлы можно отправлять прямо в ваш Telegram.',
     telegramRefreshAvatar: 'Обновить фото',
     telegramRemoveIdBtn: 'Удалить',
+    telegramAvatarNeedsBotStart: 'ID сохранён. Отправьте /start боту в Telegram и нажмите «Обновить фото».',
+    telegramAvatarNeedsAdmin: 'ID сохранён, но фото скрыто на t.me, а Telegram ещё не подключён в админке.',
+    telegramAvatarNotFound: 'ID сохранён, но доступное фото профиля в Telegram не найдено.',
     sendToTelegramBtn: 'Отправить в Telegram',
     sendingToTelegram: 'Отправка…',
     sentToTelegram: 'Отправлено в Telegram',
@@ -2870,6 +2882,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     telegramIdHint: '将使用您的 Telegram 头像作为应用头像，并支持将下载的文件直接发送到您的 Telegram。',
     telegramRefreshAvatar: '同步头像',
     telegramRemoveIdBtn: '移除',
+    telegramAvatarNeedsBotStart: 'ID 已保存。请先向 Telegram 机器人发送 /start，再点击同步头像。',
+    telegramAvatarNeedsAdmin: 'ID 已保存，但您的头像未在 t.me 公开，且后台尚未连接 Telegram。',
+    telegramAvatarNotFound: 'ID 已保存，但未找到可见的 Telegram 个人头像。',
     sendToTelegramBtn: '发送到 Telegram',
     sendingToTelegram: '发送中…',
     sentToTelegram: '已发送到 Telegram',

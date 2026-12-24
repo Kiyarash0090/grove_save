@@ -813,7 +813,13 @@ export default function App() {
 
   const handleUpdateTelegramId = async (
     nextTelegramId: string
-  ): Promise<{ ok: boolean; error?: string; avatarFound?: boolean }> => {
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    avatarFound?: boolean;
+    avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+    botUsername?: string | null;
+  }> => {
     if (!user) return { ok: false, error: t.telegramIdUpdateFailed };
     try {
       const res = await fetch(`${apiBase}/api/user/telegram`, {
@@ -825,19 +831,31 @@ export default function App() {
       const data = (await res.json().catch(() => null)) as {
         user?: AuthUser;
         avatarFound?: boolean;
+        avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+        botUsername?: string | null;
         error?: string;
       } | null;
       if (!res.ok || !data?.user) {
         return { ok: false, error: data?.error || t.telegramIdUpdateFailed };
       }
       setUser(data.user);
-      return { ok: true, avatarFound: data.avatarFound };
+      return {
+        ok: true,
+        avatarFound: data.avatarFound,
+        avatarReason: data.avatarReason,
+        botUsername: data.botUsername ?? null,
+      };
     } catch {
       return { ok: false, error: t.telegramIdUpdateFailed };
     }
   };
 
-  const handleRefreshTelegramAvatar = async (): Promise<{ ok: boolean; avatarFound?: boolean }> => {
+  const handleRefreshTelegramAvatar = async (): Promise<{
+    ok: boolean;
+    avatarFound?: boolean;
+    avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+    botUsername?: string | null;
+  }> => {
     if (!user) return { ok: false };
     try {
       const res = await fetch(`${apiBase}/api/user/telegram/refresh-avatar`, {
@@ -845,10 +863,20 @@ export default function App() {
         credentials: 'include',
         headers: buildAuthHeaders(),
       });
-      const data = (await res.json().catch(() => null)) as { user?: AuthUser; avatarFound?: boolean } | null;
+      const data = (await res.json().catch(() => null)) as {
+        user?: AuthUser;
+        avatarFound?: boolean;
+        avatarReason?: 'ok' | 'telegram_not_configured' | 'bot_needs_start' | 'no_photo';
+        botUsername?: string | null;
+      } | null;
       if (!res.ok || !data?.user) return { ok: false };
       setUser(data.user);
-      return { ok: true, avatarFound: data.avatarFound };
+      return {
+        ok: true,
+        avatarFound: data.avatarFound,
+        avatarReason: data.avatarReason,
+        botUsername: data.botUsername ?? null,
+      };
     } catch {
       return { ok: false };
     }
