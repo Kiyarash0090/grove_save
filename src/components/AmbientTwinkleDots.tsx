@@ -665,12 +665,13 @@ export const AmbientTwinkleDots: React.FC<AmbientTwinkleDotsProps> = React.memo(
     let lastTime = performance.now();
 
     const tick = (now: number) => {
-      const dtSec = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      drawFrame(now, dtSec);
       if (!reducedMotion && !document.hidden) {
         rafId = window.requestAnimationFrame(tick);
       }
+      if (now - lastTime < 32) return;
+      const dtSec = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      drawFrame(now, dtSec);
     };
 
     const startOrRenderStatic = () => {

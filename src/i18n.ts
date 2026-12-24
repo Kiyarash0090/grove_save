@@ -102,6 +102,23 @@ export interface TranslationDict {
   passwordTooShortError: string;
   passwordMismatchError: string;
   passwordUpdateFailed: string;
+  telegramIdLabel: string;
+  telegramIdPlaceholder: string;
+  telegramIdNotSet: string;
+  telegramIdSaved: string;
+  telegramIdCleared: string;
+  telegramIdInvalid: string;
+  telegramIdUpdateFailed: string;
+  telegramIdHint: string;
+  telegramRefreshAvatar: string;
+  telegramRemoveIdBtn: string;
+  sendToTelegramBtn: string;
+  sendingToTelegram: string;
+  sentToTelegram: string;
+  sendToTelegramNoId: string;
+  sendToTelegramGoSettings: string;
+  sendToTelegramFailed: string;
+  sendToTelegramOpenBot: string;
   sectionAppearance: string;
   themeLabel: string;
   themeBlack: string;
@@ -706,6 +723,23 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     passwordTooShortError: 'Password must be at least 6 characters.',
     passwordMismatchError: 'Passwords do not match.',
     passwordUpdateFailed: 'Could not update password. Try again.',
+    telegramIdLabel: 'Telegram ID',
+    telegramIdPlaceholder: '@username or numeric ID',
+    telegramIdNotSet: 'Not set',
+    telegramIdSaved: 'Telegram ID saved',
+    telegramIdCleared: 'Telegram ID removed',
+    telegramIdInvalid: 'Enter a valid @username or numeric Telegram ID.',
+    telegramIdUpdateFailed: 'Could not save Telegram ID. Try again.',
+    telegramIdHint: 'Uses your Telegram photo as your profile avatar and lets you send downloads directly to Telegram.',
+    telegramRefreshAvatar: 'Sync photo',
+    telegramRemoveIdBtn: 'Remove',
+    sendToTelegramBtn: 'Send to Telegram',
+    sendingToTelegram: 'Sending…',
+    sentToTelegram: 'Sent to Telegram',
+    sendToTelegramNoId: 'Set your Telegram ID in Settings first.',
+    sendToTelegramGoSettings: 'Open Settings',
+    sendToTelegramFailed: 'Could not send to Telegram.',
+    sendToTelegramOpenBot: 'Open Bot & /start',
     sectionAppearance: 'Appearance & Language',
     themeLabel: 'Theme',
     themeBlack: 'Pure Black',
@@ -1401,6 +1435,23 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     passwordTooShortError: 'رمز عبور باید حداقل ۶ کاراکتر باشد.',
     passwordMismatchError: 'رمز عبور و تکرار آن یکسان نیستند.',
     passwordUpdateFailed: 'تغییر رمز عبور انجام نشد. دوباره تلاش کنید.',
+    telegramIdLabel: 'آیدی تلگرام',
+    telegramIdPlaceholder: '@username یا آیدی عددی',
+    telegramIdNotSet: 'تنظیم نشده',
+    telegramIdSaved: 'آیدی تلگرام ذخیره شد',
+    telegramIdCleared: 'آیدی تلگرام حذف شد',
+    telegramIdInvalid: 'یک @username یا آیدی عددی معتبر تلگرام وارد کنید.',
+    telegramIdUpdateFailed: 'ذخیره آیدی تلگرام انجام نشد. دوباره تلاش کنید.',
+    telegramIdHint: 'پروفایل تلگرام شما به عنوان عکس پروفایل برنامه نمایش داده می‌شود و فایل‌ها به این آیدی ارسال می‌شوند.',
+    telegramRefreshAvatar: 'به‌روزرسانی عکس',
+    telegramRemoveIdBtn: 'حذف',
+    sendToTelegramBtn: 'ارسال به تلگرام',
+    sendingToTelegram: 'در حال ارسال…',
+    sentToTelegram: 'به تلگرام ارسال شد',
+    sendToTelegramNoId: 'ابتدا آیدی تلگرام خود را در تنظیمات وارد کنید.',
+    sendToTelegramGoSettings: 'رفتن به تنظیمات',
+    sendToTelegramFailed: 'ارسال به تلگرام انجام نشد.',
+    sendToTelegramOpenBot: 'شروع ربات (/start)',
     sectionAppearance: 'ظاهر و زبان',
     themeLabel: 'تم برنامه',
     themeBlack: 'کاملاً سیاه',
@@ -2097,6 +2148,23 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     passwordTooShortError: 'Пароль должен быть не менее 6 символов.',
     passwordMismatchError: 'Пароли не совпадают.',
     passwordUpdateFailed: 'Не удалось обновить пароль. Попробуйте снова.',
+    telegramIdLabel: 'Telegram ID',
+    telegramIdPlaceholder: '@username или числовой ID',
+    telegramIdNotSet: 'Не задан',
+    telegramIdSaved: 'Telegram ID сохранён',
+    telegramIdCleared: 'Telegram ID удалён',
+    telegramIdInvalid: 'Введите корректный @username или числовой ID.',
+    telegramIdUpdateFailed: 'Не удалось сохранить Telegram ID.',
+    telegramIdHint: 'Фото Telegram используется для аватара профиля, а файлы можно отправлять прямо в ваш Telegram.',
+    telegramRefreshAvatar: 'Обновить фото',
+    telegramRemoveIdBtn: 'Удалить',
+    sendToTelegramBtn: 'Отправить в Telegram',
+    sendingToTelegram: 'Отправка…',
+    sentToTelegram: 'Отправлено в Telegram',
+    sendToTelegramNoId: 'Сначала укажите Telegram ID в настройках.',
+    sendToTelegramGoSettings: 'Открыть настройки',
+    sendToTelegramFailed: 'Не удалось отправить в Telegram.',
+    sendToTelegramOpenBot: 'Открыть бота (/start)',
     sectionAppearance: 'Оформление и язык',
     themeLabel: 'Тема',
     themeBlack: 'Чисто чёрная',
@@ -2792,6 +2860,23 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
     passwordTooShortError: '密码长度至少为 6 位。',
     passwordMismatchError: '两次输入的密码不一致。',
     passwordUpdateFailed: '无法更新密码，请重试。',
+    telegramIdLabel: 'Telegram ID',
+    telegramIdPlaceholder: '@username 或数字 ID',
+    telegramIdNotSet: '未设置',
+    telegramIdSaved: '已保存 Telegram ID',
+    telegramIdCleared: '已移除 Telegram ID',
+    telegramIdInvalid: '请输入有效的 @username 或数字 Telegram ID。',
+    telegramIdUpdateFailed: '无法保存 Telegram ID，请重试。',
+    telegramIdHint: '将使用您的 Telegram 头像作为应用头像，并支持将下载的文件直接发送到您的 Telegram。',
+    telegramRefreshAvatar: '同步头像',
+    telegramRemoveIdBtn: '移除',
+    sendToTelegramBtn: '发送到 Telegram',
+    sendingToTelegram: '发送中…',
+    sentToTelegram: '已发送到 Telegram',
+    sendToTelegramNoId: '请先在设置中填写您的 Telegram ID。',
+    sendToTelegramGoSettings: '前往设置',
+    sendToTelegramFailed: '发送到 Telegram 失败。',
+    sendToTelegramOpenBot: '打开机器人 (/start)',
     sectionAppearance: '外观与语言',
     themeLabel: '主题',
     themeBlack: '纯黑模式',

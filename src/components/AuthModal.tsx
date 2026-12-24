@@ -24,6 +24,8 @@ export interface AuthUser {
   provider: 'email' | 'google';
   hasPassword?: boolean;
   role?: 'user' | 'admin';
+  telegramId?: string | null;
+  telegramAvatarUrl?: string | null;
   preferences?: {
     theme?: AppTheme;
     language?: 'en' | 'fa' | 'ru' | 'zh';
@@ -345,7 +347,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-blue-400/20 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-blue-400/20 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-400"
                     placeholder="name@gmail.com"
                   />
                 </div>
@@ -364,7 +366,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-amber-500 dark:focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 dark:focus:ring-amber-400/20 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-amber-500 dark:focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20 dark:focus:ring-amber-400/20 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-400"
                     placeholder="••••••"
                   />
                 </div>

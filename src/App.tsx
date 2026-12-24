@@ -96,6 +96,7 @@ export default function App() {
   // Auth token stays in React memory only; persistent reload sessions use HttpOnly cookie + DB
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [headerAvatarFailed, setHeaderAvatarFailed] = useState(false);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalError, setAuthModalError] = useState<string | null>(null);
@@ -409,6 +410,10 @@ export default function App() {
   useEffect(() => {
     if (!user) clearGuestHistory();
   }, [user]);
+
+  useEffect(() => {
+    setHeaderAvatarFailed(false);
+  }, [user?.telegramAvatarUrl]);
 
   // Hydrate persistent HttpOnly cookie session (or complete Google OAuth redirect callback) on mount
   useEffect(() => {
@@ -806,6 +811,49 @@ export default function App() {
     }
   };
 
+  const handleUpdateTelegramId = async (
+    nextTelegramId: string
+  ): Promise<{ ok: boolean; error?: string; avatarFound?: boolean }> => {
+    if (!user) return { ok: false, error: t.telegramIdUpdateFailed };
+    try {
+      const res = await fetch(`${apiBase}/api/user/telegram`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: buildAuthHeaders(true),
+        body: JSON.stringify({ telegramId: nextTelegramId }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        user?: AuthUser;
+        avatarFound?: boolean;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.user) {
+        return { ok: false, error: data?.error || t.telegramIdUpdateFailed };
+      }
+      setUser(data.user);
+      return { ok: true, avatarFound: data.avatarFound };
+    } catch {
+      return { ok: false, error: t.telegramIdUpdateFailed };
+    }
+  };
+
+  const handleRefreshTelegramAvatar = async (): Promise<{ ok: boolean; avatarFound?: boolean }> => {
+    if (!user) return { ok: false };
+    try {
+      const res = await fetch(`${apiBase}/api/user/telegram/refresh-avatar`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      const data = (await res.json().catch(() => null)) as { user?: AuthUser; avatarFound?: boolean } | null;
+      if (!res.ok || !data?.user) return { ok: false };
+      setUser(data.user);
+      return { ok: true, avatarFound: data.avatarFound };
+    } catch {
+      return { ok: false };
+    }
+  };
+
   const handleUpdatePassword = async (
     currentPassword: string,
     newPassword: string
@@ -1183,25 +1231,7 @@ export default function App() {
             backgroundColor: 'var(--app-header-bg)',
             borderColor: 'var(--app-header-border)',
           }}
-          className={`pointer-events-auto max-w-6xl mx-auto h-14 sm:h-[60px] px-3 sm:px-4 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 border shadow-[0_8px_32px_rgba(0,0,0,0.07),inset_0_1px_0_rgba(255,255,255,0.78)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.14)] flex items-center justify-between gap-3 transition-all duration-500 ${
-            effectiveGlow === 'red'
-              ? 'ring-1 ring-inset ring-red-500/20 dark:ring-red-500/25 shadow-[0_10px_34px_rgba(220,38,38,0.10),inset_0_1px_0_rgba(255,255,255,0.72)] dark:shadow-[0_12px_38px_rgba(220,38,38,0.16),inset_0_1px_0_rgba(255,255,255,0.14)]'
-              : effectiveGlow === 'ytmusic'
-                ? 'ring-1 ring-inset ring-rose-500/25 dark:ring-rose-500/30 shadow-[0_10px_34px_rgba(225,29,72,0.12),inset_0_1px_0_rgba(255,255,255,0.72)] dark:shadow-[0_12px_38px_rgba(225,29,72,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]'
-                : effectiveGlow === 'instagram'
-                  ? 'ring-1 ring-inset ring-[#dd2a7b]/25 shadow-[0_10px_34px_rgba(221,42,123,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                  : effectiveGlow === 'tiktok'
-                    ? 'ring-1 ring-inset ring-cyan-400/25 shadow-[0_10px_34px_rgba(37,244,238,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                    : effectiveGlow === 'x'
-                      ? 'ring-1 ring-inset ring-sky-400/25 shadow-[0_10px_34px_rgba(56,189,248,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                      : effectiveGlow === 'pinterest'
-                        ? 'ring-1 ring-inset ring-[#e60023]/25 shadow-[0_10px_34px_rgba(230,0,35,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                        : effectiveGlow === 'aparat'
-                          ? 'ring-1 ring-inset ring-[#ed145b]/25 shadow-[0_10px_34px_rgba(237,20,91,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                          : effectiveGlow === 'googleplay'
-                            ? 'ring-1 ring-inset ring-emerald-500/25 shadow-[0_10px_34px_rgba(16,185,129,0.10),inset_0_1px_0_rgba(255,255,255,0.72)]'
-                            : ''
-          }`}
+          className="pointer-events-auto max-w-6xl mx-auto h-14 sm:h-[60px] px-3 sm:px-4 rounded-2xl backdrop-blur-2xl backdrop-saturate-150 border shadow-[0_8px_28px_rgba(0,0,0,0.07),inset_0_1px_0_rgba(255,255,255,0.78)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] flex items-center justify-between gap-3 transition-colors duration-300"
         >
           <button
             type="button"
@@ -1239,7 +1269,7 @@ export default function App() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                  className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400 leading-none"
+                  className="text-[10px] font-medium text-zinc-600 dark:text-zinc-300 leading-none"
                 >
                   {activeTab === 0
                     ? youtubePlatformMode === 'music'
@@ -1304,7 +1334,16 @@ export default function App() {
               {user ? (
                 <>
                   <span className="relative w-7 h-7 rounded-full bg-gradient-to-br from-zinc-800 to-black dark:from-white dark:to-zinc-300 text-white dark:text-black text-xs font-bold flex items-center justify-center shrink-0 shadow-sm ring-1 ring-black/10 dark:ring-white/30">
-                    {user.displayName.charAt(0).toUpperCase()}
+                    {user.telegramAvatarUrl && !headerAvatarFailed ? (
+                      <img
+                        src={`${apiBase}${user.telegramAvatarUrl}`}
+                        alt={user.displayName}
+                        onError={() => setHeaderAvatarFailed(true)}
+                        className="w-full h-full rounded-full object-cover"
+                      />
+                    ) : (
+                      user.displayName.charAt(0).toUpperCase()
+                    )}
                     <span
                       aria-hidden="true"
                       className={`absolute -bottom-0.5 -end-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 ${
@@ -1328,7 +1367,7 @@ export default function App() {
       </header>
 
       {/* Main Swipeable Viewport */}
-      <main className={`relative px-4 sm:px-6 pt-4 sm:pt-5 ${videoFullscreen ? 'z-[100]' : 'z-10'}`}>
+      <main className={`grove-main-viewport relative px-4 sm:px-6 pt-4 sm:pt-5 ${videoFullscreen ? 'z-[100]' : 'z-10'}`}>
         {/* Keep DownloaderView mounted across tab switches so active downloads never stop or reset, while collapsing layout immediately when inactive */}
         <div className={activeTab === 1 ? 'block' : 'hidden'} aria-hidden={activeTab !== 1}>
           <motion.div
@@ -1353,6 +1392,8 @@ export default function App() {
               isGuest={!user}
               isAdmin={user?.role === 'admin'}
               authToken={authToken}
+              userTelegramId={user?.telegramId ?? null}
+              onOpenSettings={() => switchTab(2)}
               onPushBackOverlay={handlePushBackOverlay}
               onPopBackOverlay={handlePopBackOverlay}
               externalUrlRequest={pendingDownloadUrl}
@@ -1371,7 +1412,6 @@ export default function App() {
               variants={TAB_VARIANTS}
               initial="enter"
               animate="center"
-              exit="exit"
               transition={TAB_TRANSITION}
               transformTemplate={videoFullscreen ? () => 'none' : undefined}
               style={videoFullscreen ? { transform: 'none' } : undefined}
@@ -1403,7 +1443,6 @@ export default function App() {
               variants={TAB_VARIANTS}
               initial="enter"
               animate="center"
-              exit="exit"
               transition={TAB_TRANSITION}
             >
               <SettingsView
@@ -1421,6 +1460,8 @@ export default function App() {
                 onOpenAuth={openAuthModal}
                 onSignOut={handleSignOut}
                 onUpdateDisplayName={handleUpdateDisplayName}
+                onUpdateTelegramId={handleUpdateTelegramId}
+                onRefreshTelegramAvatar={handleRefreshTelegramAvatar}
                 onUpdatePassword={handleUpdatePassword}
                 apiBase={apiBase}
                 announcements={announcements}
@@ -1439,7 +1480,6 @@ export default function App() {
               variants={TAB_VARIANTS}
               initial="enter"
               animate="center"
-              exit="exit"
               transition={TAB_TRANSITION}
             >
               <InfoView
@@ -1532,7 +1572,7 @@ export default function App() {
       <nav
         ref={ytNavRef}
         aria-label="Primary Navigation"
-        className={`fixed bottom-4 left-1/2 -translate-x-1/2 h-14 px-2.5 rounded-full bg-white/55 dark:bg-white/[0.08] backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.1] neon-dock flex items-center gap-1.5 sm:gap-2 ${
+        className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 h-14 px-2.5 rounded-full bg-white/65 dark:bg-zinc-950/75 backdrop-blur-2xl backdrop-saturate-150 border border-white/75 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.1] neon-dock flex items-center gap-1.5 sm:gap-2 ${
           videoFullscreen ? 'hidden' : 'z-40'
         }`}
       >
@@ -1595,7 +1635,7 @@ export default function App() {
           className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 select-none touch-manipulation cursor-pointer ${
             activeTab === 0
               ? 'text-white'
-              : 'text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400'
+              : 'text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400'
           }`}
         >
           <motion.span
@@ -1637,7 +1677,7 @@ export default function App() {
           className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 1
               ? 'text-white dark:text-black'
-              : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+              : 'text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
           }`}
         >
           <span className="relative z-10 inline-flex items-center justify-center">
@@ -1699,7 +1739,7 @@ export default function App() {
           className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 2
               ? 'text-white dark:text-black'
-              : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+              : 'text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
           }`}
         >
           <motion.span
@@ -1725,7 +1765,7 @@ export default function App() {
           className={`relative z-10 min-h-[44px] min-w-[56px] rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
             activeTab === 3
               ? 'text-white dark:text-black'
-              : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+              : 'text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white'
           }`}
         >
           <motion.span

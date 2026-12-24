@@ -120,7 +120,7 @@ export const SetPasswordModal: React.FC<SetPasswordModalProps> = ({
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     disabled={saving}
-                    className="w-full min-h-[48px] ps-10 pe-11 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white focus:ring-2 focus:ring-black/10 dark:focus:ring-white/10 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+                    className="w-full min-h-[48px] ps-10 pe-11 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white focus:ring-2 focus:ring-black/10 dark:focus:ring-white/10 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-400"
                     placeholder="••••••"
                   />
                   <button
@@ -150,7 +150,7 @@ export const SetPasswordModal: React.FC<SetPasswordModalProps> = ({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     disabled={saving}
-                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white focus:ring-2 focus:ring-black/10 dark:focus:ring-white/10 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+                    className="w-full min-h-[48px] ps-10 pe-3.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-black/15 dark:border-white/20 text-sm text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white focus:ring-2 focus:ring-black/10 dark:focus:ring-white/10 transition-all duration-150 placeholder:text-zinc-400 dark:placeholder:text-zinc-400"
                     placeholder="••••••"
                   />
                 </div>

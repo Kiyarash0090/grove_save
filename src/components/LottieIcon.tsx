@@ -12,25 +12,6 @@ interface LottieIconProps {
   ariaLabel?: string;
 }
 
-function applyCurrentColorToSvg(container: HTMLElement) {
-  const svg = container.querySelector('svg');
-  if (!svg) return;
-  svg.style.width = '100%';
-  svg.style.height = '100%';
-  svg.style.display = 'block';
-  const nodes = svg.querySelectorAll('path, circle, rect, ellipse, polygon, polyline, line');
-  nodes.forEach((node) => {
-    const stroke = node.getAttribute('stroke');
-    if (stroke && stroke !== 'none') {
-      node.setAttribute('stroke', 'currentColor');
-    }
-    const fill = node.getAttribute('fill');
-    if (fill && fill !== 'none') {
-      node.setAttribute('fill', 'currentColor');
-    }
-  });
-}
-
 export const LottieIcon: React.FC<LottieIconProps> = ({
   animationData,
   className = 'w-5 h-5',
@@ -70,9 +51,6 @@ export const LottieIcon: React.FC<LottieIconProps> = ({
     animRef.current = anim;
 
     const syncColors = () => {
-      if (tintCurrentColor) {
-        applyCurrentColorToSvg(container);
-      }
       if (prefersReduced) {
         const endFrame = Math.max(0, anim.totalFrames - 1);
         anim.goToAndStop(endFrame, true);
@@ -80,16 +58,12 @@ export const LottieIcon: React.FC<LottieIconProps> = ({
     };
 
     const removeDomListener = anim.addEventListener('DOMLoaded', syncColors);
-    const removeFrameListener = tintCurrentColor
-      ? anim.addEventListener('enterFrame', () => applyCurrentColorToSvg(container))
-      : undefined;
 
     // Run once synchronously if SVG mounted immediately
     syncColors();
 
     return () => {
       removeDomListener?.();
-      removeFrameListener?.();
       anim.destroy();
       animRef.current = null;
     };
@@ -101,7 +75,7 @@ export const LottieIcon: React.FC<LottieIconProps> = ({
       role={ariaLabel ? 'img' : undefined}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel ? undefined : true}
-      className={`inline-flex items-center justify-center shrink-0 pointer-events-none ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 pointer-events-none ${tintCurrentColor ? 'lottie-tint' : ''} ${className}`}
     />
   );
 };

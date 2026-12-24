@@ -312,7 +312,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
   };
 
   return (
-    <div className="max-w-4xl mx-auto pb-28 space-y-7">
+    <div className="max-w-4xl mx-auto pb-2 space-y-7">
       <div className="px-1 flex items-baseline justify-between gap-3">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white">
           {t.infoTitle}
@@ -321,7 +321,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
 
       {/* Section 1: Hero Brand & Capabilities Showcase */}
       <section aria-labelledby="info-about">
-        <div className="theme-surface neon-white-box rounded-3xl border relative overflow-hidden p-5 sm:p-6 space-y-5 transition-colors duration-300">
+        <div className="theme-surface rounded-3xl border relative overflow-hidden p-5 sm:p-6 space-y-5 transition-colors duration-300">
           <div
             aria-hidden="true"
             style={{
@@ -344,7 +344,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                   >
                     Grove Save
                   </h2>
-                  <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
                     {t.aboutValue}
                   </p>
                 </div>
@@ -459,7 +459,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                       {/* Section A: Supported Platforms */}
                       {(featureFilter === 'all' || featureFilter === 'platforms') && (
                         <div className="space-y-3">
-                          <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                          <h3 className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                             {t.infoFeaturesPlatformsTitle}
                           </h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
@@ -476,7 +476,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                                 <div className="text-sm font-bold text-black dark:text-white truncate">
                                   {platform.name}
                                 </div>
-                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
                                   {platform.badge}
                                 </div>
                               </div>
@@ -488,7 +488,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                                   className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
                                 >
                                   <Check
-                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 mt-0.5 shrink-0"
+                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-400 mt-0.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                   <span>{item}</span>
@@ -504,7 +504,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                   {/* Section B: General Public Features */}
                   {(featureFilter === 'all' || featureFilter === 'general') && (
                     <div className="space-y-3">
-                      <h3 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                      <h3 className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         {t.infoFeaturesGeneralTitle}
                       </h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
@@ -528,7 +528,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                                   className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed"
                                 >
                                   <Check
-                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500 mt-0.5 shrink-0"
+                                    className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-400 mt-0.5 shrink-0"
                                     aria-hidden="true"
                                   />
                                   <span>{item}</span>
@@ -554,13 +554,13 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         <div className="px-2 pb-2.5 flex items-center justify-between gap-2">
           <h2
             id="info-announcements"
-            className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-2"
+            className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 flex items-center gap-2"
           >
             <Megaphone className="w-3.5 h-3.5" />
             <span>{t.announcementsTitle}</span>
           </h2>
           {announcements.length > 0 && (
-            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+            <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
               {announcements.length}
             </span>
           )}
@@ -569,8 +569,8 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         <div className="theme-surface rounded-2xl border overflow-hidden transition-colors duration-300">
           {announcements.length === 0 ? (
             <div className="px-6 py-8 flex flex-col items-center justify-center gap-2 text-center">
-              <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-12 h-12 text-zinc-400 dark:text-zinc-500" />
-              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
+              <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-12 h-12 text-zinc-400 dark:text-zinc-400" />
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300">
                 {t.announcementsEmpty}
               </p>
             </div>
@@ -587,7 +587,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                     </h3>
                     <time
                       dateTime={new Date(item.createdAt).toISOString()}
-                      className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0"
+                      className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0"
                     >
                       {formatAnnouncementDate(item.createdAt, language)}
                     </time>
@@ -606,7 +606,7 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
       <section aria-labelledby="info-channel">
         <h2
           id="info-channel"
-          className="px-2 pb-2.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-2 pb-2.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
         >
           {t.infoChannelTitle}
         </h2>
@@ -657,11 +657,11 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
         <div className="px-2 pb-2.5 space-y-0.5">
           <h2
             id="info-bots"
-            className="text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+            className="text-xs font-semibold text-zinc-600 dark:text-zinc-300"
           >
             {t.infoBotsTitle}
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300">
             {t.infoBotsDesc}
           </p>
         </div>
@@ -711,13 +711,13 @@ export const InfoView: React.FC<InfoViewProps> = ({ t, language, announcements }
                     </span>
                     <span
                       dir="ltr"
-                      className="block text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate text-start"
+                      className="block text-[11px] font-mono text-zinc-600 dark:text-zinc-300 truncate text-start"
                     >
                       {bot.handle}
                     </span>
                   </span>
                 </span>
-                <ArrowUpRight className="relative w-4 h-4 text-zinc-400 group-hover:text-black dark:group-hover:text-white transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
+                <ArrowUpRight className="relative w-4 h-4 text-zinc-500 dark:text-zinc-300 group-hover:text-black dark:group-hover:text-white transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0" />
               </motion.a>
             );
           })}

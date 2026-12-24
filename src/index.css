@@ -9,6 +9,7 @@
   font-weight: 100 500;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+2013-2026;
 }
 
 @font-face {
@@ -19,12 +20,20 @@
   font-weight: 600 900;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00FF, U+2013-2026;
+}
+
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
 }
 
 @theme {
-  --font-display: 'Grove Sans', system-ui, -apple-system, sans-serif;
-  --font-sans: 'Grove Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Grove Sans', system-ui, -apple-system, sans-serif;
+  --font-display: 'Grove Sans', 'Vazirmatn', system-ui, sans-serif;
+  --font-sans: 'Grove Sans', 'Vazirmatn', system-ui, sans-serif;
+  --font-mono: 'Grove Sans', 'Vazirmatn', system-ui, sans-serif;
 }
 
 @layer base {
@@ -53,27 +62,30 @@
 
   html.dark {
     color-scheme: dark;
-    scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
     --app-bg: #000000;
-    --app-header-bg: rgba(0, 0, 0, 0.45);
-    --app-header-border: rgba(255, 255, 255, 0.12);
+    --app-bg-gradient:
+      radial-gradient(circle at 16% 10%, rgba(56, 189, 248, 0.095), transparent 44%),
+      radial-gradient(circle at 86% 24%, rgba(168, 85, 247, 0.09), transparent 46%),
+      radial-gradient(circle at 50% 90%, rgba(20, 184, 166, 0.075), transparent 52%);
+    --app-header-bg: rgba(8, 10, 16, 0.68);
+    --app-header-border: rgba(255, 255, 255, 0.14);
     --app-card-bg: rgba(255, 255, 255, 0.055);
     --app-card-border: rgba(255, 255, 255, 0.15);
     --app-card-ring:
-      0 12px 36px rgba(0, 0, 0, 0.58),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    --app-glow-top: rgba(255, 255, 255, 0.15);
-    --app-glow-bottom: rgba(255, 255, 255, 0.1);
-    --app-dot-bg: rgba(255, 255, 255, 0.92);
-    --app-dot-glow: rgba(255, 255, 255, 0.85);
+      0 12px 32px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.17);
+    --app-glow-top: rgba(129, 140, 248, 0.2);
+    --app-glow-bottom: rgba(45, 212, 191, 0.12);
+    --app-dot-bg: rgba(255, 255, 255, 0.88);
+    --app-dot-glow: rgba(186, 230, 253, 0.72);
     --app-box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.28),
-      0 0 28px rgba(255, 255, 255, 0.18),
-      inset 0 0 16px rgba(255, 255, 255, 0.05);
+      0 0 0 1px rgba(255, 255, 255, 0.22),
+      0 0 18px rgba(255, 255, 255, 0.1);
     --app-dock-shadow:
-      0 14px 36px -6px rgba(0, 0, 0, 0.9),
-      0 0 26px rgba(255, 255, 255, 0.26),
-      0 0 0 1px rgba(255, 255, 255, 0.32);
+      0 14px 34px -8px rgba(0, 0, 0, 0.85),
+      0 0 0 1px rgba(255, 255, 255, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
   html[data-theme="spring"] {
@@ -330,11 +342,15 @@
 
 .theme-surface {
   background-color: var(--app-card-bg);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, transparent 45%);
   border-color: var(--app-card-border);
   box-shadow: var(--app-card-ring);
-  backdrop-filter: blur(28px) saturate(150%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
 }
+
+.dark .theme-surface {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 48%, transparent 100%);
+}
+
 
 .neon-white-box {
   box-shadow: var(--app-box-shadow);
@@ -465,16 +481,25 @@
 }
 
 .neon-dock {
-  box-shadow: var(--app-dock-shadow);
+  box-shadow:
+    0 12px 30px -8px rgba(0, 0, 0, 0.22),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+.dark .neon-dock {
+  box-shadow:
+    0 14px 34px -8px rgba(0, 0, 0, 0.88),
+    0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 @keyframes radiantFloat {
   0%, 100% {
-    transform: translate3d(-50%, 0, 0) scale(1);
+    transform: translate3d(-50%, 0, 0);
     opacity: 0.72;
   }
   50% {
-    transform: translate3d(-50%, -18px, 0) scale(1.09);
+    transform: translate3d(-50%, -18px, 0);
     opacity: 1;
   }
 }
@@ -539,3 +564,20 @@ html.grove-fs-lock body {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+.lottie-tint svg { width: 100%; height: 100%; display: block; }
+.lottie-tint svg [stroke]:not([stroke="none"]) { stroke: currentColor; }
+.lottie-tint svg [fill]:not([fill="none"]) { fill: currentColor; }
+
+main { padding-bottom: 6rem; }
+body:has(.grove-mini-player) main { padding-bottom: 11rem; }
+
+.shine { position: relative; overflow: hidden; }
+.shine::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, #ffffff30 50%, transparent 65%);
+  transform: translateX(-100%);
+  animation: shine .8s ease-out;
+}
+@keyframes shine { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .shine::after { display: none; } }

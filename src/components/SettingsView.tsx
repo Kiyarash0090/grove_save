@@ -68,6 +68,8 @@ interface SettingsViewProps {
   onOpenAuth: () => void;
   onSignOut: () => void;
   onUpdateDisplayName: (nextName: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateTelegramId: (nextTelegramId: string) => Promise<{ ok: boolean; error?: string; avatarFound?: boolean }>;
+  onRefreshTelegramAvatar: () => Promise<{ ok: boolean; avatarFound?: boolean }>;
   onUpdatePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   apiBase: string;
   announcements: AnnouncementItem[];
@@ -103,6 +105,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenAuth,
   onSignOut,
   onUpdateDisplayName,
+  onUpdateTelegramId,
+  onRefreshTelegramAvatar,
   onUpdatePassword,
   apiBase,
   announcements,
@@ -157,6 +161,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPasswordInputs, setShowPasswordInputs] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [editingTelegramId, setEditingTelegramId] = useState(false);
+  const [telegramIdDraft, setTelegramIdDraft] = useState('');
+  const [telegramIdSaving, setTelegramIdSaving] = useState(false);
+  const [avatarRefreshing, setAvatarRefreshing] = useState(false);
+  const [settingsAvatarFailed, setSettingsAvatarFailed] = useState(false);
+  const [telegramIdFeedback, setTelegramIdFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    setSettingsAvatarFailed(false);
+  }, [user?.telegramAvatarUrl]);
 
   const [internalAdminPage, setInternalAdminPage] = useState<AdminPage>('main');
   const adminPage = controlledAdminPage ?? internalAdminPage;
@@ -1969,6 +1984,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const startEditingTelegramId = () => {
+    if (!user) return;
+    setTelegramIdDraft(user.telegramId || '');
+    setTelegramIdFeedback(null);
+    setEditingTelegramId(true);
+  };
+
+  const cancelEditingTelegramId = () => {
+    setEditingTelegramId(false);
+    setTelegramIdDraft('');
+    setTelegramIdFeedback(null);
+  };
+
+  const submitTelegramIdChange = async (e?: React.FormEvent, clear = false) => {
+    if (e) e.preventDefault();
+    if (!user || telegramIdSaving) return;
+    const raw = clear ? '' : telegramIdDraft.trim();
+    if (
+      !clear &&
+      raw &&
+      !/^(?:https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\/)?(?:@?[a-zA-Z][a-zA-Z0-9_]{3,31}|-?\d{5,20})\/?$/i.test(
+        raw
+      )
+    ) {
+      setTelegramIdFeedback({ type: 'error', text: t.telegramIdInvalid });
+      return;
+    }
+    setTelegramIdSaving(true);
+    setTelegramIdFeedback(null);
+    const result = await onUpdateTelegramId(raw);
+    setTelegramIdSaving(false);
+    if (result.ok) {
+      setEditingTelegramId(false);
+      setTelegramIdFeedback({
+        type: 'success',
+        text: raw ? t.telegramIdSaved : t.telegramIdCleared,
+      });
+      setTimeout(() => {
+        setTelegramIdFeedback((prev) => (prev?.type === 'success' ? null : prev));
+      }, 2600);
+    } else {
+      setTelegramIdFeedback({ type: 'error', text: result.error || t.telegramIdUpdateFailed });
+    }
+  };
+
+  const handleRefreshAvatar = async () => {
+    if (!user || avatarRefreshing) return;
+    setAvatarRefreshing(true);
+    await onRefreshTelegramAvatar();
+    setAvatarRefreshing(false);
+  };
+
   const handleClear = () => {
     onClearHistory();
     setClearedFeedback(true);
@@ -1977,7 +2044,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   if (isAdmin && adminPage === 'xray') {
     return (
-      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+      <div className="max-w-3xl mx-auto pb-2 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <button
             type="button"
@@ -1990,7 +2057,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-1">
-          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
             {t.sectionAdmin}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
@@ -2006,7 +2073,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="text-sm font-medium text-black dark:text-white">
                   {t.xrayEnableLabel}
                 </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                   {t.xrayEnableDesc}
                 </p>
                 <div className="mt-1.5 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
@@ -2043,7 +2110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="p-4 sm:p-5 space-y-5">
               {!xrayBinaryInstalled && (
-                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/55 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/15">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/55 dark:bg-white/[0.04] backdrop-blur-none border border-black/10 dark:border-white/15">
                   <span className="text-xs text-zinc-600 dark:text-zinc-300">
                     {t.xrayStatusNotInstalled}
                   </span>
@@ -2070,7 +2137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder="https://www.youtube.com/watch?v=jNQXAC9IVRw"
                   className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                 />
-                <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">{t.xrayTestUrlDesc}</p>
+                <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-300">{t.xrayTestUrlDesc}</p>
               </div>
 
               <div>
@@ -2085,7 +2152,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   rows={5}
                   className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                 />
-                <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">{t.xrayConfigDesc}</p>
+                <p className="mt-1.5 text-xs text-zinc-600 dark:text-zinc-300">{t.xrayConfigDesc}</p>
               </div>
 
               <div className="flex flex-wrap gap-2 pt-1">
@@ -2193,7 +2260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 {xrayProfiles.length === 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 py-2">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 py-2">
                     {t.xrayProfilesEmpty}
                   </p>
                 ) : (
@@ -2204,7 +2271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       return (
                         <div
                           key={profile.id}
-                          className={`p-3 rounded-xl border backdrop-blur-md transition-colors ${
+                          className={`p-3 rounded-xl border backdrop-blur-none transition-colors ${
                             isActive
                               ? 'bg-white/70 dark:bg-white/[0.09] border-black dark:border-white'
                               : 'bg-white/45 dark:bg-white/[0.04] border-black/10 dark:border-white/15'
@@ -2215,7 +2282,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               <div className="text-xs font-semibold text-black dark:text-white break-words">
                                 {profile.name}
                               </div>
-                              <div className="mt-0.5 text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                              <div className="mt-0.5 text-[11px] font-mono text-zinc-600 dark:text-zinc-300 tabular-nums">
                                 {profile.protocol.toUpperCase()} · {profile.address}
                                 {isActive ? ` · ${t.xrayActiveLabel}` : ''}
                               </div>
@@ -2317,7 +2384,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   if (isAdmin && adminPage === 'pot') {
     return (
-      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+      <div className="max-w-3xl mx-auto pb-2 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <button
             type="button"
@@ -2330,7 +2397,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-1">
-          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
             {t.sectionAdmin}
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
@@ -2346,7 +2413,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="text-sm font-medium text-black dark:text-white">
                   {t.potEnableLabel}
                 </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                   {t.potEnableDesc}
                 </p>
                 <div className="mt-1.5 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
@@ -2383,7 +2450,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="p-4 sm:p-5 space-y-4">
               {potMode === 'managed' && (!potInstalled || !potPluginInstalled) && (
-                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/55 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/15">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white/55 dark:bg-white/[0.04] backdrop-blur-none border border-black/10 dark:border-white/15">
                   <span className="text-xs text-zinc-600 dark:text-zinc-300">
                     {!potInstalled ? t.potStatusNotInstalled : t.potPluginMissing}
                   </span>
@@ -2467,7 +2534,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="text-xs font-semibold text-black dark:text-white">
                         {t.potJsRuntimeSection}
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                         {t.potJsRuntimeDesc}
                       </p>
                       <div className="mt-1.5 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
@@ -2529,7 +2596,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="text-xs font-medium text-black dark:text-white">
                       {t.potEjsRemoteLabel}
                     </div>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                       {t.potEjsRemoteDesc}
                     </p>
                   </div>
@@ -2603,7 +2670,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <h2 className="text-sm font-semibold text-black dark:text-white">
                     {t.youtubeCookiesSection}
                   </h2>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                     {t.youtubeCookiesDesc}
                   </p>
                 </div>
@@ -2689,7 +2756,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ];
 
     return (
-      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+      <div className="max-w-3xl mx-auto pb-2 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <button
             type="button"
@@ -2702,12 +2769,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-1">
-          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t.sectionAdmin}</p>
+          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">{t.sectionAdmin}</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
             <SlidersHorizontal className="w-6 h-6 shrink-0" />
             <span>{t.sectionYoutubeEngine}</span>
           </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{t.youtubeEngineDesc}</p>
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-1">{t.youtubeEngineDesc}</p>
         </div>
 
         <section aria-label={t.sectionYoutubeEngine}>
@@ -2772,7 +2839,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
                     {t.youtubeEngineClientLabel}
                   </label>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 mb-2">
                     {t.youtubeEngineClientDesc}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2801,7 +2868,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="text-xs font-medium text-black dark:text-white">
                       {t.youtubeEngineBotFallbackLabel}
                     </div>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                       {t.youtubeEngineBotFallbackDesc}
                     </p>
                   </div>
@@ -2837,7 +2904,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={ytEngineTestUrl}
                   onChange={(e) => setYtEngineTestUrl(e.target.value)}
                   placeholder="https://www.youtube.com/watch?v=jNQXAC9IVRw"
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                 />
               </div>
 
@@ -2902,7 +2969,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     )}
                   </div>
                   {ytEngineTestResult.qualities && ytEngineTestResult.qualities.length > 0 && (
-                    <div className="font-mono text-zinc-500 dark:text-zinc-400">
+                    <div className="font-mono text-zinc-600 dark:text-zinc-300">
                       {t.youtubeEngineQualitiesLabel}: {ytEngineTestResult.qualities.join(', ')}
                     </div>
                   )}
@@ -2925,7 +2992,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const statusLabel = connected ? t.telegramConnected : t.telegramNotConnected;
 
     return (
-      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+      <div className="max-w-3xl mx-auto pb-2 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <button
             type="button"
@@ -2938,7 +3005,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-1">
-          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t.sectionAdmin}</p>
+          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">{t.sectionAdmin}</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
             <Send className="w-6 h-6 shrink-0" />
             <span>{t.sectionTelegram}</span>
@@ -2950,7 +3017,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="px-4 py-4 flex items-center justify-between gap-4 border-b border-black/10 dark:border-white/10">
               <div className="min-w-0">
                 <div className="text-sm font-medium text-black dark:text-white">{t.telegramEnableLabel}</div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.telegramEnableDesc}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">{t.telegramEnableDesc}</p>
                 <div className="mt-1.5 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
                   {statusLabel}
                   {connected && tgStatus?.account ? ` · ${tgStatus.account}` : ''}
@@ -2989,7 +3056,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-black dark:text-white">{t.telegramUploadLabel}</div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.telegramUploadDesc}</p>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">{t.telegramUploadDesc}</p>
                 </div>
                 <button
                   type="button"
@@ -3053,7 +3120,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={tgApiId}
                     onChange={(e) => setTgApiId(e.target.value)}
                     placeholder="12345678"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                   />
                 </div>
                 <div>
@@ -3067,11 +3134,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => setTgApiHash(e.target.value)}
                     placeholder={tgStatus?.hasApiHash ? tgStatus.apiHashMasked : '0123456789abcdef0123456789abcdef'}
                     autoComplete="new-password"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                   />
                 </div>
               </div>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.telegramApiIdDesc}</p>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-300">{t.telegramApiIdDesc}</p>
 
               {tgMode === 'bot' && (
                 <div>
@@ -3085,7 +3152,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => setTgBotToken(e.target.value)}
                     placeholder={tgStatus?.hasBotToken ? '••••••••••••' : '123456789:AA...'}
                     autoComplete="new-password"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                   />
                 </div>
               )}
@@ -3100,11 +3167,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={tgChannel}
                   onChange={(e) => setTgChannel(e.target.value)}
                   placeholder={t.telegramChannelPlaceholder}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                 />
               </div>
 
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.telegramSecretsHint}</p>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-300">{t.telegramSecretsHint}</p>
 
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
@@ -3152,7 +3219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <Smartphone className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <h2 className="text-sm font-semibold text-black dark:text-white">{t.telegramAccountLabel}</h2>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
                         {statusLabel}
                         {tgStatus?.account ? ` · ${tgStatus.account}` : ''}
                       </p>
@@ -3172,7 +3239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onChange={(e) => setTgPhone(e.target.value)}
                           placeholder={t.telegramPhonePlaceholder}
                           autoComplete="tel"
-                          className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                          className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                         />
                       </div>
 
@@ -3198,7 +3265,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) => setTgCode(e.target.value)}
                             placeholder={t.telegramCodePlaceholder}
                             autoComplete="one-time-code"
-                            className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                            className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                           />
                         </div>
                         <div>
@@ -3212,7 +3279,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) => setTgPassword(e.target.value)}
                             placeholder={t.telegramPasswordPlaceholder}
                             autoComplete="current-password"
-                            className={`w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20 ${
+                            className={`w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20 ${
                               tgNeedsPassword
                                 ? 'border-red-400 dark:border-red-700'
                                 : 'border-black/10 dark:border-white/15'
@@ -3252,7 +3319,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Stored files inventory */}
         <section aria-label={t.telegramStorageTitle}>
           <div className="px-4 pb-2 flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+            <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
               {t.telegramStorageTitle}
             </h2>
             {tgFiles.length > 0 && (
@@ -3278,7 +3345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
             <div className="p-4 sm:p-5 space-y-3">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.telegramStorageDesc}</p>
+              <p className="text-xs text-zinc-600 dark:text-zinc-300">{t.telegramStorageDesc}</p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
                 <span>
                   {tgFileCount} {t.telegramFilesCount}
@@ -3287,7 +3354,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               {tgFiles.length === 0 ? (
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.telegramNoFiles}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300">{t.telegramNoFiles}</p>
               ) : (
                 <ul
                   ref={tgFilesScrollRef}
@@ -3305,7 +3372,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         >
                           {file.title || file.file_name || file.id}
                         </span>
-                        <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono tabular-nums">
+                        <span className="block text-[11px] text-zinc-600 dark:text-zinc-300 truncate font-mono tabular-nums">
                           {formatBytes(file.size_bytes)}
                           {file.user_email ? ` · ${file.user_email}` : ''}
                         </span>
@@ -3326,7 +3393,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Server disk / cache purge */}
         <section aria-label={t.cachePurgeTitle}>
-          <h2 className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          <h2 className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
             {t.cachePurgeTitle}
           </h2>
           <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
@@ -3334,7 +3401,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <HardDrive className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-black dark:text-white">{t.cachePurgeTitle}</h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.cachePurgeDesc}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">{t.cachePurgeDesc}</p>
               </div>
             </div>
             <div className="p-4 sm:p-5 space-y-3">
@@ -3368,7 +3435,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Database backup */}
         <section aria-label={t.dbBackupSection}>
-          <h2 className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          <h2 className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
             {t.dbBackupSection}
           </h2>
           <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
@@ -3376,7 +3443,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Database className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-black dark:text-white">{t.dbBackupSection}</h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.dbBackupDesc}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">{t.dbBackupDesc}</p>
               </div>
             </div>
             <div className="p-4 sm:p-5 space-y-4">
@@ -3390,9 +3457,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ].map((stat) => (
                     <div
                       key={stat.label}
-                      className="rounded-xl bg-white/50 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/15 px-3 py-2.5"
+                      className="rounded-xl bg-white/50 dark:bg-white/[0.04] backdrop-blur-none border border-black/10 dark:border-white/15 px-3 py-2.5"
                     >
-                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{stat.label}</div>
+                      <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">{stat.label}</div>
                       <div className="text-sm font-semibold text-black dark:text-white font-mono tabular-nums mt-0.5">
                         {stat.value}
                       </div>
@@ -3443,24 +3510,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               <div>
-                <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1.5">
+                <div className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 mb-1.5">
                   {t.dbBackupServerTitle}
                 </div>
                 {dbBackups.length === 0 ? (
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{t.dbBackupEmpty}</p>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300">{t.dbBackupEmpty}</p>
                 ) : (
                   <ul className="space-y-1">
                     {dbBackups.slice(0, 8).map((item) => (
                       <li key={item.fileName}>
                         <a
                           href={`${apiBase}/api/admin/db/backups/${encodeURIComponent(item.fileName)}`}
-                          className="flex items-center gap-2 rounded-lg px-3 py-2 bg-white/50 dark:bg-white/[0.04] backdrop-blur-md border border-black/10 dark:border-white/15 text-xs hover:bg-white/70 dark:hover:bg-white/[0.08] transition-colors"
+                          className="flex items-center gap-2 rounded-lg px-3 py-2 bg-white/50 dark:bg-white/[0.04] backdrop-blur-none border border-black/10 dark:border-white/15 text-xs hover:bg-white/70 dark:hover:bg-white/[0.08] transition-colors"
                         >
                           <Download className="w-3.5 h-3.5 shrink-0 text-zinc-500" />
                           <span className="font-mono truncate flex-1 text-black dark:text-white">
                             {item.fileName}
                           </span>
-                          <span className="text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                          <span className="text-zinc-600 dark:text-zinc-300 tabular-nums shrink-0">
                             {formatBytes(item.sizeBytes)}
                           </span>
                         </a>
@@ -3479,7 +3546,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Send className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <h4 className="text-sm font-semibold text-black dark:text-white">{t.dbTgTitle}</h4>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.dbTgDesc}</p>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">{t.dbTgDesc}</p>
                   </div>
                 </div>
                 <button
@@ -3544,7 +3611,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={dbTgChannel}
                   onChange={(e) => setDbTgChannel(e.target.value)}
                   placeholder={t.dbTgChannelPlaceholder}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 font-mono text-xs text-black dark:text-white placeholder-zinc-500 dark:placeholder-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                 />
 
                 {dbTgShowChats && dbTgChats.length > 0 && (
@@ -3566,7 +3633,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <div className="text-xs font-medium text-black dark:text-white truncate">
                               {chat.title || targetValue}
                             </div>
-                            <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">
+                            <div className="text-[11px] font-mono text-zinc-600 dark:text-zinc-300 truncate">
                               {targetValue}
                             </div>
                           </div>
@@ -3605,18 +3672,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="rounded-xl bg-white/50 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 px-3 py-2.5 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-500 dark:text-zinc-400">{t.dbTgLastSentLabel}</span>
+                  <span className="text-zinc-600 dark:text-zinc-300">{t.dbTgLastSentLabel}</span>
                   {dbTgLastSentAt ? (
                     <span className="font-mono tabular-nums text-black dark:text-white">
                       {new Date(dbTgLastSentAt).toLocaleString()}
                       {dbTgLastSizeBytes ? ` · ${formatBytes(dbTgLastSizeBytes)}` : ''}
                     </span>
                   ) : (
-                    <span className="text-zinc-500 dark:text-zinc-400">{t.dbTgNeverSent}</span>
+                    <span className="text-zinc-600 dark:text-zinc-300">{t.dbTgNeverSent}</span>
                   )}
                 </div>
                 {dbTgLastFileName && (
-                  <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate" dir="ltr">
+                  <div className="text-[11px] font-mono text-zinc-600 dark:text-zinc-300 truncate" dir="ltr">
                     {dbTgLastFileName}
                   </div>
                 )}
@@ -3665,7 +3732,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   if (isAdmin && adminPage === 'announcements') {
     return (
-      <div className="max-w-3xl mx-auto pb-28 space-y-6">
+      <div className="max-w-3xl mx-auto pb-2 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <button
             type="button"
@@ -3678,12 +3745,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="px-1">
-          <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t.sectionAdmin}</p>
+          <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">{t.sectionAdmin}</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-black dark:text-white flex items-center gap-2.5">
             <Megaphone className="w-6 h-6 shrink-0" />
             <span>{t.adminAnnouncementsSection}</span>
           </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{t.adminAnnouncementsDesc}</p>
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-1">{t.adminAnnouncementsDesc}</p>
         </div>
 
         <section aria-label={t.adminAnnouncementsSection}>
@@ -3702,7 +3769,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={announcementTitle}
                 onChange={(e) => setAnnouncementTitle(e.target.value)}
                 placeholder={t.announcementTitlePlaceholder}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 outline-none focus:border-black dark:focus:border-white"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 outline-none focus:border-black dark:focus:border-white"
               />
             </div>
 
@@ -3720,7 +3787,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={announcementBody}
                 onChange={(e) => setAnnouncementBody(e.target.value)}
                 placeholder={t.announcementBodyPlaceholder}
-                className="w-full p-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 outline-none focus:border-black dark:focus:border-white resize-y"
+                className="w-full p-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 outline-none focus:border-black dark:focus:border-white resize-y"
               />
             </div>
 
@@ -3760,7 +3827,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section aria-label={t.announcementsTitle}>
           <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
             {announcements.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+              <div className="px-4 py-6 text-center text-xs text-zinc-600 dark:text-zinc-300">
                 {t.announcementEmptyAdmin}
               </div>
             ) : (
@@ -3796,7 +3863,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }
 
   return (
-    <div className="max-w-3xl mx-auto pb-28 space-y-6">
+    <div className="max-w-3xl mx-auto pb-2 space-y-6">
       <div className="px-1">
         <h1 className="text-2xl font-bold tracking-tight text-black dark:text-white">
           {t.settingsTitle}
@@ -3807,20 +3874,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="settings-account">
         <h2
           id="settings-account"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
         >
           {t.sectionAccount}
         </h2>
         <div className="theme-surface rounded-2xl border border-black/10 dark:border-white/15 overflow-hidden transition-colors duration-300">
           <div className="p-4 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0 font-bold text-lg">
-              {user ? user.displayName.charAt(0).toUpperCase() : <User className="w-5 h-5" />}
+            <div className="relative w-12 h-12 rounded-full bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0 font-bold text-lg overflow-hidden ring-2 ring-black/10 dark:ring-white/20 shadow-sm">
+              {user?.telegramAvatarUrl && !settingsAvatarFailed ? (
+                <img
+                  src={`${apiBase}${user.telegramAvatarUrl}`}
+                  alt={user.displayName}
+                  onError={() => setSettingsAvatarFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : user ? (
+                user.displayName.charAt(0).toUpperCase()
+              ) : (
+                <User className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-base font-semibold text-black dark:text-white truncate" dir="auto">
-                {user ? user.displayName : t.guestName}
+              <div className="text-base font-semibold text-black dark:text-white truncate flex items-center gap-2" dir="auto">
+                <span className="truncate">{user ? user.displayName : t.guestName}</span>
+                {user?.telegramId && (
+                  <span
+                    dir="ltr"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/12 text-sky-600 dark:text-sky-300 border border-sky-500/20 backdrop-blur-md shrink-0"
+                  >
+                    <Send className="w-2.5 h-2.5" />
+                    <span className="max-w-[110px] truncate">{user.telegramId}</span>
+                  </span>
+                )}
               </div>
-              <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+              <div className="text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                 {user ? `${t.signedInAs} · ${user.email}` : t.guestSubtitle}
               </div>
             </div>
@@ -3865,7 +3952,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                     placeholder={t.displayNamePlaceholder}
                     disabled={nameSaving}
-                    className="flex-1 min-w-0 w-full sm:w-auto min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                    className="flex-1 min-w-0 w-full sm:w-auto min-h-[44px] px-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:border-black dark:focus:border-white"
                   />
                   <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                     <button
@@ -3925,7 +4012,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <KeyRound className="w-4 h-4 shrink-0 text-zinc-500" />
                   <span>{user.hasPassword ? t.changePasswordLabel : t.setPasswordLabel}</span>
                 </span>
-                <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
                   <span className="font-mono">
                     {user.hasPassword ? '••••••' : t.passwordNotSetLabel}
                   </span>
@@ -3956,7 +4043,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) => setCurrentPasswordDraft(e.target.value)}
                             disabled={passwordSaving}
                             placeholder="••••••"
-                            className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                            className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:border-black dark:focus:border-white"
                           />
                           <button
                             type="button"
@@ -3987,7 +4074,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onChange={(e) => setNewPasswordDraft(e.target.value)}
                           disabled={passwordSaving}
                           placeholder="••••••"
-                          className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                          className="w-full min-h-[44px] ps-10 pe-11 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:border-black dark:focus:border-white"
                         />
                         {!user.hasPassword && (
                           <button
@@ -4019,7 +4106,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onChange={(e) => setConfirmPasswordDraft(e.target.value)}
                           disabled={passwordSaving}
                           placeholder="••••••"
-                          className="w-full min-h-[44px] ps-10 pe-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-black dark:focus:border-white"
+                          className="w-full min-h-[44px] ps-10 pe-3.5 rounded-xl bg-white dark:bg-black border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:border-black dark:focus:border-white"
                         />
                       </div>
                     </label>
@@ -4049,6 +4136,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </form>
                 </>
+              )}
+
+              <div className="h-px bg-black/10 dark:bg-white/10 ms-11" />
+
+              <button
+                type="button"
+                onClick={() => (editingTelegramId ? cancelEditingTelegramId() : startEditingTelegramId())}
+                className="w-full min-h-[52px] px-4 flex items-center justify-between gap-3 text-start hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-3 text-sm font-medium text-black dark:text-white">
+                  <Send className="w-4 h-4 shrink-0 text-sky-500" />
+                  <span>{t.telegramIdLabel}</span>
+                </span>
+                <span className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                  <span dir="ltr" className="font-mono max-w-[140px] truncate">
+                    {user.telegramId || t.telegramIdNotSet}
+                  </span>
+                  <ChevronIcon className="w-4 h-4 text-zinc-400" />
+                </span>
+              </button>
+
+              {editingTelegramId && (
+                <>
+                  <div className="h-px bg-black/10 dark:bg-white/10 ms-11" />
+                  <form
+                    onSubmit={(e) => void submitTelegramIdChange(e, false)}
+                    className="p-4 space-y-3 bg-white/40 dark:bg-white/[0.03] backdrop-blur-xl"
+                  >
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                      {t.telegramIdHint}
+                    </p>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        autoFocus
+                        maxLength={64}
+                        value={telegramIdDraft}
+                        onChange={(e) => setTelegramIdDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelEditingTelegramId();
+                          }
+                        }}
+                        placeholder={t.telegramIdPlaceholder}
+                        disabled={telegramIdSaving}
+                        className="flex-1 min-w-0 w-full sm:w-auto min-h-[44px] px-3.5 rounded-xl bg-white/80 dark:bg-black/60 backdrop-blur-md border border-black/15 dark:border-white/20 text-sm text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:border-sky-500 dark:focus:border-sky-400"
+                      />
+                      <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                        <button
+                          type="submit"
+                          disabled={telegramIdSaving || !telegramIdDraft.trim()}
+                          className="flex-1 sm:flex-initial min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          {telegramIdSaving ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{t.saveNameBtn}</span>
+                        </button>
+                        {user.telegramId && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRefreshAvatar()}
+                            disabled={avatarRefreshing || telegramIdSaving}
+                            title={t.telegramRefreshAvatar}
+                            className="min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-white/[0.06] text-zinc-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${avatarRefreshing ? 'animate-spin' : ''}`} />
+                          </button>
+                        )}
+                        {user.telegramId && (
+                          <button
+                            type="button"
+                            onClick={() => void submitTelegramIdChange(undefined, true)}
+                            disabled={telegramIdSaving}
+                            className="min-h-[44px] px-3 rounded-xl border border-red-500/25 bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center justify-center gap-1 hover:bg-red-500/15 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t.telegramRemoveIdBtn}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={cancelEditingTelegramId}
+                          disabled={telegramIdSaving}
+                          className="min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-white/70 dark:bg-black/40 text-zinc-700 dark:text-zinc-300 text-xs font-semibold inline-flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {telegramIdFeedback && (
+                <div
+                  className={`mx-4 my-2.5 rounded-xl px-3.5 py-2 text-xs flex items-center gap-2 ${
+                    telegramIdFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                      : 'bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/25'
+                  }`}
+                >
+                  {telegramIdFeedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="min-w-0 break-words">{telegramIdFeedback.text}</span>
+                </div>
               )}
 
               {passwordFeedback && (
@@ -4104,7 +4304,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="settings-appearance">
         <h2
           id="settings-appearance"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
         >
           {t.sectionAppearance}
         </h2>
@@ -4116,7 +4316,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span>{t.themeLabel}</span>
               </span>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
                   {getThemeLabel(theme)}
                 </span>
                 <div className="hidden sm:flex items-center gap-1">
@@ -4208,7 +4408,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </div>
 
                       <div
-                        className={`w-full rounded-lg px-2 py-1.5 border backdrop-blur-xs flex items-center justify-between gap-1.5 transition-transform duration-200 group-hover:translate-y-[-1px] ${
+                        className={`w-full rounded-lg px-2 py-1.5 border flex items-center justify-between gap-1.5 transition-transform duration-200 group-hover:translate-y-[-1px] ${
                           item.isDark
                             ? 'bg-white/[0.08] border-white/15'
                             : 'bg-white/75 border-black/10'
@@ -4276,7 +4476,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className={`relative min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'text-white dark:text-black border-transparent'
-                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
+                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-none text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
                     }`}
                   >
                     {active && (
@@ -4299,7 +4499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="settings-downloads">
         <h2
           id="settings-downloads"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
         >
           {t.sectionDownloads}
         </h2>
@@ -4321,7 +4521,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className={`relative min-h-[40px] px-2 rounded-xl text-xs font-mono font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'text-white dark:text-black border-transparent'
-                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-md text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
+                        : 'bg-white/55 dark:bg-white/[0.04] backdrop-blur-none text-zinc-700 dark:text-zinc-300 border-black/10 dark:border-white/15 hover:border-black/30 dark:hover:border-white/35'
                     }`}
                   >
                     {active && (
@@ -4349,7 +4549,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Trash2 className="w-4 h-4 text-zinc-500" />
               <span>{t.clearHistoryLabel}</span>
             </span>
-            <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
               {clearedFeedback ? t.clearHistoryDone : `${historyCount} ${t.itemsCount}`}
             </span>
           </button>
@@ -4360,7 +4560,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="settings-engine">
         <h2
           id="settings-engine"
-          className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+          className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
         >
           {t.sectionAppServer}
         </h2>
@@ -4390,7 +4590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? 'text-red-600 dark:text-red-400'
                       : appSyncState === 'done'
                         ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-zinc-500 dark:text-zinc-400'
+                        : 'text-zinc-600 dark:text-zinc-300'
                   }`}
                 >
                   {appSyncState === 'syncing'
@@ -4401,7 +4601,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         ? t.syncAppVersionError
                         : t.syncAppVersionDesc}
                 </span>
-                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
                   <span>
                     {t.syncClientVersion}: {clientBuildId}
                   </span>
@@ -4416,7 +4616,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className={
                           hasAppUpdate
                             ? 'font-sans font-semibold text-emerald-600 dark:text-emerald-400'
-                            : 'font-sans text-zinc-500 dark:text-zinc-400'
+                            : 'font-sans text-zinc-600 dark:text-zinc-300'
                         }
                       >
                         {hasAppUpdate ? t.syncUpdateAvailable : t.syncUpToDate}
@@ -4469,7 +4669,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section aria-labelledby="settings-admin-panel">
           <h2
             id="settings-admin-panel"
-            className="px-4 pb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+            className="px-4 pb-2 text-xs font-semibold text-zinc-600 dark:text-zinc-300"
           >
             {t.sectionAdmin}
           </h2>
@@ -4487,7 +4687,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.adminStatsSection}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5 tabular-nums">
                     {adminStats
                       ? `${adminStats.overview.totalUsers} ${t.statsUsersTotal} · ${adminStats.overview.totalSavedHistoryItems + adminStats.overview.downloadsCompleted} ${t.statsCompletedCount}`
                       : dbStats
@@ -4514,7 +4714,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.sectionXray}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                     {xrayRunning
                       ? `${t.xrayStatusConnected} · ${xrayProfiles.length} ${t.itemsCount}`
                       : `${t.xrayNavDesc}`}
@@ -4539,7 +4739,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.sectionPotProvider}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                     {potRunning
                       ? `${t.potStatusRunning} · ${potPluginInstalled ? t.potPluginReady : t.potPluginMissing}`
                       : t.potNavDesc}
@@ -4564,7 +4764,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.sectionYoutubeEngine}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 font-mono">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5 font-mono">
                     {ytEngineMode === 'auto'
                       ? `${ytEngineMode} (${ytPrimaryInAuto}) · ${ytYoutubeiClient}`
                       : ytEngineMode === 'youtubei'
@@ -4591,7 +4791,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.sectionTelegram}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                     {tgStatus?.signedIn && tgEnabled
                       ? `${t.telegramConnected} · ${tgFileCount} ${t.telegramFilesCount}`
                       : t.telegramNavDesc}
@@ -4616,7 +4816,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="block text-sm font-semibold text-black dark:text-white truncate">
                     {t.sectionAdmin} · {t.adminAnnouncementsSection}
                   </span>
-                  <span className="block text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                  <span className="block text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                     {announcements.length > 0
                       ? `${announcements.length} ${t.itemsCount}`
                       : t.adminAnnouncementsDesc}

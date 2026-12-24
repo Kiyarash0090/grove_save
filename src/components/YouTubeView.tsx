@@ -1776,7 +1776,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               }}
               aria-label={t.youtubeDownloadBtn}
               title={t.youtubeDownloadBtn}
-              className="absolute top-2 end-2 min-h-[34px] min-w-[34px] px-2 rounded-lg bg-black/70 hover:bg-red-600 text-white backdrop-blur-md flex items-center justify-center gap-1 text-[11px] font-semibold opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all active:scale-95"
+              className="absolute top-2 end-2 min-h-[34px] min-w-[34px] px-2 rounded-lg bg-black/70 hover:bg-red-600 text-white backdrop-blur-none flex items-center justify-center gap-1 text-[11px] font-semibold opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-all active:scale-95"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
             </button>
@@ -1787,7 +1787,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 className={`absolute bottom-2 end-2 px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums leading-none flex items-center gap-1 ${
                   video.isLive
                     ? 'bg-red-600 text-white'
-                    : 'bg-black/80 text-white backdrop-blur-sm'
+                    : 'bg-black/80 text-white'
                 }`}
               >
                 {video.isLive ? (
@@ -1863,12 +1863,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 >
                   <span className="truncate hover:underline">{video.channelName}</span>
                   {video.channelVerified && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" />
                   )}
                 </button>
               )}
               {(video.viewCountText || video.publishedText) && (
-                <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums truncate">
                   {video.viewCountText && <span className="truncate">{video.viewCountText}</span>}
                   {video.viewCountText && video.publishedText && <span aria-hidden="true">·</span>}
                   {video.publishedText && <span className="truncate">{video.publishedText}</span>}
@@ -1934,7 +1934,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               ))}
             </div>
           )}
-          <div className="flex items-center justify-center gap-2 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+          <div className="flex items-center justify-center gap-2 py-2 text-xs font-medium text-zinc-600 dark:text-zinc-300">
             <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-5 h-5 text-red-500" />
             <span>{isMusicMode ? t.youtubeMusicLoadingMore : t.youtubeLoadingMore}</span>
           </div>
@@ -1958,7 +1958,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
   if (!isAuthenticated) {
     if (authLoading) {
       return (
-        <div className="max-w-xl mx-auto pb-28 pt-10 flex items-center justify-center">
+        <div className="max-w-xl mx-auto pb-2 pt-10 flex items-center justify-center">
           <div className="theme-surface w-full rounded-3xl border p-8 flex flex-col items-center justify-center gap-3">
             <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-9 h-9 text-red-500" />
           </div>
@@ -1967,7 +1967,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     }
 
     return (
-      <div className="max-w-xl mx-auto pb-28 pt-6 sm:pt-12">
+      <div className="max-w-xl mx-auto pb-2 pt-6 sm:pt-12">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -2018,7 +2018,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
     : false;
 
   return (
-    <div className="max-w-7xl mx-auto pb-28 space-y-5">
+    <div className="max-w-7xl mx-auto pb-2 space-y-5">
       {/* Top YouTube Search & Brand Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex items-center justify-between gap-3 shrink-0">
@@ -2062,9 +2062,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               e.preventDefault();
               void executeSearch(searchInput, searchFilter);
             }}
-            className="relative flex items-center rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/70 dark:bg-white/[0.06] border border-black/12 dark:border-white/15 focus-within:border-red-500/60 dark:focus-within:border-red-500/60 shadow-sm transition-colors"
+            className="relative flex items-center rounded-2xl bg-white/80 dark:bg-white/[0.06] border border-black/12 dark:border-white/15 focus-within:border-red-500/60 dark:focus-within:border-red-500/60 shadow-sm transition-colors"
           >
-            <Search className="w-4 h-4 text-zinc-400 ms-3.5 shrink-0 pointer-events-none" />
+            <Search className="w-4 h-4 text-zinc-500 dark:text-zinc-300 ms-3.5 shrink-0 pointer-events-none" />
             <input
               ref={inputRef}
               type="search"
@@ -2077,7 +2077,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               onKeyDown={handleSearchKeyDown}
               placeholder={isMusicMode ? t.youtubeMusicSearchPlaceholder : t.youtubeSearchPlaceholder}
               aria-label={isMusicMode ? t.youtubeMusicSearchPlaceholder : t.youtubeSearchPlaceholder}
-              className="flex-1 min-w-0 min-h-[44px] px-3 bg-transparent text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+              className="flex-1 min-w-0 min-h-[44px] px-3 bg-transparent text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
             {searchInput && (
               <button
@@ -2114,7 +2114,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-2xl backdrop-blur-2xl bg-white/95 dark:bg-zinc-950/95 border border-black/12 dark:border-white/15 shadow-xl overflow-hidden py-1.5"
               >
                 {showingRecent && (
-                  <div className="px-3.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <div className="px-3.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                     <span>{t.youtubeRecentSearches}</span>
                     <button
                       type="button"
@@ -2197,7 +2197,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
             <button
               type="button"
               onClick={closeWatchVideo}
-              className="min-h-[40px] max-w-[54vw] sm:max-w-[300px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] backdrop-blur-md text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0 cursor-pointer"
+              className="min-h-[40px] max-w-[54vw] sm:max-w-[300px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] backdrop-blur-none text-black dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] active:scale-95 transition min-w-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span className="truncate">
@@ -2217,7 +2217,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     onPopBackOverlay?.();
                     playMusicTrack(track, queueTracks, { expand: true, startSeconds: startPos });
                   }}
-                  className="min-h-[40px] px-3 rounded-xl border border-rose-500/30 bg-rose-500/10 backdrop-blur-md text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/20 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-xl border border-rose-500/30 bg-rose-500/10 backdrop-blur-none text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-rose-500/20 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <YouTubeMusicIcon className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t.musicListenAudio}</span>
@@ -2226,7 +2226,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
               {/* Split Glassmorphic Download + Compact Copy Link Button */}
               <div
-                className={`inline-flex items-stretch rounded-xl overflow-hidden backdrop-blur-xl ring-1 ring-inset ring-white/25 transition-shadow shrink-0 ${
+                className={`inline-flex items-stretch rounded-xl overflow-hidden backdrop-blur-none ring-1 ring-inset ring-white/25 transition-shadow shrink-0 ${
                   isMusicMode
                     ? 'bg-gradient-to-b from-rose-500 to-rose-600 shadow-[0_6px_20px_rgba(225,29,72,0.32),inset_0_1px_0_rgba(255,255,255,0.28)]'
                     : 'bg-gradient-to-b from-red-500 to-red-600 shadow-[0_6px_20px_rgba(220,38,38,0.32),inset_0_1px_0_rgba(255,255,255,0.28)]'
@@ -2447,10 +2447,10 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           {watchDetails?.channelName || watchingVideo.channelName}
                         </span>
                         {watchingVideo.channelVerified && (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" />
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums">
                         {watchDetails?.subscriberCountText && (
                           <span className="whitespace-nowrap">{watchDetails.subscriberCountText}</span>
                         )}
@@ -2519,9 +2519,9 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-65 disabled:cursor-wait"
                         >
                           {availableQualityOptions.length === 0 && qualitiesLoading ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500 dark:text-zinc-400" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-600 dark:text-zinc-300" />
                           ) : (
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300" />
                           )}
                           <span className="tabular-nums">
                             {availableQualityOptions.length > 0 ? effectiveStreamQuality : '...'}
@@ -2533,7 +2533,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
                         {qualityMenuOpen && availableQualityOptions.length > 0 && (
                           <div className="absolute start-0 sm:start-auto sm:end-0 top-full mt-2 w-48 max-h-56 overflow-y-auto py-1.5 rounded-2xl border border-black/12 dark:border-white/15 bg-white dark:bg-zinc-900 shadow-2xl z-50">
-                            <div className="px-3.5 py-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-b border-black/10 dark:border-white/10">
+                            <div className="px-3.5 py-1.5 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 border-b border-black/10 dark:border-white/10">
                               {t.youtubeQualityLabel}
                             </div>
                             {availableQualityOptions.map((q) => {
@@ -2669,7 +2669,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                             {rel.channelName}
                           </button>
                           {(rel.viewCountText || rel.publishedText) && (
-                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate tabular-nums">
+                            <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate tabular-nums">
                               {[rel.viewCountText, rel.publishedText].filter(Boolean).join(' · ')}
                             </div>
                           )}
@@ -2774,7 +2774,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         {channelInfo?.channelName || activeChannelSeed.channelName}
                       </h1>
                       {(channelInfo?.channelVerified || activeChannelSeed.channelVerified) && (
-                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-zinc-600 dark:text-zinc-300 shrink-0" />
                       )}
                     </div>
 
@@ -2813,7 +2813,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           if (tracks.length === 0) return;
                           playMusicTrack(tracks[0], tracks, { expand: true, shuffle: false });
                         }}
-                        className="min-h-[42px] px-4 rounded-full backdrop-blur-xl bg-rose-600/90 hover:bg-rose-600 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-[0_6px_20px_rgba(225,29,72,0.34)] active:scale-95 transition whitespace-nowrap cursor-pointer"
+                        className="min-h-[42px] px-4 rounded-full backdrop-blur-none bg-rose-600/90 hover:bg-rose-600 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-[0_6px_20px_rgba(225,29,72,0.34)] active:scale-95 transition whitespace-nowrap cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>{t.youtubeChannelPlayAll}</span>
@@ -2827,7 +2827,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           const randIdx = Math.floor(Math.random() * tracks.length);
                           playMusicTrack(tracks[randIdx], tracks, { expand: true, shuffle: true });
                         }}
-                        className="min-h-[42px] px-4 rounded-full backdrop-blur-xl border border-black/12 dark:border-white/20 bg-black/[0.05] dark:bg-white/[0.08] ring-1 ring-inset ring-white/10 text-black dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] active:scale-95 transition whitespace-nowrap cursor-pointer"
+                        className="min-h-[42px] px-4 rounded-full backdrop-blur-none border border-black/12 dark:border-white/20 bg-black/[0.05] dark:bg-white/[0.08] ring-1 ring-inset ring-white/10 text-black dark:text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] active:scale-95 transition whitespace-nowrap cursor-pointer"
                       >
                         <Shuffle className="w-3.5 h-3.5" />
                         <span>{t.youtubeChannelShuffle}</span>
@@ -2924,7 +2924,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                           tb.id
                         );
                       }}
-                      className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-xl ${
+                      className={`min-h-[38px] px-4 rounded-xl text-xs sm:text-sm font-semibold transition whitespace-nowrap shrink-0 cursor-pointer backdrop-blur-none ${
                         active
                           ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
                           : 'border border-black/8 dark:border-white/12 bg-black/[0.05] dark:bg-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
@@ -2982,7 +2982,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
           {!channelLoading && !channelError && isMusicMode && channelTab === 'albums' && (
             selectedRelease ? (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl backdrop-blur-none bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-4">
                   <div className="flex items-center gap-3.5 min-w-0">
                     <button
                       type="button"
@@ -3008,7 +3008,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         {selectedRelease.title}
                       </h3>
                       {selectedRelease.subtitle && (
-                        <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                        <div className="text-xs text-zinc-600 dark:text-zinc-300 truncate">
                           {selectedRelease.subtitle}
                         </div>
                       )}
@@ -3031,15 +3031,15 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 </div>
 
                 {releaseLoading ? (
-                  <div className="rounded-2xl backdrop-blur-2xl bg-white/70 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 p-8 flex items-center justify-center">
+                  <div className="rounded-2xl backdrop-blur-none bg-white/70 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 p-8 flex items-center justify-center">
                     <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
                   </div>
                 ) : releaseTracks.length === 0 ? (
-                  <div className="theme-surface backdrop-blur-2xl rounded-2xl p-8 border border-black/10 dark:border-white/15 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  <div className="theme-surface backdrop-blur-none rounded-2xl p-8 border border-black/10 dark:border-white/15 text-center text-xs text-zinc-600 dark:text-zinc-300">
                     {t.youtubeChannelEmptySongs}
                   </div>
                 ) : (
-                  <div className="rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-2 space-y-1">
+                  <div className="rounded-2xl backdrop-blur-none bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-2 space-y-1">
                     {releaseTracks.map((track, idx) => {
                       const isPlayingThis = activeMusicTrack?.id === track.id;
                       return (
@@ -3055,7 +3055,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         >
                           <span
                             className={`w-6 text-center text-xs font-mono tabular-nums shrink-0 ${
-                              isPlayingThis ? 'text-rose-500 font-bold' : 'text-zinc-400 dark:text-zinc-500'
+                              isPlayingThis ? 'text-rose-500 font-bold' : 'text-zinc-400 dark:text-zinc-400'
                             }`}
                           >
                             {String(idx + 1).padStart(2, '0')}
@@ -3074,12 +3074,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                             >
                               {track.title}
                             </div>
-                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
                               {track.channelName || channelInfo?.channelName || activeChannelSeed.channelName}
                             </div>
                           </div>
                           {track.durationText && (
-                            <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0 pe-1">
+                            <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0 pe-1">
                               {track.durationText}
                             </span>
                           )}
@@ -3090,12 +3090,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                 )}
               </div>
             ) : channelAlbums.length === 0 ? (
-              <div className="theme-surface backdrop-blur-2xl rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+              <div className="theme-surface backdrop-blur-none rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
                 <div className="w-12 h-12 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
                   <Disc3 className="w-6 h-6" />
                 </div>
                 <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-sm mx-auto">
                   {t.youtubeChannelEmptyAlbums}
                 </p>
               </div>
@@ -3106,7 +3106,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     key={release.id}
                     type="button"
                     onClick={() => void openMusicRelease(release)}
-                    className="group text-start flex flex-col cursor-pointer rounded-2xl p-2 backdrop-blur-xl bg-white/60 dark:bg-white/[0.03] border border-black/8 dark:border-white/10 hover:bg-white/85 dark:hover:bg-white/[0.07] transition"
+                    className="group text-start flex flex-col cursor-pointer rounded-2xl p-2 backdrop-blur-none bg-white/60 dark:bg-white/[0.03] border border-black/8 dark:border-white/10 hover:bg-white/85 dark:hover:bg-white/[0.07] transition"
                   >
                     <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-zinc-200 dark:bg-zinc-900 border border-black/8 dark:border-white/10">
                       {release.artwork ? (
@@ -3122,7 +3122,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         </div>
                       )}
                       {release.year && (
-                        <span className="absolute bottom-2 end-2 px-2 py-0.5 rounded-lg bg-black/65 backdrop-blur-md text-[10px] font-mono font-semibold text-white">
+                        <span className="absolute bottom-2 end-2 px-2 py-0.5 rounded-lg bg-black/65 backdrop-blur-none text-[10px] font-mono font-semibold text-white">
                           {release.year}
                         </span>
                       )}
@@ -3132,7 +3132,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                         {release.title}
                       </div>
                       {release.subtitle && (
-                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        <div className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
                           {release.subtitle}
                         </div>
                       )}
@@ -3145,12 +3145,12 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
 
           {/* Channel Empty Tracks / Videos */}
           {!channelLoading && !channelError && channelTab !== 'albums' && channelVideos.length === 0 && (
-            <div className="theme-surface backdrop-blur-2xl rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
+            <div className="theme-surface backdrop-blur-none rounded-2xl p-10 border border-black/10 dark:border-white/15 text-center space-y-2">
               <div className="w-12 h-12 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center">
                 {isMusicMode ? <Music className="w-6 h-6" /> : <Film className="w-6 h-6" />}
               </div>
               <div className="text-base font-bold text-black dark:text-white">{t.youtubeEmptyTitle}</div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-sm mx-auto">
                 {isMusicMode && channelTab === 'songs' ? t.youtubeChannelEmptySongs : t.youtubeChannelEmptyVideos}
               </p>
             </div>
@@ -3162,13 +3162,13 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
               {isMusicMode && channelTab === 'songs' ? (
                 <div className="space-y-6">
                   {/* Top Songs Ranked Compact Glass List */}
-                  <div className="rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-3 sm:p-4 space-y-2.5">
+                  <div className="rounded-2xl backdrop-blur-none bg-white/75 dark:bg-white/[0.04] border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/10 p-3 sm:p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2 px-1">
                       <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-black dark:text-white">
                         <Music className="w-4 h-4 text-rose-500" />
                         <span>{t.youtubeChannelTopSongs}</span>
                       </div>
-                      <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
                         {Math.min(5, channelVideos.length)} / {channelVideos.length}
                       </span>
                     </div>
@@ -3194,7 +3194,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                                 className={`w-6 text-center text-xs font-mono tabular-nums shrink-0 ${
                                   isPlayingThis
                                     ? 'text-rose-500 font-bold'
-                                    : 'text-zinc-400 dark:text-zinc-500'
+                                    : 'text-zinc-400 dark:text-zinc-400'
                                 }`}
                               >
                                 {String(idx + 1).padStart(2, '0')}
@@ -3217,7 +3217,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                                 >
                                   {song.title}
                                 </div>
-                                <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                                <div className="flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-300 truncate mt-0.5">
                                   <span className="truncate">{song.channelName}</span>
                                   {song.viewCountText && (
                                     <>
@@ -3230,7 +3230,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                             </button>
 
                             {song.durationText && (
-                              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0">
                                 {song.durationText}
                               </span>
                             )}
@@ -3239,7 +3239,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                               onClick={() => onOpenInDownloader(getDownloadUrlForVideo(song))}
                               aria-label={t.youtubeDownloadBtn}
                               title={t.youtubeDownloadBtn}
-                              className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition cursor-pointer shrink-0"
+                              className="min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition cursor-pointer shrink-0"
                             >
                               <ArrowDownToLine className="w-3.5 h-3.5" />
                             </button>
@@ -3367,7 +3367,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   <Users className="w-4 h-4 text-red-600 dark:text-red-500" />
                   <span>{t.youtubeFollowedTitle}</span>
                   {followedChannels.length > 0 && (
-                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300 tabular-nums">
                       ({followedChannels.length})
                     </span>
                   )}
@@ -3395,7 +3395,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                     <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-9 h-9" />
                   </div>
                   <div className="text-base font-bold text-black dark:text-white">{t.youtubeFollowedEmptyTitle}</div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-sm mx-auto">
                     {t.youtubeFollowedEmptyDesc}
                   </p>
                 </div>
@@ -3438,11 +3438,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                               {ch.channelName}
                             </span>
                             {ch.channelVerified && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" />
                             )}
                           </div>
                           {(ch.channelHandle || ch.subscriberCountText) && (
-                            <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                            <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 tabular-nums truncate">
                               {ch.channelHandle && <span className="truncate">{ch.channelHandle}</span>}
                               {ch.channelHandle && ch.subscriberCountText && <span aria-hidden="true">·</span>}
                               {ch.subscriberCountText && <span className="truncate">{ch.subscriberCountText}</span>}
@@ -3569,11 +3569,11 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                                   {ch.channelName}
                                 </span>
                                 {ch.channelVerified && (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 shrink-0" />
                                 )}
                               </div>
                               {(ch.channelHandle || ch.subscriberCountText) && (
-                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums truncate">
+                                <div className="text-[11px] text-zinc-600 dark:text-zinc-300 tabular-nums truncate">
                                   {[ch.channelHandle, ch.subscriberCountText].filter(Boolean).join(' · ')}
                                 </div>
                               )}
@@ -3674,7 +3674,7 @@ export const YouTubeView: React.FC<YouTubeViewProps> = ({
                   <div className="text-base font-bold text-black dark:text-white">
                     {isMusicMode ? t.youtubeMusicEmptyTitle : t.youtubeEmptyTitle}
                   </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-sm mx-auto">{t.youtubeEmptyDesc}</p>
                 </div>
               )}
 

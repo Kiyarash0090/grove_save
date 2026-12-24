@@ -152,6 +152,8 @@ interface StoredUser {
   passwordSalt?: string;
   provider: 'email' | 'google';
   role: 'user' | 'admin';
+  telegramId?: string | null;
+  telegramAvatarV?: number;
   preferences: {
     theme: 'dark' | 'light' | 'spring' | 'summer' | 'autumn' | 'winter' | 'shiraz' | 'pastelDark' | 'olive';
     language: 'en' | 'fa' | 'ru' | 'zh';
@@ -185,6 +187,7 @@ resolveWorkingPaths();
 
 let CACHE_DIR = path.resolve(DATA_DIR, 'cache');
 let THUMB_CACHE_DIR = path.resolve(DATA_DIR, 'thumbnails');
+let AVATAR_CACHE_DIR = path.resolve(DATA_DIR, 'avatars');
 let BIN_DIR = path.resolve(DATA_DIR, 'bin');
 let YT_DLP_PLUGINS_DIR = path.resolve(DATA_DIR, 'yt-dlp-plugins');
 let YT_DLP_CACHE_DIR = path.resolve(DATA_DIR, 'yt-dlp-cache');
@@ -200,6 +203,7 @@ function ensureDataDir(): void {
   resolveWorkingPaths();
   CACHE_DIR = path.resolve(DATA_DIR, 'cache');
   THUMB_CACHE_DIR = path.resolve(DATA_DIR, 'thumbnails');
+  AVATAR_CACHE_DIR = path.resolve(DATA_DIR, 'avatars');
   BIN_DIR = path.resolve(DATA_DIR, 'bin');
   YT_DLP_PLUGINS_DIR = path.resolve(DATA_DIR, 'yt-dlp-plugins');
   YT_DLP_CACHE_DIR = path.resolve(DATA_DIR, 'yt-dlp-cache');
@@ -216,6 +220,9 @@ function ensureDataDir(): void {
   }
   if (!fs.existsSync(THUMB_CACHE_DIR)) {
     fs.mkdirSync(THUMB_CACHE_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(AVATAR_CACHE_DIR)) {
+    fs.mkdirSync(AVATAR_CACHE_DIR, { recursive: true });
   }
   if (!fs.existsSync(BIN_DIR)) {
     fs.mkdirSync(BIN_DIR, { recursive: true });
@@ -1098,6 +1105,26 @@ try {
   // Ignore migration error if table is newly created
 }
 
+try {
+  const userCols = db.prepare("PRAGMA table_info('users')").all() as Array<{ name?: string }>;
+  if (!userCols.some((c) => c.name === 'telegram_id')) {
+    db.exec('ALTER TABLE users ADD COLUMN telegram_id TEXT;');
+  }
+  if (!userCols.some((c) => c.name === 'telegram_avatar_v')) {
+    db.exec('ALTER TABLE users ADD COLUMN telegram_avatar_v INTEGER NOT NULL DEFAULT 0;');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS telegram_bot_peers (
+      username_lower TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL,
+      first_name TEXT,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+} catch {
+  // Ignore migration error if table is newly created
+}
+
 ensureDownloadHistoryColumns(db);
 
 type ValidTheme = StoredUser['preferences']['theme'];
@@ -1143,6 +1170,8 @@ function dbRowToUser(row: Record<string, unknown>): StoredUser {
     passwordSalt: typeof row.password_salt === 'string' ? row.password_salt : undefined,
     provider: row.provider === 'google' ? 'google' : 'email',
     role,
+    telegramId: typeof row.telegram_id === 'string' && row.telegram_id.trim() ? row.telegram_id.trim() : null,
+    telegramAvatarV: typeof row.telegram_avatar_v === 'number' ? row.telegram_avatar_v : Number(row.telegram_avatar_v || 0),
     preferences: {
       theme: normalizeThemeValue(row.theme),
       language: lang === 'fa' || lang === 'ru' || lang === 'zh' ? lang : 'en',
@@ -1223,6 +1252,23 @@ function updateUserPasswordInDb(userId: string, passwordHash: string, passwordSa
     WHERE id = ?
   `).run(passwordHash, passwordSalt, Date.now(), userId);
   notifyDatabaseChanged('user:password');
+}
+
+function updateUserTelegramIdInDb(userId: string, telegramId: string | null, avatarV?: number): void {
+  if (typeof avatarV === 'number') {
+    db.prepare(`
+      UPDATE users
+      SET telegram_id = ?, telegram_avatar_v = ?, updated_at = ?
+      WHERE id = ?
+    `).run(telegramId, avatarV, Date.now(), userId);
+  } else {
+    db.prepare(`
+      UPDATE users
+      SET telegram_id = ?, updated_at = ?
+      WHERE id = ?
+    `).run(telegramId, Date.now(), userId);
+  }
+  notifyDatabaseChanged('user:telegram_id');
 }
 
 function getFirstAdminPreferences(): { youtubeCookies?: string; youtubePoToken?: string } {
@@ -3435,6 +3481,448 @@ async function uploadJobToTelegram(job: DownloadJob, ownerUserId: string | null,
   } catch (err) {
     job.telegramUploadError = sanitizeTelegramError(err, cfg.botToken);
     console.error('[telegram] upload failed:', job.telegramUploadError);
+  }
+}
+
+function normalizeUserTelegramId(raw: unknown): string | null | 'INVALID' {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'string') return 'INVALID';
+  let trimmed = raw.trim();
+  if (!trimmed) return null;
+  trimmed = trimmed.replace(/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)\//i, '').replace(/\/.*$/, '').trim();
+  if (/^-?\d{5,20}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const uname = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(uname)) {
+    return `@${uname}`;
+  }
+  return 'INVALID';
+}
+
+function userTelegramAvatarPath(userId: string): string | null {
+  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(userId)) return null;
+  const resolved = path.resolve(AVATAR_CACHE_DIR, `${userId}.jpg`);
+  if (!resolved.startsWith(AVATAR_CACHE_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function hasCachedUserTelegramAvatar(userId: string): boolean {
+  const p = userTelegramAvatarPath(userId);
+  if (!p) return false;
+  try {
+    const stat = fs.statSync(p);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function upsertBotPeerMapping(username: string, chatId: string, firstName?: string): void {
+  const clean = username.replace(/^@/, '').trim().toLowerCase();
+  if (!clean || !/^-?\d{5,20}$/.test(chatId)) return;
+  try {
+    db.prepare(`
+      INSERT INTO telegram_bot_peers (username_lower, chat_id, first_name, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(username_lower) DO UPDATE SET
+        chat_id = excluded.chat_id,
+        first_name = COALESCE(excluded.first_name, telegram_bot_peers.first_name),
+        updated_at = excluded.updated_at
+    `).run(clean, chatId, firstName ? firstName.slice(0, 80) : null, Date.now());
+  } catch {}
+}
+
+async function getBotUsernameSafe(botToken: string): Promise<string | null> {
+  if (telegramState.selfLabel && telegramState.selfLabel.startsWith('@')) {
+    return telegramState.selfLabel;
+  }
+  try {
+    const me = await callTelegramBotApi<{ username?: string; first_name?: string }>(botToken, 'getMe');
+    if (me.username) {
+      telegramState.selfLabel = `@${me.username}`;
+      return telegramState.selfLabel;
+    }
+  } catch {}
+  return null;
+}
+
+async function syncBotPeersFromUpdates(botToken: string): Promise<void> {
+  try {
+    const updates = await callTelegramBotApi<
+      Array<{
+        message?: { from?: { id?: number; username?: string; first_name?: string }; chat?: { id?: number; username?: string; first_name?: string } };
+        edited_message?: { from?: { id?: number; username?: string; first_name?: string }; chat?: { id?: number; username?: string; first_name?: string } };
+        callback_query?: { from?: { id?: number; username?: string; first_name?: string } };
+      }>
+    >(botToken, 'getUpdates', {
+      limit: 100,
+      allowed_updates: JSON.stringify(['message', 'edited_message', 'callback_query']),
+    });
+    for (const u of updates || []) {
+      const msg = u.message || u.edited_message;
+      if (msg?.from?.username && msg.from.id) {
+        upsertBotPeerMapping(msg.from.username, String(msg.from.id), msg.from.first_name);
+      }
+      if (msg?.chat?.username && msg.chat.id) {
+        upsertBotPeerMapping(msg.chat.username, String(msg.chat.id), msg.chat.first_name);
+      }
+      if (u.callback_query?.from?.username && u.callback_query.from.id) {
+        upsertBotPeerMapping(u.callback_query.from.username, String(u.callback_query.from.id), u.callback_query.from.first_name);
+      }
+    }
+  } catch {
+    // Ignore getUpdates errors (e.g. if webhook is active elsewhere)
+  }
+}
+
+async function resolveBotTargetChatId(
+  botToken: string,
+  telegramId: string
+): Promise<{ chatId: string } | { error: string; code: 'BOT_NEEDS_START' | 'BOT_PEER_ERROR'; botUsername?: string | null }> {
+  if (/^-?\d{5,20}$/.test(telegramId)) {
+    return { chatId: telegramId };
+  }
+  const unameLower = telegramId.replace(/^@/, '').toLowerCase();
+  const cachedRow = db
+    .prepare('SELECT chat_id FROM telegram_bot_peers WHERE username_lower = ? LIMIT 1')
+    .get(unameLower) as { chat_id?: string } | undefined;
+  if (cachedRow?.chat_id) {
+    return { chatId: cachedRow.chat_id };
+  }
+
+  await syncBotPeersFromUpdates(botToken);
+  const refreshedRow = db
+    .prepare('SELECT chat_id FROM telegram_bot_peers WHERE username_lower = ? LIMIT 1')
+    .get(unameLower) as { chat_id?: string } | undefined;
+  if (refreshedRow?.chat_id) {
+    return { chatId: refreshedRow.chat_id };
+  }
+
+  try {
+    const chat = await callTelegramBotApi<{ id?: number | string; username?: string }>(botToken, 'getChat', {
+      chat_id: telegramId,
+    });
+    if (chat?.id !== undefined && chat?.id !== null) {
+      const idStr = String(chat.id);
+      if (chat.username) upsertBotPeerMapping(chat.username, idStr);
+      return { chatId: idStr };
+    }
+  } catch {}
+
+  const botUsername = await getBotUsernameSafe(botToken);
+  return {
+    error: botUsername
+      ? `Please send /start to ${botUsername} on Telegram first so the bot can message you.`
+      : 'Please send /start to the Telegram bot first so it can message you.',
+    code: 'BOT_NEEDS_START',
+    botUsername,
+  };
+}
+
+async function downloadBotFileBuffer(botToken: string, fileId: string): Promise<Buffer | null> {
+  try {
+    const info = await callTelegramBotApi<{ file_path?: string }>(botToken, 'getFile', { file_id: fileId });
+    if (!info.file_path) return null;
+    const res = await fetch(`https://api.telegram.org/file/bot${botToken}/${info.file_path}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength === 0 || ab.byteLength > 5 * 1024 * 1024) return null;
+    return Buffer.from(ab);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPublicTelegramAvatarFallback(usernameWithAt: string): Promise<Buffer | null> {
+  const uname = usernameWithAt.replace(/^@/, '');
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(uname)) return null;
+  try {
+    const pageRes = await fetch(`https://t.me/${uname}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; GroveSave/1.0)',
+        Accept: 'text/html',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!pageRes.ok) return null;
+    const html = await pageRes.text();
+    const imgMatch =
+      html.match(/<img[^>]*class="[^"]*tgme_page_photo_image[^"]*"[^>]*src="([^"]+)"/i) ||
+      html.match(/<meta[^>]*property="og:image"[^>]*content="([^"]+)"/i);
+    const rawImgUrl = imgMatch?.[1]?.replace(/&amp;/g, '&').trim();
+    if (!rawImgUrl) return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawImgUrl);
+    } catch {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol !== 'https:' ||
+      !(host.endsWith('.telesco.pe') || host.endsWith('.cdn-telegram.org') || host === 't.me')
+    ) {
+      return null;
+    }
+    const imgRes = await fetch(parsed.toString(), { signal: AbortSignal.timeout(8000) });
+    if (!imgRes.ok) return null;
+    const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+    if (!ct.startsWith('image/')) return null;
+    const ab = await imgRes.arrayBuffer();
+    if (ab.byteLength === 0 || ab.byteLength > 3 * 1024 * 1024) return null;
+    return Buffer.from(ab);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveMtprotoEntity(client: TelegramClient, telegramId: string): Promise<any> {
+  if (/^-?\d{5,20}$/.test(telegramId)) {
+    const idVal = bigInt(telegramId);
+    try {
+      return await client.getEntity(idVal as never);
+    } catch {
+      await client.getDialogs({ limit: 40 }).catch(() => {});
+      return await client.getEntity(idVal as never);
+    }
+  }
+  return await client.getEntity(telegramId);
+}
+
+async function resolveAndCacheTelegramAvatar(userId: string, telegramId: string): Promise<boolean> {
+  const avatarPath = userTelegramAvatarPath(userId);
+  if (!avatarPath) return false;
+  const cfg = adminConfig.telegram;
+  let imgBuf: Buffer | null = null;
+
+  if (telegramIsConfigured(cfg) && !telegramUsesBotHttpApi(cfg)) {
+    try {
+      const client = await getTelegramClient();
+      const entity = await resolveMtprotoEntity(client, telegramId);
+      const downloaded = await client.downloadProfilePhoto(entity as never, { isBig: false });
+      if (Buffer.isBuffer(downloaded) && downloaded.length > 0) {
+        imgBuf = downloaded;
+      }
+    } catch {
+      // Fall through to public fallback if username
+    }
+  } else if (telegramIsConfigured(cfg) && telegramUsesBotHttpApi(cfg)) {
+    try {
+      const targetRes = await resolveBotTargetChatId(cfg.botToken, telegramId);
+      if ('chatId' in targetRes) {
+        const numericId = Number(targetRes.chatId);
+        if (Number.isInteger(numericId) && numericId > 0) {
+          const photos = await callTelegramBotApi<{
+            total_count?: number;
+            photos?: Array<Array<{ file_id?: string }>>;
+          }>(cfg.botToken, 'getUserProfilePhotos', { user_id: numericId, limit: 1 }).catch(() => null);
+          const sizes = photos?.photos?.[0];
+          const chosenFileId = sizes?.[sizes.length - 1]?.file_id || sizes?.[0]?.file_id;
+          if (chosenFileId) {
+            imgBuf = await downloadBotFileBuffer(cfg.botToken, chosenFileId);
+          }
+        }
+        if (!imgBuf) {
+          const chat = await callTelegramBotApi<{
+            photo?: { big_file_id?: string; small_file_id?: string };
+          }>(cfg.botToken, 'getChat', { chat_id: targetRes.chatId }).catch(() => null);
+          const chatFileId = chat?.photo?.big_file_id || chat?.photo?.small_file_id;
+          if (chatFileId) {
+            imgBuf = await downloadBotFileBuffer(cfg.botToken, chatFileId);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (!imgBuf && telegramId.startsWith('@')) {
+    imgBuf = await fetchPublicTelegramAvatarFallback(telegramId);
+  }
+
+  if (imgBuf && imgBuf.length > 0) {
+    await fs.promises.mkdir(AVATAR_CACHE_DIR, { recursive: true });
+    await fs.promises.writeFile(avatarPath, imgBuf);
+    return true;
+  }
+  return false;
+}
+
+async function sendMediaToUserTelegram(opts: {
+  user: StoredUser;
+  telegramId: string;
+  stored: TelegramFileRow | null;
+  localJob: DownloadJob | null;
+  title: string;
+  quality: string;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string; code?: string; botUsername?: string | null }> {
+  const cfg = adminConfig.telegram;
+  if (!telegramIsConfigured(cfg)) {
+    return { ok: false, status: 503, error: 'Telegram is not connected in admin settings.', code: 'TELEGRAM_NOT_CONFIGURED' };
+  }
+
+  const caption = `${opts.title}${opts.quality ? `\n${opts.quality.toUpperCase()}` : ''} · grove save`;
+  const hasLocalFile = Boolean(
+    opts.localJob &&
+      opts.localJob.status === 'ready' &&
+      opts.localJob.filePath &&
+      fs.existsSync(opts.localJob.filePath)
+  );
+
+  if (!opts.stored && !hasLocalFile) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Cached file is no longer available. Please download it again first.',
+      code: 'FILE_NOT_CACHED',
+    };
+  }
+
+  if (telegramUsesBotHttpApi(cfg)) {
+    const resolvedTarget = await resolveBotTargetChatId(cfg.botToken, opts.telegramId);
+    if ('error' in resolvedTarget) {
+      return {
+        ok: false,
+        status: 400,
+        error: resolvedTarget.error,
+        code: resolvedTarget.code,
+        botUsername: resolvedTarget.botUsername ?? null,
+      };
+    }
+    const targetChatId = resolvedTarget.chatId;
+
+    if (opts.stored?.bot_file_id) {
+      try {
+        await callTelegramBotApi(cfg.botToken, 'sendDocument', {
+          chat_id: targetChatId,
+          document: opts.stored.bot_file_id,
+          caption,
+        });
+        return { ok: true };
+      } catch (err) {
+        if (opts.stored.chat_id && opts.stored.message_id) {
+          try {
+            await callTelegramBotApi(cfg.botToken, 'copyMessage', {
+              chat_id: targetChatId,
+              from_chat_id: opts.stored.chat_id,
+              message_id: opts.stored.message_id,
+              caption,
+            });
+            return { ok: true };
+          } catch {}
+        }
+        return { ok: false, status: 502, error: sanitizeTelegramError(err, cfg.botToken) };
+      }
+    }
+
+    if (opts.stored?.chat_id && opts.stored?.message_id) {
+      try {
+        await callTelegramBotApi(cfg.botToken, 'copyMessage', {
+          chat_id: targetChatId,
+          from_chat_id: opts.stored.chat_id,
+          message_id: opts.stored.message_id,
+          caption,
+        });
+        return { ok: true };
+      } catch (err) {
+        if (!hasLocalFile) {
+          return { ok: false, status: 502, error: sanitizeTelegramError(err, cfg.botToken) };
+        }
+      }
+    }
+
+    if (hasLocalFile && opts.localJob) {
+      const stat = await fs.promises.stat(opts.localJob.filePath);
+      if (stat.size > TELEGRAM_BOT_MAX_BYTES) {
+        return {
+          ok: false,
+          status: 413,
+          error: `This file is ${(stat.size / (1024 * 1024)).toFixed(1)} MB, over the 50 MB Telegram bot limit.`,
+        };
+      }
+      const fileName =
+        opts.localJob.fileName ||
+        `${sanitizeFilename(`${opts.localJob.title}-${opts.localJob.quality}`)}.${opts.localJob.ext}`;
+      const rs = fs.createReadStream(opts.localJob.filePath, { highWaterMark: 512 * 1024 });
+      try {
+        await uploadStreamToTelegramBotApi(
+          cfg.botToken,
+          targetChatId,
+          rs,
+          fileName,
+          opts.localJob.mimeType || 'application/octet-stream',
+          caption,
+          undefined,
+          stat.size
+        );
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, status: 502, error: sanitizeTelegramError(err, cfg.botToken) };
+      }
+    }
+
+    return { ok: false, status: 404, error: 'File is not available for bot sending.', code: 'FILE_NOT_CACHED' };
+  }
+
+  // GramJS MTProto path (works for both User Account and MTProto Bot)
+  try {
+    const client = await getTelegramClient();
+    const targetEntity = await resolveMtprotoEntity(client, opts.telegramId);
+    const targetInput = await client.getInputEntity(targetEntity as never);
+
+    if (opts.stored) {
+      try {
+        const fromInput = await client.getInputEntity(opts.stored.chat_id);
+        await client.invoke(
+          new Api.messages.ForwardMessages({
+            fromPeer: fromInput,
+            id: [opts.stored.message_id],
+            toPeer: targetInput,
+            dropAuthor: true,
+            randomId: [tgHelpers.readBigIntFromBuffer(crypto.randomBytes(8), true, true)],
+          })
+        );
+        return { ok: true };
+      } catch {
+        const resolved = await resolveTelegramFile(client, opts.stored);
+        const fileName = opts.stored.file_name || 'grove-save-media';
+        const ext = extractFilenameExtension(fileName) || 'mp4';
+        const isImage = ['png', 'jpg', 'webp'].includes(ext);
+        await client.sendFile(targetEntity as never, {
+          file: resolved.message.media,
+          caption,
+          forceDocument: !isImage,
+        });
+        return { ok: true };
+      }
+    }
+
+    if (hasLocalFile && opts.localJob) {
+      const stat = await fs.promises.stat(opts.localJob.filePath);
+      const fileName =
+        opts.localJob.fileName ||
+        `${sanitizeFilename(`${opts.localJob.title}-${opts.localJob.quality}`)}.${opts.localJob.ext}`;
+      const isImage = ['png', 'jpg', 'webp'].includes(opts.localJob.ext);
+      const uploadedInputFile = await fastUploadFileToTelegram(
+        client,
+        opts.localJob.filePath,
+        fileName,
+        stat.size
+      );
+      await client.sendFile(targetEntity as never, {
+        file: uploadedInputFile,
+        caption,
+        forceDocument: !isImage,
+        ...(!isImage ? { attributes: [new Api.DocumentAttributeFilename({ fileName })] } : {}),
+      });
+      return { ok: true };
+    }
+
+    return { ok: false, status: 404, error: 'File is not available.', code: 'FILE_NOT_CACHED' };
+  } catch (err) {
+    return { ok: false, status: 502, error: sanitizeTelegramError(err, cfg.botToken) };
   }
 }
 
@@ -12503,6 +12991,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
 }
 
 function publicUserView(u: StoredUser) {
+  const hasAvatar = Boolean(u.telegramId && hasCachedUserTelegramAvatar(u.id));
   return {
     id: u.id,
     email: u.email,
@@ -12510,6 +12999,10 @@ function publicUserView(u: StoredUser) {
     provider: u.provider,
     hasPassword: Boolean(u.passwordHash && u.passwordSalt),
     role: u.role === 'admin' ? ('admin' as const) : ('user' as const),
+    telegramId: u.telegramId ?? null,
+    telegramAvatarUrl: hasAvatar
+      ? `/api/user/telegram-avatar/${encodeURIComponent(u.id)}?v=${u.telegramAvatarV || 0}`
+      : null,
     preferences: {
       theme: u.preferences.theme,
       language: u.preferences.language,
@@ -12859,6 +13352,177 @@ async function startServer() {
     user.passwordSalt = salt;
     updateUserPasswordInDb(user.id, hash, salt);
     res.json({ user: publicUserView(user) });
+  });
+
+  app.put('/api/user/telegram', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = getUserById(req.authUser!.id) || req.authUser!;
+    const body = (req.body || {}) as { telegramId?: unknown };
+    const normalized = normalizeUserTelegramId(body.telegramId);
+    if (normalized === 'INVALID') {
+      res.status(400).json({ error: 'Invalid Telegram ID. Enter a valid @username or numeric ID.' });
+      return;
+    }
+
+    const avatarPath = userTelegramAvatarPath(user.id);
+    if (!normalized) {
+      if (avatarPath) {
+        await fs.promises.rm(avatarPath, { force: true }).catch(() => {});
+      }
+      user.telegramId = null;
+      user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
+      updateUserTelegramIdInDb(user.id, null, user.telegramAvatarV);
+      res.json({ user: publicUserView(user), avatarFound: false });
+      return;
+    }
+
+    if (user.telegramId !== normalized && avatarPath) {
+      await fs.promises.rm(avatarPath, { force: true }).catch(() => {});
+    }
+    const avatarFound = await Promise.race([
+      resolveAndCacheTelegramAvatar(user.id, normalized),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
+    ]);
+    user.telegramId = normalized;
+    user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
+    updateUserTelegramIdInDb(user.id, normalized, user.telegramAvatarV);
+    res.json({ user: publicUserView(user), avatarFound });
+  });
+
+  app.post('/api/user/telegram/refresh-avatar', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = getUserById(req.authUser!.id) || req.authUser!;
+    if (!user.telegramId) {
+      res.status(400).json({ error: 'Telegram ID is not set.' });
+      return;
+    }
+    const avatarFound = await Promise.race([
+      resolveAndCacheTelegramAvatar(user.id, user.telegramId),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
+    ]);
+    user.telegramAvatarV = (user.telegramAvatarV || 0) + 1;
+    updateUserTelegramIdInDb(user.id, user.telegramId, user.telegramAvatarV);
+    res.json({ user: publicUserView(user), avatarFound });
+  });
+
+  app.get('/api/user/telegram-avatar/:userId', (req: Request, res: Response) => {
+    const targetUserId = typeof req.params.userId === 'string' ? req.params.userId.trim() : '';
+    const avatarPath = userTelegramAvatarPath(targetUserId);
+    if (!avatarPath || !fs.existsSync(avatarPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(avatarPath);
+  });
+
+  app.post('/api/user/telegram-send', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const user = getUserById(req.authUser!.id) || req.authUser!;
+    if (!user.telegramId) {
+      res.status(400).json({
+        error: 'Set your Telegram ID in Settings first.',
+        code: 'NO_TELEGRAM_ID',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      jobId?: unknown;
+      fileId?: unknown;
+      historyItemId?: unknown;
+    };
+    const rawFileId = typeof body.fileId === 'string' && /^[0-9a-f-]{36}$/i.test(body.fileId.trim()) ? body.fileId.trim() : null;
+    const rawJobId = typeof body.jobId === 'string' && /^[0-9a-f-]{36}$/i.test(body.jobId.trim()) ? body.jobId.trim() : null;
+    const rawHistoryId = typeof body.historyItemId === 'string' && body.historyItemId.trim().length <= 80 ? body.historyItemId.trim() : null;
+
+    let stored: TelegramFileRow | null = null;
+    let localJob: DownloadJob | null = null;
+    let title = 'Media';
+    let quality = '';
+
+    if (rawHistoryId) {
+      const histRow = db
+        .prepare('SELECT id, job_id, url, title, quality FROM download_history WHERE id = ? AND user_id = ? LIMIT 1')
+        .get(rawHistoryId, user.id) as
+        | { id?: string; job_id?: string | null; url?: string; title?: string; quality?: string }
+        | undefined;
+      if (histRow) {
+        title = histRow.title || title;
+        quality = histRow.quality || quality;
+        const hJobId = histRow.job_id || rawJobId;
+        if (hJobId) {
+          localJob = downloadJobs.get(hJobId) || null;
+          const tgId = telegramFileIdForJob(hJobId);
+          if (tgId) stored = lookupTelegramFile(tgId);
+        }
+        if (!stored && histRow.url) {
+          const meta = findTelegramMetaForHistory(hJobId ?? null, histRow.url, histRow.quality || '');
+          if (meta?.fileId) stored = lookupTelegramFile(meta.fileId);
+        }
+      }
+    }
+
+    if (!stored && rawFileId) {
+      const candidate = lookupTelegramFile(rawFileId);
+      if (candidate) {
+        if (candidate.user_id && candidate.user_id !== user.id && user.role !== 'admin') {
+          res.status(403).json({ error: 'Access denied.' });
+          return;
+        }
+        stored = candidate;
+        title = candidate.title || title;
+        quality = candidate.quality || quality;
+      }
+    }
+
+    if (!stored && rawJobId) {
+      const tgId = telegramFileIdForJob(rawJobId);
+      if (tgId) {
+        const candidate = lookupTelegramFile(tgId);
+        if (candidate) {
+          if (candidate.user_id && candidate.user_id !== user.id && user.role !== 'admin') {
+            res.status(403).json({ error: 'Access denied.' });
+            return;
+          }
+          stored = candidate;
+          title = candidate.title || title;
+          quality = candidate.quality || quality;
+        }
+      }
+    }
+
+    if (!localJob && rawJobId) {
+      const candidateJob = downloadJobs.get(rawJobId) || null;
+      if (candidateJob) {
+        if (candidateJob.ownerUserId && candidateJob.ownerUserId !== user.id && user.role !== 'admin') {
+          res.status(403).json({ error: 'Access denied.' });
+          return;
+        }
+        localJob = candidateJob;
+        title = candidateJob.title || title;
+        quality = candidateJob.quality || quality;
+      }
+    }
+
+    const result = await sendMediaToUserTelegram({
+      user,
+      telegramId: user.telegramId,
+      stored,
+      localJob,
+      title,
+      quality,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        code: result.code,
+        botUsername: result.botUsername ?? null,
+      });
+      return;
+    }
+
+    res.json({ success: true, telegramId: user.telegramId });
   });
 
   app.get('/api/user/history', requireAuth, (req: AuthenticatedRequest, res: Response) => {

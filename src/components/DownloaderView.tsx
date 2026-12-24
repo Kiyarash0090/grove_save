@@ -176,6 +176,8 @@ interface DownloaderViewProps {
   isGuest?: boolean;
   isAdmin?: boolean;
   authToken?: string | null;
+  userTelegramId?: string | null;
+  onOpenSettings?: () => void;
   onPushBackOverlay?: (onClose: () => void) => void;
   onPopBackOverlay?: () => void;
   externalUrlRequest?: { url: string; nonce: number } | null;
@@ -549,6 +551,8 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   isGuest = false,
   isAdmin = false,
   authToken = null,
+  userTelegramId = null,
+  onOpenSettings,
   onPushBackOverlay,
   onPopBackOverlay,
   externalUrlRequest = null,
@@ -579,6 +583,28 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const [copyingHistoryId, setCopyingHistoryId] = useState<string | null>(null);
   const historyCopyTimerRef = useRef<number | null>(null);
 
+  const [readyTgSending, setReadyTgSending] = useState(false);
+  const [readyTgSent, setReadyTgSent] = useState(false);
+  const [readyTgNotice, setReadyTgNotice] = useState<{
+    type: 'error' | 'info';
+    text: string;
+    needsSettings?: boolean;
+    botUsername?: string | null;
+  } | null>(null);
+  const [sendingHistoryTgId, setSendingHistoryTgId] = useState<string | null>(null);
+  const [sentHistoryTgId, setSentHistoryTgId] = useState<string | null>(null);
+  const [historyTgNotice, setHistoryTgNotice] = useState<{
+    type: 'error' | 'info';
+    text: string;
+    needsSettings?: boolean;
+    botUsername?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    setReadyTgSent(false);
+    setReadyTgNotice(null);
+  }, [readyJob?.jobId]);
+
   const [imgFailed, setImgFailed] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
   const [imagePageIdx, setImagePageIdx] = useState(0);
@@ -607,6 +633,30 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const pollTimerRef = useRef<number | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
   const [cancellingJob, setCancellingJob] = useState(false);
+  const [pasteShineActive, setPasteShineActive] = useState(false);
+  const pasteShineTimerRef = useRef<number | null>(null);
+
+  const triggerPasteShine = () => {
+    if (pasteShineTimerRef.current !== null) {
+      window.clearTimeout(pasteShineTimerRef.current);
+    }
+    setPasteShineActive(false);
+    window.requestAnimationFrame(() => {
+      setPasteShineActive(true);
+      pasteShineTimerRef.current = window.setTimeout(() => {
+        setPasteShineActive(false);
+        pasteShineTimerRef.current = null;
+      }, 850);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (pasteShineTimerRef.current !== null) {
+        window.clearTimeout(pasteShineTimerRef.current);
+      }
+    };
+  }, []);
 
   const [historyPlayer, setHistoryPlayer] = useState<{
     item: SavedItem;
@@ -1074,6 +1124,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       const trimmed = text?.trim();
       if (trimmed) {
         setUrlInput(trimmed);
+        triggerPasteShine();
         await inspectUrl(trimmed);
       }
     } catch {
@@ -1211,6 +1262,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             setReadyJob(completed);
             setJobProgress(100);
             setJobStage('ready');
+            navigator.vibrate?.(30);
 
             // Prevent duplicate history entries - only add if not already in history
             const fallbackMime =
@@ -1333,6 +1385,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     link.click();
     link.remove();
     setSavedConfirmed(true);
+    navigator.vibrate?.(30);
   };
 
   const toAbsoluteUrl = (path: string): string =>
@@ -1389,6 +1442,107 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
     } else {
       setErrorMsg(t.clipboardBlocked);
     }
+  };
+
+  const postTelegramSend = async (payload: {
+    jobId?: string;
+    fileId?: string | null;
+    historyItemId?: string;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    botUsername?: string | null;
+  }> => {
+    try {
+      const res = await fetch(`${apiBase}/api/user/telegram-send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'GroveSave',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({
+          ...(payload.jobId ? { jobId: payload.jobId } : {}),
+          ...(payload.fileId ? { fileId: payload.fileId } : {}),
+          ...(payload.historyItemId ? { historyItemId: payload.historyItemId } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+        code?: string;
+        botUsername?: string | null;
+      } | null;
+      if (!res.ok || !data?.success) {
+        return {
+          ok: false,
+          error: data?.error || t.sendToTelegramFailed,
+          code: data?.code,
+          botUsername: data?.botUsername ?? null,
+        };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: t.sendToTelegramFailed };
+    }
+  };
+
+  const handleSendReadyToTelegram = async () => {
+    if (!readyJob || readyTgSending || isGuest) return;
+    setReadyTgNotice(null);
+    if (!userTelegramId) {
+      setReadyTgNotice({ type: 'info', text: t.sendToTelegramNoId, needsSettings: true });
+      return;
+    }
+    setReadyTgSending(true);
+    const res = await postTelegramSend({
+      jobId: readyJob.jobId,
+      fileId: readyJob.fileId ?? null,
+    });
+    setReadyTgSending(false);
+    if (res.ok) {
+      setReadyTgSent(true);
+      window.setTimeout(() => setReadyTgSent(false), 3000);
+    } else {
+      setReadyTgNotice({
+        type: res.code === 'NO_TELEGRAM_ID' ? 'info' : 'error',
+        text: res.code === 'NO_TELEGRAM_ID' ? t.sendToTelegramNoId : res.error || t.sendToTelegramFailed,
+        needsSettings: res.code === 'NO_TELEGRAM_ID',
+        botUsername: res.botUsername ?? null,
+      });
+    }
+  };
+
+  const handleSendHistoryToTelegram = async (item: SavedItem): Promise<boolean> => {
+    if (sendingHistoryTgId || isGuest) return false;
+    setHistoryTgNotice(null);
+    if (!userTelegramId) {
+      setHistoryTgNotice({ type: 'info', text: t.sendToTelegramNoId, needsSettings: true });
+      return false;
+    }
+    setSendingHistoryTgId(item.id);
+    const res = await postTelegramSend({
+      historyItemId: item.id,
+      jobId: item.jobId,
+      fileId: item.fileId ?? null,
+    });
+    setSendingHistoryTgId(null);
+    if (res.ok) {
+      setSentHistoryTgId(item.id);
+      window.setTimeout(() => {
+        setSentHistoryTgId((curr) => (curr === item.id ? null : curr));
+      }, 3000);
+      return true;
+    }
+    setHistoryTgNotice({
+      type: res.code === 'NO_TELEGRAM_ID' ? 'info' : 'error',
+      text: res.code === 'NO_TELEGRAM_ID' ? t.sendToTelegramNoId : res.error || t.sendToTelegramFailed,
+      needsSettings: res.code === 'NO_TELEGRAM_ID',
+      botUsername: res.botUsername ?? null,
+    });
+    return false;
   };
 
   const handleHistoryCopyLink = async (item: SavedItem): Promise<boolean> => {
@@ -1825,14 +1979,14 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
   const isBusy = jobStage === 'downloading' || jobStage === 'processing';
 
   return (
-    <div className="max-w-6xl mx-auto pb-28 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+    <div className="max-w-6xl mx-auto pb-2 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* Main Downloader Column */}
       <div className="lg:col-span-7 space-y-6">
         <div className="space-y-2 pt-1">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-black dark:text-white text-balance">
             {t.heroTitle}
           </h1>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
+          <p className="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed max-w-xl">
             {t.heroSubtitle}
           </p>
         </div>
@@ -1863,7 +2017,9 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           />
 
           <div
-            className={`relative rounded-2xl p-3 backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.06] border border-white/75 dark:border-white/15 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] transition-all duration-300 ${
+            className={`relative rounded-2xl p-3 backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.06] border border-white/75 dark:border-white/15 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] transition-colors duration-300 ${
+              pasteShineActive ? 'shine ' : ''
+            }${
               providerGlow === 'red'
                 ? 'neon-red-box'
                 : providerGlow === 'ytmusic'
@@ -1889,36 +2045,43 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 dir={urlInput ? 'ltr' : t.dir}
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
+                onPaste={() => triggerPasteShine()}
                 placeholder={t.linkPlaceholder}
                 aria-label={t.linkPlaceholder}
-                className="flex-1 min-w-0 min-h-[48px] px-3 bg-transparent text-left text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none"
+                className="flex-1 min-w-0 min-h-[48px] px-3 bg-transparent text-left text-sm sm:text-base text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none"
               />
 
               {urlInput ? (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ duration: 0.15 }}
                   type="button"
                   onClick={handleClear}
                   aria-label={t.clear}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-black dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-black dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </motion.button>
               ) : (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ duration: 0.15 }}
                   type="button"
                   onClick={handlePaste}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-black dark:text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-200 dark:hover:bg-zinc-800 active:scale-95 transition whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-3.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 text-black dark:text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
                 >
                   <ClipboardPaste className="w-3.5 h-3.5" />
                   <span>{t.paste}</span>
-                </button>
+                </motion.button>
               )}
 
-              <button
+              <motion.button
+                whileTap={{ scale: 0.94 }}
+                transition={{ duration: 0.15 }}
                 type="submit"
                 disabled={inspecting || !urlInput.trim()}
                 aria-label={t.analyze}
-                className="min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-4 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 {inspecting ? (
                   <LottieIcon animationData={LOTTIE_ANALYZING_ORBIT} className="w-4 h-4" />
@@ -1926,7 +2089,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                   <Search className="w-4 h-4" />
                 )}
                 <span className="hidden sm:inline">{inspecting ? t.analyzing : t.analyze}</span>
-              </button>
+              </motion.button>
             </div>
           </div>
         </form>
@@ -1934,7 +2097,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
         {/* Subtle theme-matched monochrome supported platform icons */}
         <AnimeStaggerStrip
           triggerKey={providerGlow}
-          className="flex items-center justify-center gap-2.5 sm:gap-3 pt-0.5 text-black/35 dark:text-white/35 select-none"
+          className="flex items-center justify-center gap-2.5 sm:gap-3 pt-0.5 text-black/60 dark:text-white/65 select-none"
         >
           <span
             data-anime-item
@@ -2115,7 +2278,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.985 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="rounded-xl border border-red-500/30 bg-red-500/10 backdrop-blur-md px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300"
+              className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300"
             >
               {errorMsg}
             </motion.div>
@@ -2190,9 +2353,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
               transformTemplate={isMainPlayerFullscreen ? () => 'none' : undefined}
               style={isMainPlayerFullscreen ? { transform: 'none' } : undefined}
-              className={`rounded-2xl p-4 sm:p-5 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-5 ${
-                isMainPlayerFullscreen ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
-              }`}
+              className="rounded-2xl p-4 sm:p-5 bg-white/80 dark:bg-white/[0.055] border border-black/10 dark:border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)] space-y-5"
             >
               {isGooglePlayApp && media.appInfo ? (
                 <div className="space-y-3">
@@ -2243,7 +2404,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300">
                         <span dir="ltr" className="font-mono truncate max-w-full">
                           {media.appInfo.packageId}
                         </span>
@@ -2290,7 +2451,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         </span>
                       </button>
                     )}
-                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                    <span className="text-xs text-zinc-600 dark:text-zinc-300">
                       {jobStage === 'ready' ? t.readyInApp : t.readyToSave}
                     </span>
                   </div>
@@ -2381,7 +2542,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                             </>
                           )}
                           <span aria-hidden="true">·</span>
-                          <span className="text-zinc-500 dark:text-zinc-400">
+                          <span className="text-zinc-600 dark:text-zinc-300">
                             {jobStage === 'ready' ? t.readyInApp : t.readyToSave}
                           </span>
                         </div>
@@ -2577,7 +2738,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                     <h2 className="text-sm sm:text-base font-bold text-black dark:text-white line-clamp-2 leading-snug">
                       {media.title}
                     </h2>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 mt-1">
                       <span className="truncate max-w-[180px]">{media.author}</span>
                       {formatDuration(media.durationSeconds) && (
                         <>
@@ -3034,7 +3195,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 return (
                   <div className="space-y-2.5 pt-1 border-t border-black/10 dark:border-white/10">
                     <div className="flex items-center justify-between gap-2 pt-2">
-                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                      <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         {t.googlePlayVersionsSection} ({versions.length})
                       </span>
                       {versions.length > 6 && (
@@ -3086,7 +3247,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                                     v{ver.versionName}
                                   </span>
                                   {ver.versionCode && (
-                                    <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                                    <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
                                       ({ver.versionCode})
                                     </span>
                                   )}
@@ -3096,7 +3257,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-zinc-600 dark:text-zinc-300">
                                   <span className="font-mono tabular-nums">{sizeDisplay}</span>
                                   {ver.minAndroid && (
                                     <>
@@ -3165,7 +3326,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               {/* Quality Selection (Video Resolutions Only - hidden for Social media, Google Play apps, & YouTube Music audio mode) */}
               {!isGooglePlayApp && !isSocialMedia && (!isYouTubeMusicTrack || !audioOnlyMode) && availableQualities.length > 0 && (
               <div className="space-y-2.5">
-                <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                <div className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                   {t.selectQuality}
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
@@ -3191,7 +3352,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         </span>
                         <span
                           className={`text-[10px] whitespace-nowrap ${
-                            active ? 'opacity-80' : 'text-zinc-500 dark:text-zinc-400'
+                            active ? 'opacity-80' : 'text-zinc-600 dark:text-zinc-300'
                           }`}
                         >
                           {sizeText}
@@ -3209,7 +3370,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 (media.hasVideo !== false || (media.audioTracks && media.audioTracks.length > 0)) && (
               <div className="space-y-2.5 pt-1 border-t border-black/10 dark:border-white/10">
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                  <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                  <div className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 flex items-center gap-1.5">
                     <Volume2 className="w-3.5 h-3.5" />
                     <span>{t.audioTracksSection}</span>
                     {media.audioTracks && media.audioTracks.length > 0 && (
@@ -3244,7 +3405,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 </div>
 
                 {audioOnlyMode && !isYouTubeMusicTrack && (
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-300">
                     {t.audioOnlyDesc}
                   </p>
                 )}
@@ -3268,7 +3429,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           <span className="text-xs font-semibold truncate w-full">{track.label}</span>
                           <span
                             className={`text-[10px] font-mono tabular-nums ${
-                              active ? 'opacity-80' : 'text-zinc-500 dark:text-zinc-400'
+                              active ? 'opacity-80' : 'text-zinc-600 dark:text-zinc-300'
                             }`}
                           >
                             {track.language.toUpperCase()}
@@ -3303,7 +3464,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 return (
                   <div className="space-y-3 pt-1 border-t border-black/10 dark:border-white/10">
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                      <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+                      <div className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 flex items-center gap-1.5">
                         <Captions className="w-3.5 h-3.5" />
                         <span>
                           {t.subtitlesSection} ({totalSubs})
@@ -3328,14 +3489,14 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         value={subFilter}
                         onChange={(e) => setSubFilter(e.target.value)}
                         placeholder={t.filterLanguagesPlaceholder}
-                        className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 text-xs text-black dark:text-white placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
+                        className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-black border border-black/10 dark:border-white/15 text-xs text-black dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-300/75 focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/20"
                       />
                     )}
 
                     {/* Manual / Official Subtitles Sub-section */}
                     {manualList.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                        <div className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
                           {t.manualSubtitlesLabel} ({filteredManual.length})
                         </div>
                         {filteredManual.length === 0 ? (
@@ -3401,7 +3562,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowAutoSubs((v) => !v)}
-                          className="w-full min-h-[40px] px-2 rounded-lg flex items-center justify-between text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 hover:bg-black/5 dark:hover:bg-white/5 transition"
+                          className="w-full min-h-[40px] px-2 rounded-lg flex items-center justify-between text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 transition"
                         >
                           <span>
                             {t.autoSubtitlesLabel} ({filteredAuto.length})
@@ -3478,10 +3639,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
               {/* Step 1 -> Step 2 Action Area */}
               <div className="space-y-2.5">
                 {jobStage === 'ready' && readyJob ? (
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.15 }}
                     type="button"
                     onClick={() => triggerFileSaveFromSite(readyJob.jobId, readyJob.fileId)}
-                    className={`w-full min-h-[54px] px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition active:scale-[0.98] ${
+                    className={`w-full min-h-[54px] px-6 rounded-2xl font-bold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-opacity ${
                       providerGlow === 'red'
                         ? 'bg-red-600 text-white shadow-[0_0_28px_rgba(220,38,38,0.45)] hover:bg-red-500'
                         : providerGlow === 'ytmusic'
@@ -3510,10 +3673,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       {savedConfirmed ? t.savedToDevice : t.saveFromSite}
                       {readyJob.sizeBytes > 0 ? ` (${formatBytes(readyJob.sizeBytes)})` : ''}
                     </span>
-                  </button>
+                  </motion.button>
                 ) : (
                   <div className="flex flex-col sm:flex-row items-stretch gap-2">
-                    <button
+                    <motion.button
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ duration: 0.15 }}
                       type="button"
                       disabled={isBusy}
                       onClick={() =>
@@ -3526,7 +3691,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           selectedAudioFormatId || undefined
                         )
                       }
-                      className={`flex-1 min-w-0 min-h-[54px] px-3.5 sm:px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-base flex items-center justify-center gap-2 sm:gap-2.5 text-center leading-snug transition active:scale-[0.98] disabled:opacity-80 ${
+                      className={`flex-1 min-w-0 min-h-[54px] px-3.5 sm:px-5 py-2.5 rounded-2xl font-bold text-xs sm:text-base flex items-center justify-center gap-2 sm:gap-2.5 text-center leading-snug transition-opacity disabled:opacity-80 ${
                         providerGlow === 'red'
                           ? 'bg-red-600 text-white shadow-[0_0_28px_rgba(220,38,38,0.45)] hover:bg-red-500'
                           : providerGlow === 'ytmusic'
@@ -3573,38 +3738,106 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           </span>
                         </>
                       )}
-                    </button>
+                    </motion.button>
 
                     {isBusy && (
-                      <button
+                      <motion.button
+                        whileTap={{ scale: 0.94 }}
+                        transition={{ duration: 0.15 }}
                         type="button"
                         disabled={cancellingJob}
                         onClick={() => void cancelActiveDownload()}
                         aria-label={t.cancelDownload}
-                        className="min-h-[46px] sm:min-h-[54px] px-4 rounded-2xl border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] disabled:opacity-60"
+                        className="min-h-[46px] sm:min-h-[54px] px-4 rounded-2xl border border-red-500/35 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors disabled:opacity-60"
                       >
                         <X className="w-4 h-4 shrink-0" />
                         <span>{t.cancelDownload}</span>
-                      </button>
+                      </motion.button>
                     )}
                   </div>
                 )}
 
                 {jobStage === 'ready' && readyJob && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={copyReadyDownloadLink}
-                      className="flex-1 min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-black text-black dark:text-white text-xs font-semibold inline-flex items-center justify-center gap-2 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                    >
-                      {linkCopied ? <Check className="w-4 h-4 shrink-0" /> : <Link2 className="w-4 h-4 shrink-0" />}
-                      <span>{linkCopied ? t.linkCopied : t.copyDownloadLink}</span>
-                    </button>
-                    {isAdmin && isTelegramReady && (
-                      <span className="min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-[11px] font-medium text-zinc-600 dark:text-zinc-300 inline-flex items-center gap-1.5">
-                        <Send className="w-3.5 h-3.5 shrink-0" />
-                        <span>Telegram</span>
-                      </span>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      <motion.button
+                        whileTap={{ scale: 0.94 }}
+                        transition={{ duration: 0.15 }}
+                        type="button"
+                        onClick={copyReadyDownloadLink}
+                        className="flex-1 min-w-[140px] min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-white/75 dark:bg-white/[0.06] backdrop-blur-xl text-black dark:text-white text-xs font-semibold inline-flex items-center justify-center gap-2 hover:bg-black/5 dark:hover:bg-white/12 transition-colors"
+                      >
+                        {linkCopied ? <Check className="w-4 h-4 shrink-0" /> : <Link2 className="w-4 h-4 shrink-0" />}
+                        <span>{linkCopied ? t.linkCopied : t.copyDownloadLink}</span>
+                      </motion.button>
+
+                      {!isGuest && (
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
+                          type="button"
+                          disabled={readyTgSending}
+                          onClick={() => void handleSendReadyToTelegram()}
+                          className={`flex-1 min-w-[150px] min-h-[44px] px-3.5 rounded-xl border backdrop-blur-xl text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${
+                            readyTgSent
+                              ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-sky-500/25 dark:border-sky-400/25 bg-sky-500/10 dark:bg-sky-400/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 dark:hover:bg-sky-400/20'
+                          }`}
+                        >
+                          {readyTgSending ? (
+                            <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                          ) : readyTgSent ? (
+                            <Check className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <Send className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>
+                            {readyTgSending
+                              ? t.sendingToTelegram
+                              : readyTgSent
+                                ? t.sentToTelegram
+                                : t.sendToTelegramBtn}
+                          </span>
+                        </motion.button>
+                      )}
+
+                      {isAdmin && isTelegramReady && (
+                        <span className="min-h-[44px] px-3 rounded-xl border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-[11px] font-medium text-zinc-600 dark:text-zinc-300 inline-flex items-center gap-1.5">
+                          <Send className="w-3.5 h-3.5 shrink-0" />
+                          <span>Telegram</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {readyTgNotice && (
+                      <div
+                        className={`rounded-xl px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 backdrop-blur-xl border ${
+                          readyTgNotice.type === 'info'
+                            ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                            : 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/25'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 break-words">{readyTgNotice.text}</span>
+                        {readyTgNotice.needsSettings && onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold hover:bg-sky-500 transition shrink-0"
+                          >
+                            {t.sendToTelegramGoSettings}
+                          </button>
+                        )}
+                        {readyTgNotice.botUsername && (
+                          <a
+                            href={`https://t.me/${readyTgNotice.botUsername.replace(/^@/, '')}?start=connect`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold hover:bg-sky-500 transition shrink-0"
+                          >
+                            {t.sendToTelegramOpenBot}
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -3648,7 +3881,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
       {/* Right Column: Admin Logs (above History) + Saved History */}
       <div className="lg:col-span-5 space-y-6">
         {isAdmin && (
-          <div className="rounded-2xl backdrop-blur-2xl backdrop-saturate-150 bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 sm:p-5 space-y-3">
+          <div className="rounded-2xl bg-white/80 dark:bg-white/[0.055] border border-black/10 dark:border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)] p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-7 h-7 rounded-lg bg-black/5 dark:bg-white/10 flex items-center justify-center text-black dark:text-white shrink-0">
@@ -3657,7 +3890,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                 <h2 className="text-sm font-bold text-black dark:text-white truncate">
                   {t.adminLogsTitle}
                 </h2>
-                <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                <span className="text-[11px] font-mono tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0">
                   ({filteredAdminLogs.length})
                 </span>
               </div>
@@ -3807,16 +4040,12 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
           </div>
         )}
 
-        <div
-          className={`rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-black/10 dark:border-white/15 shadow-[0_8px_32px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] p-4 sm:p-5 space-y-4 ${
-            isHistoryPlayerFullscreen ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
-          }`}
-        >
+        <div className="rounded-2xl bg-white/80 dark:bg-white/[0.055] border border-black/10 dark:border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)] p-4 sm:p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-black dark:text-white">
               {t.recentSaves}
             </h2>
-            <span className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
               {history.length} {t.itemsCount}
             </span>
           </div>
@@ -3924,26 +4153,77 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
             )}
           </AnimatePresence>
 
+          {historyTgNotice && (
+            <div
+              className={`mb-3 rounded-xl px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 backdrop-blur-xl border ${
+                historyTgNotice.type === 'info'
+                  ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                  : 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/25'
+              }`}
+            >
+              <span className="min-w-0 flex-1 break-words">{historyTgNotice.text}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {historyTgNotice.needsSettings && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold hover:bg-sky-500 transition"
+                  >
+                    {t.sendToTelegramGoSettings}
+                  </button>
+                )}
+                {historyTgNotice.botUsername && (
+                  <a
+                    href={`https://t.me/${historyTgNotice.botUsername.replace(/^@/, '')}?start=connect`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold hover:bg-sky-500 transition"
+                  >
+                    {t.sendToTelegramOpenBot}
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHistoryTgNotice(null)}
+                  aria-label={t.close}
+                  className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {history.length === 0 ? (
             <div className="py-10 text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-black/5 dark:bg-white/10 mx-auto flex items-center justify-center text-zinc-500 dark:text-zinc-400">
+              <div className="w-12 h-12 rounded-2xl bg-black/5 dark:bg-white/10 mx-auto flex items-center justify-center text-zinc-600 dark:text-zinc-300">
                 <LottieIcon animationData={LOTTIE_EMPTY_MEDIA} className="w-9 h-9" />
               </div>
               <div className="text-sm font-semibold text-black dark:text-white">
                 {t.emptySavesTitle}
               </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto leading-relaxed">
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-xs mx-auto leading-relaxed">
                 {isGuest ? t.emptySavesDescGuest : t.emptySavesDesc}
               </p>
             </div>
           ) : (
             <div className="divide-y divide-black/10 dark:divide-white/10 max-h-[312px] overflow-y-auto overscroll-contain pe-1">
-              {history.map((item) => {
+              {history.map((item, index) => {
                 const isPlayingThis =
                   historyPlayer?.item.id === item.id || activeMusicTrack?.id === item.id;
                 const isPlayable = !isHistoryItemNonPlayable(item);
                 return (
-                  <div key={item.id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-2 sm:gap-3">
+                  <motion.div
+                    key={item.id}
+                    initial={index < 7 ? { opacity: 0, y: 12 } : false}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.22,
+                      delay: Math.min(index, 6) * 0.04,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    className="py-3 first:pt-0 last:pb-0 flex items-center gap-2 sm:gap-3"
+                  >
                     <HistoryThumbnail
                       item={item}
                       apiBase={apiBase}
@@ -3953,7 +4233,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                       <div className="text-xs font-semibold text-black dark:text-white truncate">
                         {item.title}
                       </div>
-                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
+                      <div className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
                         <span>{formatHistoryQualityBadge(item.quality, t)}</span>
                         <span aria-hidden="true">·</span>
                         <span>{formatBytes(item.sizeBytes)}</span>
@@ -4011,6 +4291,28 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                             <Link2 className="w-4 h-4" />
                           )}
                         </button>
+                        {!isGuest && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSendHistoryToTelegram(item)}
+                            disabled={sendingHistoryTgId === item.id}
+                            aria-label={sentHistoryTgId === item.id ? t.sentToTelegram : t.sendToTelegramBtn}
+                            title={sentHistoryTgId === item.id ? t.sentToTelegram : t.sendToTelegramBtn}
+                            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl active:scale-95 transition disabled:opacity-60 ${
+                              sentHistoryTgId === item.id
+                                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                                : 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
+                            }`}
+                          >
+                            {sendingHistoryTgId === item.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : sentHistoryTgId === item.id ? (
+                              <Check className="w-4 h-4" />
+                            ) : (
+                              <Send className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleHistoryDownload(item)}
@@ -4025,7 +4327,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           onClick={() => handleHistoryDelete(item)}
                           aria-label={t.historyDelete}
                           title={t.historyDelete}
-                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 active:scale-95 transition"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -4071,7 +4373,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -4127,7 +4429,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         <div className="text-xs font-bold text-black dark:text-white truncate">
                           {menuItem.title}
                         </div>
-                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
+                        <div className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono tabular-nums mt-0.5 flex items-center gap-1.5 truncate">
                           <span>{formatHistoryQualityBadge(menuItem.quality, t)}</span>
                           <span aria-hidden="true">·</span>
                           <span>{formatBytes(menuItem.sizeBytes)}</span>
@@ -4139,7 +4441,7 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                         type="button"
                         onClick={closeHistoryMenu}
                         aria-label={t.close}
-                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-black/5 dark:hover:bg-white/10 transition shrink-0"
+                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/10 transition shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -4204,6 +4506,44 @@ export const DownloaderView: React.FC<DownloaderViewProps> = ({
                           {menuIsCopied ? t.linkCopied : t.copyDownloadLink}
                         </span>
                       </button>
+
+                      {!isGuest && (
+                        <button
+                          type="button"
+                          disabled={sendingHistoryTgId === menuItem.id}
+                          onClick={async () => {
+                            const target = menuItem;
+                            const ok = await handleSendHistoryToTelegram(target);
+                            if (ok) {
+                              historyMenuCloseTimerRef.current = window.setTimeout(() => {
+                                closeHistoryMenu();
+                              }, 550);
+                            } else {
+                              closeHistoryMenu();
+                            }
+                          }}
+                          className={`w-full min-h-[48px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition active:scale-[0.99] disabled:opacity-60 ${
+                            sentHistoryTgId === menuItem.id
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                              : 'bg-sky-500/10 dark:bg-sky-400/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 hover:bg-sky-500/15'
+                          }`}
+                        >
+                          {sendingHistoryTgId === menuItem.id ? (
+                            <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                          ) : sentHistoryTgId === menuItem.id ? (
+                            <Check className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <Send className="w-4 h-4 shrink-0" />
+                          )}
+                          <span className="flex-1 text-start truncate">
+                            {sendingHistoryTgId === menuItem.id
+                              ? t.sendingToTelegram
+                              : sentHistoryTgId === menuItem.id
+                                ? t.sentToTelegram
+                                : t.sendToTelegramBtn}
+                          </span>
+                        </button>
+                      )}
 
                       <button
                         type="button"

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ArrowDownToLine,
   CheckCircle2,
@@ -116,6 +116,18 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
       setUseVideoEmbed(false);
     }
   }, [isExpanded]);
+
+  useEffect(() => {
+    const miniActive = Boolean(currentTrack) && !isExpanded && !hidden;
+    if (miniActive) {
+      document.documentElement.setAttribute('data-mini-player', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-mini-player');
+    }
+    return () => {
+      document.documentElement.removeAttribute('data-mini-player');
+    };
+  }, [currentTrack, isExpanded, hidden]);
 
   // Reset inline video start position when switching to a different track while in video mode
   const currentTrackId = currentTrack?.id ?? null;
@@ -377,18 +389,18 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
   );
 
   return (
-    <>
+    <LayoutGroup id="music-player-shell">
       {/* Persistent Floating Mini Player Bar */}
       <AnimatePresence>
         {!isExpanded && (
           <motion.aside
             key="floating-mini-player"
             aria-label={t.musicPlayerTitle}
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 18, scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 32, mass: 0.8 }}
-            className="fixed bottom-[80px] inset-x-3 mx-auto max-w-md md:bottom-5 md:inset-x-auto md:end-5 md:w-[372px] md:mx-0 z-[38]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="grove-mini-player fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] inset-x-3 mx-auto max-w-md md:bottom-5 md:inset-x-auto md:end-5 md:w-[372px] md:mx-0 z-[38]"
           >
             <div className="relative rounded-2xl overflow-hidden backdrop-blur-2xl backdrop-saturate-150 bg-white/86 dark:bg-zinc-950/88 border border-black/12 dark:border-white/20 ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] shadow-[0_14px_40px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.14)]">
               {/* Micro Top Scrubber Progress Strip */}
@@ -409,16 +421,20 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                   type="button"
                   onClick={openExpanded}
                   aria-label={t.musicExpandBtn}
-                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-start rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] px-1 transition cursor-pointer"
+                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-start rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.06] px-1 transition-colors cursor-pointer"
                 >
-                  <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/15 shadow-sm">
+                  <motion.div
+                    layoutId="player-cover"
+                    transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
+                    className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-200 dark:bg-zinc-900 border border-black/10 dark:border-white/15 shadow-sm"
+                  >
                     <AnimatePresence mode="wait" initial={false}>
                       <motion.div
                         key={currentTrack.id}
-                        initial={{ opacity: 0, scale: 0.92 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.92 }}
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                         className="w-full h-full"
                       >
                         {!artworkFailed && currentTrack.artwork ? (
@@ -439,7 +455,7 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                         )}
                       </motion.div>
                     </AnimatePresence>
-                  </div>
+                  </motion.div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -471,22 +487,26 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
 
                 {/* Compact Floating Controls */}
                 <div className="flex items-center gap-0.5 shrink-0">
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.15 }}
                     type="button"
                     onClick={playPrev}
                     aria-label={t.musicPrevBtn}
                     title={t.musicPrevBtn}
-                    className="hidden sm:flex min-h-[40px] min-w-[38px] items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                    className="hidden sm:flex min-h-[40px] min-w-[38px] items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
                     <SkipBack className="w-4 h-4 fill-current" />
-                  </button>
+                  </motion.button>
 
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.15 }}
                     type="button"
                     onClick={error ? retryPlayback : togglePlayPause}
                     aria-label={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
                     title={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
-                    className="min-h-[42px] min-w-[42px] rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-md shadow-rose-600/30 hover:brightness-110 active:scale-95 transition cursor-pointer"
+                    className="min-h-[42px] min-w-[42px] rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-md shadow-rose-600/30 hover:brightness-110 transition-all cursor-pointer"
                   >
                     {error ? (
                       <RotateCw className="w-4 h-4" />
@@ -497,27 +517,31 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                     ) : (
                       <Play className="w-4 h-4 fill-current ms-0.5" />
                     )}
-                  </button>
+                  </motion.button>
 
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.15 }}
                     type="button"
                     onClick={() => playNext(false)}
                     aria-label={t.musicNextBtn}
                     title={t.musicNextBtn}
-                    className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                    className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-700 dark:text-zinc-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
                     <SkipForward className="w-4 h-4 fill-current" />
-                  </button>
+                  </motion.button>
 
-                  <button
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ duration: 0.15 }}
                     type="button"
                     onClick={closePlayer}
                     aria-label={t.musicCloseBtn}
                     title={t.musicCloseBtn}
-                    className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                    className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
-                  </button>
+                  </motion.button>
                 </div>
               </div>
             </div>
@@ -533,10 +557,10 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={t.musicPlayerTitle}
-            initial={{ opacity: 0, y: 28, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 28, scale: 0.985 }}
-            transition={{ type: 'spring', stiffness: 370, damping: 32, mass: 0.85 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="fixed inset-0 z-[60] flex flex-col bg-white/95 dark:bg-zinc-950/95 backdrop-blur-3xl overflow-hidden"
           >
             {/* Soft Ambient Blurred Artwork Backdrop */}
@@ -713,26 +737,32 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                   ) : (
                     <div className="flex flex-col items-center gap-3.5">
                       <motion.div
-                        animate={{ scale: isPlaying && !isBuffering ? 1 : 0.94 }}
-                        transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                        layoutId="player-cover"
+                        transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }}
                         className="w-full max-w-[260px] sm:max-w-[320px] aspect-square rounded-3xl overflow-hidden border border-black/10 dark:border-white/15 ring-1 ring-inset ring-white/15 shadow-[0_22px_58px_rgba(0,0,0,0.28)] dark:shadow-[0_26px_68px_rgba(0,0,0,0.75)]"
                       >
-                        {!artworkFailed && currentTrack.artwork ? (
-                          <img
-                            src={currentTrack.artwork}
-                            alt={currentTrack.title}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedArtworkIds((prev) => ({
-                                ...prev,
-                                [`${currentTrack.id}:${currentTrack.artwork}`]: true,
-                              }))
-                            }
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          renderFallbackArt('lg')
-                        )}
+                        <motion.div
+                          animate={{ scale: isPlaying && !isBuffering ? 1 : 0.96 }}
+                          transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                          className="w-full h-full"
+                        >
+                          {!artworkFailed && currentTrack.artwork ? (
+                            <img
+                              src={currentTrack.artwork}
+                              alt={currentTrack.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedArtworkIds((prev) => ({
+                                  ...prev,
+                                  [`${currentTrack.id}:${currentTrack.artwork}`]: true,
+                                }))
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            renderFallbackArt('lg')
+                          )}
+                        </motion.div>
                       </motion.div>
 
                       <AnimeAudioSpectrum
@@ -847,37 +877,43 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                       </div>
 
                       <div className="max-w-md mx-auto flex items-center justify-between gap-2 pt-1">
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
                           type="button"
                           onClick={toggleShuffle}
                           aria-label={t.musicShuffleLabel}
                           title={t.musicShuffleLabel}
                           aria-pressed={shuffle}
-                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
+                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                             shuffle
                               ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
                               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
                           }`}
                         >
                           <Shuffle className="w-4 h-4" />
-                        </button>
+                        </motion.button>
 
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
                           type="button"
                           onClick={playPrev}
                           aria-label={t.musicPrevBtn}
                           title={t.musicPrevBtn}
-                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                         >
                           <SkipBack className="w-6 h-6 fill-current" />
-                        </button>
+                        </motion.button>
 
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
                           type="button"
                           onClick={error ? retryPlayback : togglePlayPause}
                           aria-label={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
                           title={isPlaying ? t.musicPauseBtn : t.musicPlayBtn}
-                          className="w-16 h-16 rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.44)] hover:brightness-110 active:scale-95 transition cursor-pointer shrink-0"
+                          className="w-16 h-16 rounded-full bg-gradient-to-tr from-rose-600 to-red-500 text-white flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.44)] hover:brightness-110 transition-all cursor-pointer shrink-0"
                         >
                           {error ? (
                             <RotateCw className="w-6 h-6" />
@@ -888,25 +924,29 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                           ) : (
                             <Play className="w-7 h-7 fill-current ms-0.5" />
                           )}
-                        </button>
+                        </motion.button>
 
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
                           type="button"
                           onClick={() => playNext(false)}
                           aria-label={t.musicNextBtn}
                           title={t.musicNextBtn}
-                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-95 transition cursor-pointer"
+                          className="min-h-[48px] min-w-[48px] rounded-2xl flex items-center justify-center text-black dark:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                         >
                           <SkipForward className="w-6 h-6 fill-current" />
-                        </button>
+                        </motion.button>
 
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.94 }}
+                          transition={{ duration: 0.15 }}
                           type="button"
                           onClick={cycleRepeatMode}
                           aria-label={repeatTitle}
                           title={repeatTitle}
                           aria-pressed={repeatMode !== 'off'}
-                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center active:scale-95 transition cursor-pointer ${
+                          className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                             repeatMode !== 'off'
                               ? 'text-rose-600 dark:text-rose-400 bg-rose-600/12 dark:bg-rose-500/15'
                               : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
@@ -917,7 +957,7 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
                           ) : (
                             <Repeat className="w-4 h-4" />
                           )}
-                        </button>
+                        </motion.button>
                       </div>
                     </>
                   )}
@@ -1041,6 +1081,6 @@ export const MusicPlayerShell: React.FC<MusicPlayerShellProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </>
+    </LayoutGroup>
   );
 };
